@@ -1,0 +1,61 @@
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .agents import AGENTS, AgentSpec
+from .gates import HumanEscalation, check_gate, needs_human
+from .providers import LLMProvider
+
+MAX_ATTEMPTS = 2
+
+
+@dataclass
+class RunResult:
+    run_dir: Path
+    artifacts: dict[str, Path] = field(default_factory=dict)
+
+
+def _run_agent(provider: LLMProvider, spec: AgentSpec, context: str) -> str:
+    prompt = context
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        output = provider.complete(spec.system_prompt(), prompt).text
+        gate = check_gate(spec, output)
+        if gate.passed:
+            return output
+        prompt = (
+            f"{context}\n\nYour previous answer failed the quality gate: "
+            f"{'; '.join(gate.issues)}. Return the full answer again with every required section."
+        )
+    raise HumanEscalation(spec.id, f"quality gate failed after {MAX_ATTEMPTS} attempts: {'; '.join(gate.issues)}")
+
+
+def run_pipeline(requirements: str, provider: LLMProvider, out_dir: str | Path = "runs") -> RunResult:
+    """requirements -> review -> tasks -> test model -> report. Each step passes a gate first."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    run_dir = Path(out_dir) / stamp
+    run_dir.mkdir(parents=True, exist_ok=True)
+    result = RunResult(run_dir)
+    (run_dir / "requirements.md").write_text(requirements, encoding="utf-8")
+
+    context = f"# Requirements\n\n{requirements}"
+    for spec in AGENTS:
+        output = _run_agent(provider, spec, context)
+        path = run_dir / spec.artifact
+        path.write_text(output + "\n", encoding="utf-8")
+        result.artifacts[spec.id] = path
+        reason = needs_human(spec, output)
+        if reason:
+            _write_meta(run_dir, provider, status="escalated", reason=reason)
+            raise HumanEscalation(spec.id, reason)
+        context += f"\n\n# {spec.role} output ({spec.id})\n\n{output}"
+
+    _write_meta(run_dir, provider, status="done")
+    return result
+
+
+def _write_meta(run_dir: Path, provider: LLMProvider, *, status: str, reason: str = "") -> None:
+    meta = {"status": status, "reason": reason, "provider": provider.name}
+    (run_dir / "run.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")

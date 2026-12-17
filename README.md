@@ -1,4 +1,68 @@
 # req2test-agents
 
-A model-agnostic multi-agent pipeline that turns requirements into reviewed tasks, a test model and test cases.
+A model-agnostic multi-agent pipeline that turns requirements into a reviewed set of tasks, a test model and test cases.
 Every step passes a quality gate before the next one starts, and the pipeline stops for a human when a decision is needed.
+
+```
+requirements ─► review ─► tasks ─► test model ─► report
+                  │         │          │           │
+                gate 1    gate 2     gate 3      gate 4     (stop and ask a human on failure)
+```
+
+## Why it is built this way
+
+- **Provider-agnostic.** The pipeline talks to one interface, `LLMProvider`. Claude is the default
+  (SDK or Claude Code CLI); Codex CLI and any OpenAI-compatible server (Ollama, vLLM, ...) are drop-in replacements.
+- **Agents are data.** An agent is a prompt file plus the output contract in `agents.py`. Adding or changing an agent
+  does not touch the orchestration code.
+- **Deterministic gates.** Gates check structure (required sections present and non-empty), not model opinions.
+  A failed gate is retried once with feedback, then escalated.
+- **Auditable.** Each run writes `requirements.md`, `review.md`, `tasks.md`, `test-model.md`, `report.md` and
+  `run.json` to `runs/<timestamp>/`.
+- **No runtime dependencies** in the core; the Anthropic SDK is an optional extra.
+
+## Quick start
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -e '.[dev]'            # add ',anthropic' to use the Claude API mode
+
+cp .env.example .env               # fill in what you need
+
+req2test run requirements.md --provider fake      # offline demo, no model needed
+req2test run requirements.md                      # Claude (default)
+req2test run requirements.md --provider codex
+pytest
+```
+
+Exit codes: `0` done, `1` error, `2` stopped for a human decision.
+
+## Development
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -e '.[dev]'
+pytest                      # offline: a fake provider and a fake HTTP transport, no network or tokens needed
+```
+
+How the repository is worked on:
+
+- small, logical steps: one commit does one thing and leaves the tests green;
+- every behaviour change comes with a test in the same commit;
+- commit messages follow Conventional Commits (`feat(scope): ...`, `fix(scope): ...`, `test`, `docs`, `chore`) and the body says why, not only what;
+- secrets never go in: configuration comes from the environment or a local `.env`, and generated runs stay out of git.
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| `src/req2test/providers/` | `LLMProvider` interface and the claude / codex / openai-compatible / fake backends |
+| `src/req2test/agents.py` | agent specs: role, artifact name, required sections |
+| `src/req2test/prompts/` | one system prompt per agent |
+| `src/req2test/gates.py` | quality gates and human escalation |
+| `src/req2test/pipeline.py` | orchestration |
+
+## Roadmap
+
+- Evals: a small set of requirements with expected findings to measure each agent's quality across providers.
+- Cost and token accounting per provider.

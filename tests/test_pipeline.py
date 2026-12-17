@@ -1,0 +1,59 @@
+import pytest
+
+from req2test.agents import AGENTS
+from req2test.gates import HumanEscalation
+from req2test.pipeline import run_pipeline
+from req2test.providers import FakeProvider, LLMResponse
+
+
+def test_pipeline_writes_all_artifacts(tmp_path):
+    result = run_pipeline("Users can log in with email and password.", FakeProvider(), tmp_path)
+    for spec in AGENTS:
+        assert (result.run_dir / spec.artifact).read_text().strip()
+    assert '"status": "done"' in (result.run_dir / "run.json").read_text()
+
+
+def test_later_agents_see_earlier_output(tmp_path):
+    provider = FakeProvider()
+    run_pipeline("req", provider, tmp_path)
+    assert "Requirements are mostly clear" in provider.calls[-1][1]
+
+
+class _BadThenGood(FakeProvider):
+    def __init__(self):
+        super().__init__()
+        self.n = 0
+
+    def complete(self, system, prompt, *, max_tokens=4096):
+        self.n += 1
+        if self.n == 1:
+            return LLMResponse("no sections here", "fake")
+        return super().complete(system, prompt, max_tokens=max_tokens)
+
+
+def test_gate_failure_is_retried_once(tmp_path):
+    result = run_pipeline("req", _BadThenGood(), tmp_path)
+    assert (result.run_dir / "review.md").exists()
+
+
+class _AlwaysBad(FakeProvider):
+    def complete(self, system, prompt, *, max_tokens=4096):
+        return LLMResponse("nope", "fake")
+
+
+def test_persistent_gate_failure_escalates(tmp_path):
+    with pytest.raises(HumanEscalation):
+        run_pipeline("req", _AlwaysBad(), tmp_path)
+
+
+class _Unclear(FakeProvider):
+    def complete(self, system, prompt, *, max_tokens=4096):
+        res = super().complete(system, prompt, max_tokens=max_tokens)
+        return LLMResponse(res.text.replace("READY", "NEEDS_CLARIFICATION"), "fake")
+
+
+def test_needs_clarification_stops_for_a_human(tmp_path):
+    with pytest.raises(HumanEscalation) as exc:
+        run_pipeline("req", _Unclear(), tmp_path)
+    assert exc.value.step == "review"
+    assert '"status": "escalated"' in next(tmp_path.glob("*/run.json")).read_text()
