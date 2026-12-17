@@ -1,0 +1,58 @@
+# --- Secrets and local config: never commit -------------------------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+credentials*
+secrets*
+*.token
+.mcp.json
+.netrc
+
+# --- Agent / assistant local state (may hold prompts, tokens, session notes) -
+.claude/
+.codex/
+.qwen/
+.cursor/
+CLAUDE.local.md
+NEXT-STEPS.md
+qa/
+
+# --- Pipeline output: generated per run, can contain customer requirements ----
+runs/
+artifacts/
+logs/
+*.log
+
+# --- Python ---------------------------------------------------------------
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+build/
+dist/
+
+# --- IDE / OS ---------------------------------------------------------------
+.idea/
+.vscode/
+*.iml
+.DS_Store
+
+# --- Big or personal binaries ------------------------------------------------
+*.sqlite
+*.db
+*.onnx
+*.pt
+*.wav
+*.mp4
