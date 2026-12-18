@@ -106,3 +106,7 @@ How the repository is worked on:
 - Evals: a small set of requirements with expected findings to measure each agent's quality across providers.
 - Cost and token accounting per provider.
 
+## License
+
+All rights reserved. The source is published for viewing only: you may read it, but you may not copy, modify, run, redistribute
+or reuse it, or use it to train models, without the author's written permission. See [LICENSE](LICENSE).

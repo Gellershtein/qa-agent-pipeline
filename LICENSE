@@ -1,0 +1,22 @@
+Copyright (c) 2026 Gellershtein. All rights reserved.
+
+req2test-agents ("the Software") is source-available, not open source.
+
+Permission is granted to view and read the source code of the Software, for personal,
+non-commercial evaluation only (for example, to assess the author's work).
+
+Without prior written permission from the copyright holder, you may NOT:
+  1. copy, reproduce or reuse the Software or any part of it, including snippets, prompts,
+     tests, documentation and configuration, in any other project;
+  2. modify, adapt, translate or create derivative works based on the Software;
+  3. run, deploy or use the Software for any purpose other than viewing it;
+  4. distribute, publish, sublicense, sell, rent or otherwise make the Software available to others;
+  5. use the Software, or any part of it, to train or fine-tune machine learning models.
+
+No license or right is granted by implication, estoppel or otherwise, except as stated above.
+Permission to do any of the things listed as prohibited can be requested from the copyright holder.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR ITS USE.
