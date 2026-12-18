@@ -1,0 +1,32 @@
+{
+  "id": "full-traceability",
+  "title": "Every requirement maps to a test case",
+  "expect_outcome": "done|escalated",
+  "tags": [
+    "traceability"
+  ],
+  "requirements": "R-1: A user can add an item to the cart.\nR-2: A user can remove an item from the cart.\nR-3: The cart shows the total price of all items.",
+  "checks": [
+    {
+      "kind": "contains_all",
+      "in": "test-model",
+      "section": "coverage",
+      "terms": [
+        "R-1",
+        "R-2",
+        "R-3"
+      ],
+      "name": "coverage lists R-1..R-3"
+    },
+    {
+      "kind": "count",
+      "what": "test_cases",
+      "min": 3
+    }
+  ],
+  "judge": [
+    {
+      "should": "maps every requirement to at least one test case"
+    }
+  ]
+}

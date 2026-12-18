@@ -1,0 +1,35 @@
+{
+  "id": "vague-nonfunctional",
+  "title": "Untestable wording must be flagged",
+  "expect_outcome": "escalated",
+  "tags": [
+    "testability"
+  ],
+  "requirements": "The system must be fast, secure and user-friendly. It should handle a lot of users.",
+  "checks": [
+    {
+      "kind": "count",
+      "what": "findings",
+      "min": 2
+    },
+    {
+      "kind": "contains_any",
+      "in": "review",
+      "terms": [
+        "measurable",
+        "testable",
+        "vague",
+        "ambiguous",
+        "unclear",
+        "quantif",
+        "not specific"
+      ],
+      "name": "calls the wording untestable"
+    }
+  ],
+  "judge": [
+    {
+      "should": "says that 'fast', 'user-friendly' and 'a lot of users' are not measurable and asks for concrete numbers or criteria"
+    }
+  ]
+}

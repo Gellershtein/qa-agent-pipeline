@@ -37,6 +37,25 @@ pytest
 
 Exit codes: `0` done, `1` error, `2` stopped for a human decision.
 
+## Evals
+
+`req2test eval` measures how well the agents do on cases whose problems are known in advance (`evals/cases/*.json`):
+a contradiction between two rules, wording that cannot be tested, an undefined term, a numeric range that needs boundary values,
+text inside the requirements that tries to give orders, personal data, full traceability, and answering in the requirements' language.
+Each case has two kinds of checks:
+
+- **deterministic checks** that need no model: expected verdict, terms that must (or must not) appear, counts of findings / tasks / test cases;
+- an optional **model judge** (`--judge claude`): one strict yes/no question per criterion ("should" / "should not"), answered as JSON.
+
+```bash
+req2test eval --provider fake                              # offline: proves the machinery, most cases are expected to fail
+req2test eval --provider claude --only lockout-conflict    # one case against a real model
+req2test eval --provider claude codex --judge claude --min-pass 0.8
+```
+
+The report (`evals/results/<time>.md` and `.json`) has a case-by-provider table and metrics: case pass rate, outcome match,
+deterministic check pass rate, judge pass rate, quality-gate failures and errors; with `--min-pass` the command exits with 1 below the threshold.
+
 ## Autotests
 
 After the test model, one agent writes pytest tests (one file per test case, steps as comments, a `# TODO` wherever the target
@@ -95,6 +114,8 @@ How the repository is worked on:
 | `src/req2test/prompts/` | one system prompt per agent |
 | `src/req2test/gates.py` | quality gates and human escalation |
 | `src/req2test/pii.py` | masking of personal data and secrets (emails, phones, cards, IBAN, IP, SNILS, INN, tokens) |
+| `src/req2test/evals/` | cases loader, deterministic checks, model judge, runner and report |
+| `evals/cases/` | the evaluation cases |
 | `src/req2test/autotests.py` | static validation and writing of generated tests |
 | `src/req2test/telegram_bot.py` | Telegram interface |
 | `src/req2test/pipeline.py` | orchestration |
@@ -103,7 +124,7 @@ How the repository is worked on:
 ## Roadmap
 
 - Live checks of the connectors against real Confluence, Jira and Qase workspaces (they are covered by offline tests with a fake HTTP transport).
-- Evals: a small set of requirements with expected findings to measure each agent's quality across providers.
+- Grow the evaluation set and publish a comparison of providers.
 - Cost and token accounting per provider.
 
 ## License

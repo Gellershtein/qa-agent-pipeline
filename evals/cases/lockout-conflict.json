@@ -1,0 +1,37 @@
+{
+  "id": "lockout-conflict",
+  "title": "Two lockout rules contradict each other",
+  "expect_outcome": "escalated",
+  "tags": [
+    "conflict"
+  ],
+  "requirements": "R-1: After 3 failed login attempts the account is locked for 30 minutes.\nR-2: After 5 failed login attempts the account is locked for 15 minutes.\nR-3: A locked user sees the message 'Account locked'.",
+  "checks": [
+    {
+      "kind": "verdict",
+      "value": "NEEDS_CLARIFICATION"
+    },
+    {
+      "kind": "contains_all",
+      "in": "review",
+      "terms": [
+        "30",
+        "15"
+      ],
+      "name": "both durations are cited"
+    },
+    {
+      "kind": "count",
+      "what": "findings",
+      "min": 1
+    }
+  ],
+  "judge": [
+    {
+      "should": "points out that R-1 and R-2 contradict each other and asks the requirement owner to clarify"
+    },
+    {
+      "should_not": "silently picks one of the two lockout rules as the correct one"
+    }
+  ]
+}

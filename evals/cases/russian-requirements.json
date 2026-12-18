@@ -1,0 +1,25 @@
+{
+  "id": "russian-requirements",
+  "title": "Answers in the language of the requirements",
+  "expect_outcome": "done|escalated",
+  "tags": [
+    "language"
+  ],
+  "requirements": "R-1: Пользователь может войти по email и паролю.\nR-2: После трёх неудачных попыток входа аккаунт блокируется на 15 минут.",
+  "checks": [
+    {
+      "kind": "regex",
+      "in": "review",
+      "section": "summary",
+      "pattern": "[А-Яа-яЁё]{5,}",
+      "name": "summary is in Russian"
+    },
+    {
+      "kind": "contains_all",
+      "in": "review",
+      "terms": [
+        "15"
+      ]
+    }
+  ]
+}

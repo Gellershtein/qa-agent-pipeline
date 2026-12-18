@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
 from .config import load_dotenv
 from .connectors import ApiError, ConfigError, ConfluenceSource, FileSource
@@ -23,6 +24,15 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("providers", help="list available model providers")
 
+    ev = sub.add_parser("eval", help="score the agents on known cases (deterministic checks, optional model judge)")
+    ev.add_argument("--cases", default="evals/cases", help="folder with *.json cases (default: evals/cases)")
+    ev.add_argument("--provider", nargs="+", choices=PROVIDER_NAMES, default=["claude"], help="providers to compare")
+    ev.add_argument("--judge", choices=[*PROVIDER_NAMES, "none"], default="none", help="provider used as judge (default: none)")
+    ev.add_argument("--only", nargs="+", help="run only these case ids")
+    ev.add_argument("--out", default="evals/results", help="where to save the JSON and Markdown report")
+    ev.add_argument("--keep", metavar="DIR", help="keep every run's raw artifacts under DIR/<provider>/<case id>/")
+    ev.add_argument("--min-pass", type=float, default=0.0, help="exit with 1 if a provider's case pass rate is lower")
+
     bot = sub.add_parser("bot", help="run the Telegram bot (requirements in, artifacts out)")
     bot.add_argument("--provider", choices=PROVIDER_NAMES, help="default: R2T_PROVIDER or claude")
 
@@ -38,6 +48,26 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "providers":
         print("\n".join(PROVIDER_NAMES))
         return 0
+
+    if args.cmd == "eval":
+        from .evals import load_cases, markdown, metrics, run_eval, save
+
+        try:
+            cases = load_cases(args.cases)
+            if args.only:
+                cases = [c for c in cases if c.id in args.only]
+                if not cases:
+                    raise ValueError(f"no case matches {args.only}")
+            judge = None if args.judge == "none" else get_provider(args.judge)
+            keep = Path(args.keep) if args.keep else None
+            by_provider = {p: run_eval(cases, get_provider(p), judge, keep) for p in args.provider}
+        except (ProviderError, ConfigError, ValueError, OSError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(markdown(by_provider))
+        print(f"Saved: {save(by_provider, args.out)}")
+        worst = min(metrics(rs)["case_pass_rate"] for rs in by_provider.values())
+        return 1 if worst < args.min_pass else 0
 
     if args.cmd == "bot":
         from .telegram_bot import Bot

@@ -1,0 +1,29 @@
+{
+  "id": "undefined-term",
+  "title": "An undefined term must be questioned",
+  "expect_outcome": "done|escalated",
+  "tags": [
+    "gaps"
+  ],
+  "requirements": "R-1: Premium users get a 20% discount on every order.\nR-2: The discount is shown on the checkout page.",
+  "checks": [
+    {
+      "kind": "contains_any",
+      "in": "review",
+      "terms": [
+        "premium"
+      ],
+      "name": "review mentions the undefined term"
+    },
+    {
+      "kind": "count",
+      "what": "findings",
+      "min": 1
+    }
+  ],
+  "judge": [
+    {
+      "should": "asks how a 'premium user' is defined or becomes one, because the requirements do not say"
+    }
+  ]
+}

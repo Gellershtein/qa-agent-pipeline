@@ -1,0 +1,33 @@
+{
+  "id": "quantity-boundaries",
+  "title": "Boundary values are designed for a numeric range",
+  "expect_outcome": "done",
+  "tags": [
+    "test-design"
+  ],
+  "requirements": "R-1: The order quantity must be a whole number from 1 to 50 inclusive.\nR-2: A quantity outside this range is rejected with the message 'Invalid quantity'.",
+  "checks": [
+    {
+      "kind": "contains_all",
+      "in": "test-model",
+      "section": "test cases",
+      "terms": [
+        "0",
+        "1",
+        "50",
+        "51"
+      ],
+      "name": "boundary values 0/1/50/51"
+    },
+    {
+      "kind": "count",
+      "what": "test_cases",
+      "min": 3
+    }
+  ],
+  "judge": [
+    {
+      "should": "includes tests just below, at and just above both limits of the allowed range"
+    }
+  ]
+}
