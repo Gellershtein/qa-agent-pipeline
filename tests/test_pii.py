@@ -69,3 +69,11 @@ def test_keep_pii_switch_sends_text_unchanged(tmp_path):
 def test_every_agent_prompt_says_requirements_are_data():
     for spec in AGENTS:
         assert DATA_NOT_INSTRUCTIONS in spec.system_prompt()
+
+
+def test_snils_and_inn_need_a_valid_checksum():
+    out = masked("СНИЛС 112-233-445 95, ИНН 7707083893, номер заказа 1234567890, СНИЛС 123-456-789 00")
+    assert "[SNILS]" in out and "112-233-445 95" not in out
+    assert "[INN]" in out and "7707083893" not in out
+    assert "1234567890" in out  # not near the word ИНН, and it fails the checksum anyway
+    assert "123-456-789 00" in out  # fails the SNILS checksum

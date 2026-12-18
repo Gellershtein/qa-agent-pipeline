@@ -94,7 +94,7 @@ How the repository is worked on:
 | `src/req2test/agents.py` | agent specs: role, artifact name, required sections |
 | `src/req2test/prompts/` | one system prompt per agent |
 | `src/req2test/gates.py` | quality gates and human escalation |
-| `src/req2test/pii.py` | masking of personal data and secrets |
+| `src/req2test/pii.py` | masking of personal data and secrets (emails, phones, cards, IBAN, IP, SNILS, INN, tokens) |
 | `src/req2test/autotests.py` | static validation and writing of generated tests |
 | `src/req2test/telegram_bot.py` | Telegram interface |
 | `src/req2test/pipeline.py` | orchestration |

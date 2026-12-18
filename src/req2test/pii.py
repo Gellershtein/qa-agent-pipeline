@@ -22,6 +22,8 @@ _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("CARD", re.compile(r"(?<![\d-])\d(?:[ -]?\d){12,18}(?![\d-])")),  # validated with Luhn below
     ("PHONE", re.compile(r"(?<![\w+])(?:\+\d{1,3}[\s-]?|8[\s-]?)\(?\d{3}\)?[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}(?!\d)")),
     ("PHONE", re.compile(r"(?<![\w+])\+\d[\d\s()-]{8,14}\d(?!\d)")),
+    ("SNILS", re.compile(r"(?<![\d-])\d{3}[- ]\d{3}[- ]\d{3}[- ]\d{2}(?![\d-])")),  # validated below
+    ("INN", re.compile(r"(?<![\d-])(?:\d{12}|\d{10})(?![\d-])")),  # validated below, only with the word ИНН nearby
     ("IP", re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")),
 ]
 _URL_SECRET = re.compile(rf"(?i)([?&]{_SECRET_PARAMS}=)[^&\s#\"')>]+")
@@ -37,6 +39,28 @@ def _luhn(digits: str) -> bool:
         total += d
         flip = not flip
     return total % 10 == 0
+
+
+def _valid_snils(digits: str) -> bool:
+    if len(digits) != 11:
+        return False
+    total = sum(int(d) * w for d, w in zip(digits[:9], range(9, 0, -1)))
+    check = 0 if total in (100, 101) or total % 101 == 100 else total % 101
+    return check == int(digits[9:])
+
+
+def _valid_inn(digits: str) -> bool:
+    def check(nums: str, weights: list[int]) -> int:
+        return sum(int(n) * w for n, w in zip(nums, weights)) % 11 % 10
+
+    if len(digits) == 10:
+        return check(digits[:9], [2, 4, 10, 3, 5, 9, 4, 6, 8]) == int(digits[9])
+    if len(digits) == 12:
+        return (
+            check(digits[:10], [7, 2, 4, 10, 3, 5, 9, 4, 6, 8]) == int(digits[10])
+            and check(digits[:11], [3, 7, 2, 4, 10, 3, 5, 9, 4, 6, 8]) == int(digits[11])
+        )
+    return False
 
 
 def _valid_ip(text: str) -> bool:
@@ -78,6 +102,14 @@ def mask_pii(text: str) -> tuple[str, PiiReport]:
                 return raw
             if kind == "IP" and not _valid_ip(raw):
                 return raw
+            if kind == "SNILS" and not _valid_snils(re.sub(r"\D", "", raw)):
+                return raw
+            if kind == "INN":
+                before = m.string[max(0, m.start() - 12) : m.start()].lower()
+                if "инн" not in before and "inn" not in before:
+                    return raw  # a bare 10/12-digit number is too often an ordinary id
+                if not _valid_inn(raw):
+                    return raw
             report.add(kind)
             return f"[{kind}]"
 
