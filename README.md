@@ -39,13 +39,13 @@ Exit codes: `0` done, `1` error, `2` stopped for a human decision.
 
 ## Connectors
 
-Settings come from environment variables or a local `.env` (see `.env.example`; never commit it). One Atlassian site and API token serve both Confluence and Jira.
+Settings come from environment variables or a local `.env` (see `.env.example`; never commit it). One Atlassian site and API token (`JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`) serve both Confluence (read by script) and the Jira REST mode.
 
 | System | Role | How |
 |---|---|---|
 | Confluence Cloud | requirements source | `req2test run confluence:<page id or URL>` (REST API v2) |
-| Jira Cloud | publishes the planner's tasks | `req2test publish runs/<ts> --to jira` (REST API v3, ADF descriptions) |
-| Qase | publishes the test cases | `req2test publish runs/<ts> --to qase` (API v1, steps + expected result, requirement tags) |
+| Jira Cloud | publishes the planner's tasks | `req2test publish runs/<ts> --to jira`: an agent (`claude -p`) with the Atlassian MCP tools creates the issues; `--jira-mode rest` calls the REST API v3 directly |
+| Qase | publishes the test cases | `req2test publish runs/<ts> --to qase`: an agent with the Qase MCP tools creates the cases (steps, expected result, requirement tags); `--qase-mode rest` calls API v1 directly |
 
 `publish` is a **dry run by default**: it prints what it would create and sends nothing. Add `--apply` to create issues and cases.
 Agents answer in a strict Markdown shape (`## Tasks` numbered list, `### TC-n:` blocks) that the quality gate enforces and the connectors parse.

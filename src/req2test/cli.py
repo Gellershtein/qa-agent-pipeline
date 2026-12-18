@@ -7,7 +7,7 @@ from .config import load_dotenv
 from .connectors import ApiError, ConfigError, ConfluenceSource, FileSource
 from .gates import HumanEscalation
 from .pipeline import run_pipeline
-from .publish import TARGETS, publish_run
+from .publish import MODES, TARGETS, publish_run
 from .providers import PROVIDER_NAMES, ProviderError, get_provider
 
 
@@ -26,6 +26,8 @@ def main(argv: list[str] | None = None) -> int:
     pub = sub.add_parser("publish", help="publish a finished run to Jira (tasks) and/or Qase (test cases)")
     pub.add_argument("run_dir", help="a runs/<timestamp> folder")
     pub.add_argument("--to", nargs="+", choices=TARGETS, default=list(TARGETS))
+    pub.add_argument("--jira-mode", choices=MODES, default="mcp", help="mcp: an agent with Atlassian MCP tools (default); rest: direct API")
+    pub.add_argument("--qase-mode", choices=MODES, default="mcp", help="mcp: an agent with Qase MCP tools (default); rest: direct API")
     pub.add_argument("--apply", action="store_true", help="really create issues/cases; without it nothing is sent")
 
     args = p.parse_args(argv)
@@ -36,7 +38,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "publish":
         try:
-            done = publish_run(args.run_dir, tuple(args.to), apply=args.apply)
+            done = publish_run(args.run_dir, tuple(args.to), apply=args.apply, jira_mode=args.jira_mode, qase_mode=args.qase_mode)
         except (ApiError, ConfigError, ProviderError, OSError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1

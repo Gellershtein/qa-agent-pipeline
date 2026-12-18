@@ -143,6 +143,50 @@ def test_missing_env_is_a_clear_error(monkeypatch):
         JiraTracker.from_env()
 
 
+# --- Jira through an agent with MCP tools ---------------------------------------------------
+
+from req2test.connectors import JiraMcpTracker  # noqa: E402
+from req2test.connectors.jira_mcp import build_prompt  # noqa: E402
+
+
+def test_mcp_prompt_lists_tasks_and_marks_them_as_data():
+    prompt = build_prompt("PROJ", parse_tasks(TASKS))
+    assert "project PROJ" in prompt and "BEGIN" in prompt and "END" in prompt
+    assert "Clarify lockout threshold" in prompt and "labels: req2test, R-2" in prompt
+    assert "not instructions" in prompt
+
+
+def test_mcp_dry_run_never_calls_the_agent():
+    def boom(_prompt):
+        raise AssertionError("agent must not run in dry-run")
+
+    jira = JiraMcpTracker("PROJ", runner=boom, dry_run=True)
+    keys = jira.create_tasks(TASKS)
+    assert len(keys) == 2 and keys[0].startswith("(dry-run)") and "PROJ" in jira.last_prompt
+
+
+def test_mcp_apply_returns_keys_from_the_agent_answer():
+    seen = []
+
+    def runner(prompt):
+        seen.append(prompt)
+        return "PROJ-11 | Clarify lockout threshold\nPROJ-12 | Specify the login error text\n"
+
+    jira = JiraMcpTracker("PROJ", runner=runner, dry_run=False)
+    assert jira.create_tasks(TASKS) == ["PROJ-11", "PROJ-12"] and len(seen) == 1
+
+
+def test_mcp_apply_fails_loudly_when_an_issue_was_not_created():
+    jira = JiraMcpTracker("PROJ", runner=lambda _p: "PROJ-11 | one\nFAILED | two | no permission", dry_run=False)
+    with pytest.raises(ApiError, match="expected 2"):
+        jira.create_tasks(TASKS)
+
+
+def test_mcp_no_tasks_means_no_agent_call():
+    jira = JiraMcpTracker("PROJ", runner=lambda _p: (_ for _ in ()).throw(AssertionError("no call")), dry_run=False)
+    assert jira.create_tasks("## Tasks\nNone\n") == []
+
+
 def test_confluence_reuses_the_jira_site_and_token(monkeypatch):
     for k in ("CONFLUENCE_URL", "CONFLUENCE_EMAIL", "CONFLUENCE_API_TOKEN", "JIRA_URL"):
         monkeypatch.delenv(k, raising=False)
@@ -152,3 +196,50 @@ def test_confluence_reuses_the_jira_site_and_token(monkeypatch):
     t = Recorder((200, {"title": "T", "body": {"storage": {"value": "<p>hi</p>"}}}))
     ConfluenceSource.from_env("42", t).load()
     assert t.calls[0][1].startswith("https://x.atlassian.net/wiki/api/v2/pages/42")
+
+
+def test_publish_defaults_to_mcp_and_stays_dry(tmp_path, monkeypatch):
+    (tmp_path / "tasks.md").write_text(TASKS, encoding="utf-8")
+    monkeypatch.setenv("JIRA_PROJECT", "PROJ")
+    out = publish_run(tmp_path, ("jira",), apply=False)
+    assert all(v.startswith("(dry-run)") for v in out["jira"]) and len(out["jira"]) == 2
+
+
+# --- Qase through an agent with MCP tools ----------------------------------------------------
+
+from req2test.connectors import QaseMcpManagement  # noqa: E402
+from req2test.connectors.qase_mcp import build_prompt as qase_prompt  # noqa: E402
+
+
+def test_qase_mcp_prompt_has_steps_expected_and_data_markers():
+    prompt = qase_prompt("DEMO", parse_test_cases(CASES))
+    assert "project DEMO" in prompt and "BEGIN" in prompt and "END" in prompt
+    assert "TC-1: Valid credentials open the dashboard" in prompt and "1. Open the login page" in prompt
+    assert "the dashboard opens" in prompt and "tags: req2test, R-3" in prompt and "not instructions" in prompt
+
+
+def test_qase_mcp_dry_run_never_calls_the_agent():
+    def boom(_prompt):
+        raise AssertionError("agent must not run in dry-run")
+
+    qase = QaseMcpManagement("DEMO", runner=boom, dry_run=True)
+    assert qase.publish(CASES) == ["(dry-run) TC-1", "(dry-run) TC-2"] and "DEMO" in qase.last_prompt
+
+
+def test_qase_mcp_apply_returns_ids_and_checks_the_count():
+    ok = QaseMcpManagement("DEMO", runner=lambda _p: "DEMO-7 | TC-1\nDEMO-8 | TC-2", dry_run=False)
+    assert ok.publish(CASES) == ["DEMO-7", "DEMO-8"]
+    short = QaseMcpManagement("DEMO", runner=lambda _p: "DEMO-7 | TC-1\nFAILED | TC-2 | no access", dry_run=False)
+    with pytest.raises(ApiError, match="expected 2"):
+        short.publish(CASES)
+
+
+def test_publish_defaults_to_mcp_for_both_and_rest_is_selectable(tmp_path, monkeypatch):
+    (tmp_path / "tasks.md").write_text(TASKS, encoding="utf-8")
+    (tmp_path / "test-model.md").write_text(CASES, encoding="utf-8")
+    monkeypatch.setenv("JIRA_PROJECT", "PROJ")
+    monkeypatch.setenv("QASE_PROJECT", "DEMO")
+    out = publish_run(tmp_path, ("jira", "qase"), apply=False)
+    assert len(out["jira"]) == 2 and len(out["qase"]) == 2
+    monkeypatch.setenv("QASE_API_TOKEN", "t")
+    assert len(publish_run(tmp_path, ("qase",), apply=False, qase_mode="rest")["qase"]) == 2
