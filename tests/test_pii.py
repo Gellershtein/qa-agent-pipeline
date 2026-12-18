@@ -1,0 +1,71 @@
+import json
+
+from req2test.agents import AGENTS, DATA_NOT_INSTRUCTIONS
+from req2test.pii import mask_pii
+from req2test.pipeline import run_pipeline
+from req2test.providers import FakeProvider
+
+
+def masked(text):
+    return mask_pii(text)[0]
+
+
+def test_masks_emails_and_phones():
+    out = masked("Write to ivan.petrov@example.com or call +7 (916) 123-45-67 / 8 916 123 45 67.")
+    assert "ivan.petrov" not in out and "[EMAIL]" in out
+    assert out.count("[PHONE]") == 2 and "916" not in out
+
+
+def test_card_numbers_only_when_luhn_valid():
+    out = masked("Card 4111 1111 1111 1111 and order number 1234 5678 9012 3456")
+    assert "[CARD]" in out and "4111" not in out
+    assert "1234 5678 9012 3456" in out  # fails Luhn, left alone
+
+
+FAKE_TOKEN = "gh" + "p_" + "abcdefghijklmnopqrstuvwxyz123456"  # built from parts so scanners do not flag the repo
+
+
+def test_secrets_and_url_parameters():
+    out = masked(
+        f"token {FAKE_TOKEN} and https://x.example/path?session=abc123def456&page=2 "
+        "and Authorization: Bearer abcdefghijklmnop1234567890 and password=hunter2hunter2"
+    )
+    assert FAKE_TOKEN not in out and "abc123def456" not in out and "hunter2" not in out
+    assert "page=2" in out and "[SECRET]" in out
+
+
+def test_ip_addresses_are_validated():
+    out = masked("server 10.20.30.40 and version 1.2.3.999")
+    assert "[IP]" in out and "10.20.30.40" not in out and "1.2.3.999" in out
+
+
+def test_ordinary_requirements_are_untouched():
+    text = "The quantity must be between 1 and 50 items. Build 1.4.2 is required. The order limit is 1000."
+    out, report = mask_pii(text)
+    assert out == text and report.total == 0
+
+
+def test_masking_is_idempotent():
+    once = masked("mail a@b.com phone +7 916 123 45 67")
+    assert masked(once) == once
+
+
+def test_pipeline_masks_before_the_model_and_before_saving(tmp_path):
+    provider = FakeProvider()
+    result = run_pipeline("Users log in. Support: help@corp.com, +7 916 123 45 67.", provider, tmp_path)
+    assert all("help@corp.com" not in prompt and "916" not in prompt for _, prompt in provider.calls)
+    saved = (result.run_dir / "requirements.md").read_text()
+    assert "[EMAIL]" in saved and "help@corp.com" not in saved
+    assert json.loads((result.run_dir / "pii-report.json").read_text()) == {"EMAIL": 1, "PHONE": 1}
+
+
+def test_keep_pii_switch_sends_text_unchanged(tmp_path):
+    provider = FakeProvider()
+    run_pipeline("Mail help@corp.com", provider, tmp_path, mask=False)
+    assert any("help@corp.com" in prompt for _, prompt in provider.calls)
+    assert not list(tmp_path.glob("*/pii-report.json"))
+
+
+def test_every_agent_prompt_says_requirements_are_data():
+    for spec in AGENTS:
+        assert DATA_NOT_INSTRUCTIONS in spec.system_prompt()

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .agents import AGENTS, AgentSpec
 from .gates import HumanEscalation, check_gate, needs_human
+from .pii import PiiReport, mask_pii
 from .providers import LLMProvider
 
 MAX_ATTEMPTS = 2
@@ -16,6 +17,7 @@ MAX_ATTEMPTS = 2
 class RunResult:
     run_dir: Path
     artifacts: dict[str, Path] = field(default_factory=dict)
+    pii: PiiReport = field(default_factory=PiiReport)
 
 
 def _run_agent(provider: LLMProvider, spec: AgentSpec, context: str) -> str:
@@ -32,12 +34,19 @@ def _run_agent(provider: LLMProvider, spec: AgentSpec, context: str) -> str:
     raise HumanEscalation(spec.id, f"quality gate failed after {MAX_ATTEMPTS} attempts: {'; '.join(gate.issues)}")
 
 
-def run_pipeline(requirements: str, provider: LLMProvider, out_dir: str | Path = "runs") -> RunResult:
-    """requirements -> review -> tasks -> test model -> report. Each step passes a gate first."""
+def run_pipeline(
+    requirements: str, provider: LLMProvider, out_dir: str | Path = "runs", mask: bool = True
+) -> RunResult:
+    """requirements -> review -> tasks -> test model -> report. Each step passes a gate first.
+
+    With `mask` (default) personal data and secrets are replaced before any model sees the text and before it is saved."""
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     run_dir = Path(out_dir) / stamp
     run_dir.mkdir(parents=True, exist_ok=True)
     result = RunResult(run_dir)
+    if mask:
+        requirements, result.pii = mask_pii(requirements)
+        (run_dir / "pii-report.json").write_text(json.dumps(result.pii.counts, indent=2), encoding="utf-8")
     (run_dir / "requirements.md").write_text(requirements, encoding="utf-8")
 
     context = f"# Requirements\n\n{requirements}"

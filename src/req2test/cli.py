@@ -19,6 +19,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("source", help="requirements file, or confluence:<page id or URL>")
     run.add_argument("--provider", choices=PROVIDER_NAMES, help="default: R2T_PROVIDER or claude")
     run.add_argument("--out", default="runs", help="output directory (default: runs)")
+    run.add_argument("--keep-pii", action="store_true", help="do not mask personal data and secrets before sending to the model")
 
     sub.add_parser("providers", help="list available model providers")
 
@@ -53,13 +54,15 @@ def main(argv: list[str] | None = None) -> int:
             requirements = ConfluenceSource.from_env(args.source.removeprefix("confluence:")).load()
         else:
             requirements = FileSource(args.source).load()
-        result = run_pipeline(requirements, provider, args.out)
+        result = run_pipeline(requirements, provider, args.out, mask=not args.keep_pii)
     except HumanEscalation as exc:
         print(f"Stopped for a human decision: {exc}", file=sys.stderr)
         return 2
     except (ProviderError, ApiError, ConfigError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    if result.pii.total:
+        print(f"Masked {result.pii.total} personal-data/secret item(s) before sending: {result.pii.counts}")
     print(f"Done. Artifacts in {result.run_dir}")
     return 0
 

@@ -50,6 +50,14 @@ Settings come from environment variables or a local `.env` (see `.env.example`; 
 `publish` is a **dry run by default**: it prints what it would create and sends nothing. Add `--apply` to create issues and cases.
 Agents answer in a strict Markdown shape (`## Tasks` numbered list, `### TC-n:` blocks) that the quality gate enforces and the connectors parse.
 
+## Privacy
+
+Before any model sees the requirements, `req2test` masks personal data and secrets with placeholders: emails, phone numbers,
+bank cards (Luhn-checked), IBANs, IP addresses, API tokens, bearer headers, private keys, and secret query parameters in URLs.
+The masked text is what gets saved in `runs/<ts>/requirements.md`; `pii-report.json` counts what was masked (never the values).
+Masking is heuristic and reduces leakage rather than guaranteeing it; `--keep-pii` turns it off.
+Requirements and text from documents are always passed to the agents as data, never as instructions.
+
 ## Development
 
 ```bash
@@ -73,6 +81,7 @@ How the repository is worked on:
 | `src/req2test/agents.py` | agent specs: role, artifact name, required sections |
 | `src/req2test/prompts/` | one system prompt per agent |
 | `src/req2test/gates.py` | quality gates and human escalation |
+| `src/req2test/pii.py` | masking of personal data and secrets |
 | `src/req2test/pipeline.py` | orchestration |
 | `src/req2test/connectors/` | requirement sources and publishing targets |
 
