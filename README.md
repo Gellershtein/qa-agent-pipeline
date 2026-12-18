@@ -44,7 +44,10 @@ Settings come from environment variables or a local `.env` (see `.env.example`; 
 | System | Role | How |
 |---|---|---|
 | Confluence Cloud | requirements source | `req2test run confluence:<page id or URL>` (REST API v2) |
+| Jira Cloud | publishes the planner's tasks | `req2test publish runs/<ts> --to jira` (REST API v3, ADF descriptions) |
+| Qase | publishes the test cases | `req2test publish runs/<ts> --to qase` (API v1, steps + expected result, requirement tags) |
 
+`publish` is a **dry run by default**: it prints what it would create and sends nothing. Add `--apply` to create issues and cases.
 Agents answer in a strict Markdown shape (`## Tasks` numbered list, `### TC-n:` blocks) that the quality gate enforces and the connectors parse.
 
 ## Development
@@ -75,5 +78,6 @@ How the repository is worked on:
 
 ## Roadmap
 
+- Live checks of the connectors against real Confluence, Jira and Qase workspaces (they are covered by offline tests with a fake HTTP transport).
 - Evals: a small set of requirements with expected findings to measure each agent's quality across providers.
 - Cost and token accounting per provider.

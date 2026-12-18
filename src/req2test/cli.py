@@ -7,6 +7,7 @@ from .config import load_dotenv
 from .connectors import ApiError, ConfigError, ConfluenceSource, FileSource
 from .gates import HumanEscalation
 from .pipeline import run_pipeline
+from .publish import TARGETS, publish_run
 from .providers import PROVIDER_NAMES, ProviderError, get_provider
 
 
@@ -21,10 +22,29 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("providers", help="list available model providers")
 
+    pub = sub.add_parser("publish", help="publish a finished run to Jira (tasks) and/or Qase (test cases)")
+    pub.add_argument("run_dir", help="a runs/<timestamp> folder")
+    pub.add_argument("--to", nargs="+", choices=TARGETS, default=list(TARGETS))
+    pub.add_argument("--apply", action="store_true", help="really create issues/cases; without it nothing is sent")
+
     args = p.parse_args(argv)
     load_dotenv()
     if args.cmd == "providers":
         print("\n".join(PROVIDER_NAMES))
+        return 0
+
+    if args.cmd == "publish":
+        try:
+            done = publish_run(args.run_dir, tuple(args.to), apply=args.apply)
+        except (ApiError, ConfigError, ProviderError, OSError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        for target, items in done.items():
+            print(f"{target}: {len(items)} item(s)")
+            for item in items:
+                print(f"  {item}")
+        if not args.apply:
+            print("Dry run: nothing was sent. Add --apply to create them.")
         return 0
 
     try:

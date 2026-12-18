@@ -3,11 +3,12 @@ import json
 import pytest
 
 from req2test.agents import AGENTS
-from req2test.connectors import ApiError, ConfigError, ConfluenceSource
+from req2test.connectors import ApiError, ConfigError, ConfluenceSource, JiraTracker, QaseManagement
 from req2test.connectors.confluence import page_id_from, storage_to_text
 from req2test.connectors.parse import parse_tasks, parse_test_cases
 from req2test.gates import check_gate
 from req2test.providers import FakeProvider
+from req2test.publish import publish_run
 
 TASKS = """## Tasks
 1. Clarify lockout threshold - ask the analyst, resolves R-2.
@@ -86,11 +87,60 @@ def test_confluence_source_reads_page():
     assert text.startswith("# Login") and "Sign in works" in text
 
 
+def test_jira_dry_run_sends_nothing_and_builds_adf():
+    t = Recorder()
+    jira = JiraTracker("https://x.atlassian.net", "me@x.com", "tok", "PROJ", dry_run=True, transport=t)
+    keys = jira.create_tasks(TASKS)
+    assert t.calls == [] and len(keys) == 2 and keys[0].startswith("(dry-run)")
+    fields = jira.payloads[0]["fields"]
+    assert fields["project"] == {"key": "PROJ"} and fields["description"]["type"] == "doc"
+    assert "R-2" in fields["labels"] and "req2test" in fields["labels"]
+
+
+def test_jira_apply_creates_issues_and_returns_keys():
+    t = Recorder((201, {"key": "PROJ-1"}), (201, {"key": "PROJ-2"}))
+    jira = JiraTracker("https://x.atlassian.net", "me@x.com", "tok", "PROJ", dry_run=False, transport=t)
+    assert jira.create_tasks(TASKS) == ["PROJ-1", "PROJ-2"]
+    assert t.calls[0][0] == "POST" and t.calls[0][1].endswith("/rest/api/3/issue")
+
+
+def test_qase_payload_puts_expected_on_last_step_and_tags_requirements():
+    qase = QaseManagement("tok", "DEMO", dry_run=True)
+    qase.publish(CASES)
+    first = qase.payloads[0]
+    assert first["title"] == "TC-1: Valid credentials open the dashboard"
+    assert first["steps"][-1]["expected_result"] == "the dashboard opens" and first["steps"][0]["expected_result"] == ""
+    assert "R-3" in first["tags"] and first["preconditions"] == "user exists and is active"
+
+
+def test_qase_apply_uses_token_header_and_returns_ids():
+    t = Recorder((200, {"status": True, "result": {"id": 7}}), (200, {"status": True, "result": {"id": 8}}))
+    qase = QaseManagement("secret", "DEMO", dry_run=False, transport=t)
+    assert qase.publish(CASES) == ["DEMO-7", "DEMO-8"]
+    assert t.calls[0][2]["Token"] == "secret" and t.calls[0][1].endswith("/v1/case/DEMO")
+
+
 def test_http_error_becomes_api_error():
     t = Recorder((401, {"message": "bad token"}))
     with pytest.raises(ApiError) as exc:
         ConfluenceSource("https://x.atlassian.net", "me@x.com", "tok", "42", t).load()
     assert exc.value.status == 401
+
+
+def test_publish_run_is_dry_by_default(tmp_path, monkeypatch):
+    (tmp_path / "tasks.md").write_text(TASKS, encoding="utf-8")
+    (tmp_path / "test-model.md").write_text(CASES, encoding="utf-8")
+    for k, v in {"JIRA_URL": "https://x", "JIRA_EMAIL": "e", "JIRA_API_TOKEN": "t", "JIRA_PROJECT": "PROJ",
+                 "QASE_API_TOKEN": "t", "QASE_PROJECT": "DEMO"}.items():
+        monkeypatch.setenv(k, v)
+    out = publish_run(tmp_path, ("jira", "qase"), apply=False)
+    assert all(v.startswith("(dry-run)") for v in out["jira"] + out["qase"]) and len(out["qase"]) == 2
+
+
+def test_missing_env_is_a_clear_error(monkeypatch):
+    monkeypatch.delenv("JIRA_URL", raising=False)
+    with pytest.raises(ConfigError, match="JIRA_URL"):
+        JiraTracker.from_env()
 
 
 def test_confluence_reuses_the_jira_site_and_token(monkeypatch):
