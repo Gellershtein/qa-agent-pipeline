@@ -37,6 +37,16 @@ pytest
 
 Exit codes: `0` done, `1` error, `2` stopped for a human decision.
 
+## Connectors
+
+Settings come from environment variables or a local `.env` (see `.env.example`; never commit it). One Atlassian site and API token serve both Confluence and Jira.
+
+| System | Role | How |
+|---|---|---|
+| Confluence Cloud | requirements source | `req2test run confluence:<page id or URL>` (REST API v2) |
+
+Agents answer in a strict Markdown shape (`## Tasks` numbered list, `### TC-n:` blocks) that the quality gate enforces and the connectors parse.
+
 ## Development
 
 ```bash
@@ -61,6 +71,7 @@ How the repository is worked on:
 | `src/req2test/prompts/` | one system prompt per agent |
 | `src/req2test/gates.py` | quality gates and human escalation |
 | `src/req2test/pipeline.py` | orchestration |
+| `src/req2test/connectors/` | requirement sources and publishing targets |
 
 ## Roadmap
 

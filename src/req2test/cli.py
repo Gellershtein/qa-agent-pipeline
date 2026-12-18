@@ -4,7 +4,7 @@ import argparse
 import sys
 
 from .config import load_dotenv
-from .connectors import ApiError, ConfigError, FileSource
+from .connectors import ApiError, ConfigError, ConfluenceSource, FileSource
 from .gates import HumanEscalation
 from .pipeline import run_pipeline
 from .providers import PROVIDER_NAMES, ProviderError, get_provider
@@ -15,7 +15,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     run = sub.add_parser("run", help="run the pipeline on a requirements file")
-    run.add_argument("source", help="path to a requirements .md/.txt file")
+    run.add_argument("source", help="requirements file, or confluence:<page id or URL>")
     run.add_argument("--provider", choices=PROVIDER_NAMES, help="default: R2T_PROVIDER or claude")
     run.add_argument("--out", default="runs", help="output directory (default: runs)")
 
@@ -29,7 +29,10 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         provider = get_provider(args.provider)
-        requirements = FileSource(args.source).load()
+        if args.source.startswith("confluence:"):
+            requirements = ConfluenceSource.from_env(args.source.removeprefix("confluence:")).load()
+        else:
+            requirements = FileSource(args.source).load()
         result = run_pipeline(requirements, provider, args.out)
     except HumanEscalation as exc:
         print(f"Stopped for a human decision: {exc}", file=sys.stderr)
