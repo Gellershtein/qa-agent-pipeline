@@ -8,8 +8,9 @@ from .http import env
 from .parse import TaskItem, parse_tasks
 
 LABEL = "req2test"
-# Tool names depend on how the Atlassian MCP server is registered; override with R2T_JIRA_MCP_TOOLS.
-DEFAULT_TOOLS = "mcp__atlassian__createJiraIssue,mcp__claude_ai_Atlassian_Rovo__createJiraIssue"
+# The Atlassian MCP server (https://mcp.atlassian.com/v2/mcp) registered under the name "atlassian".
+# If you registered it under another name, override with R2T_JIRA_MCP_TOOLS.
+DEFAULT_TOOLS = "mcp__atlassian__createJiraIssue"
 
 
 def build_prompt(project_key: str, tasks: list[TaskItem]) -> str:

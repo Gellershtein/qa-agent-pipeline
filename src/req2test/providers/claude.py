@@ -17,8 +17,10 @@ class ClaudeProvider(LLMProvider):
 
     def complete(self, system: str, prompt: str, *, max_tokens: int = 4096) -> LLMResponse:
         if self.mode == "cli":
-            text = run_cli(["claude", "-p", "--model", self.model], f"{system}\n\n{prompt}")
-            return LLMResponse(text, self.name, self.model)
+            # Hermetic call: no CLAUDE.md, memory, skills, hooks or MCP servers from the user's setup, and no tools,
+            # so the same input gives the same kind of answer on any machine. The agent prompt is the system prompt.
+            argv = ["claude", "-p", "--safe-mode", "--tools", "", "--model", self.model, "--system-prompt", system]
+            return LLMResponse(run_cli(argv, prompt), self.name, self.model)
         try:
             import anthropic
         except ImportError as exc:
