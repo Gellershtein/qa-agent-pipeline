@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .agents import AGENTS, AgentSpec
+from .autotests import write_files
 from .gates import HumanEscalation, check_gate, needs_human
 from .pii import PiiReport, mask_pii
 from .providers import LLMProvider
@@ -55,6 +56,8 @@ def run_pipeline(
         path = run_dir / spec.artifact
         path.write_text(output + "\n", encoding="utf-8")
         result.artifacts[spec.id] = path
+        if spec.id == "autotests":
+            write_files(output, run_dir)  # static checks already passed in the gate; nothing is executed
         reason = needs_human(spec, output)
         if reason:
             _write_meta(run_dir, provider, status="escalated", reason=reason)

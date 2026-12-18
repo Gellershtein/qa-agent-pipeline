@@ -37,6 +37,13 @@ pytest
 
 Exit codes: `0` done, `1` error, `2` stopped for a human decision.
 
+## Autotests
+
+After the test model, one agent writes pytest tests (one file per test case, steps as comments, a `# TODO` wherever the target
+system is unknown) and another reviews them against the test cases and reports a traceability line per case.
+The generated code is **never executed** by the pipeline: it is only parsed (syntax, safe `tests/test_*.py` names, at least one
+`test_*` function) and written to `runs/<ts>/autotests/`. Run it yourself after you have read it.
+
 ## Connectors
 
 Settings come from environment variables or a local `.env` (see `.env.example`; never commit it). One Atlassian site and API token (`JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`) serve both Confluence (read by script) and the Jira REST mode.
@@ -82,6 +89,7 @@ How the repository is worked on:
 | `src/req2test/prompts/` | one system prompt per agent |
 | `src/req2test/gates.py` | quality gates and human escalation |
 | `src/req2test/pii.py` | masking of personal data and secrets |
+| `src/req2test/autotests.py` | static validation and writing of generated tests |
 | `src/req2test/pipeline.py` | orchestration |
 | `src/req2test/connectors/` | requirement sources and publishing targets |
 
@@ -90,3 +98,4 @@ How the repository is worked on:
 - Live checks of the connectors against real Confluence, Jira and Qase workspaces (they are covered by offline tests with a fake HTTP transport).
 - Evals: a small set of requirements with expected findings to measure each agent's quality across providers.
 - Cost and token accounting per provider.
+

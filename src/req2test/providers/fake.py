@@ -30,6 +30,20 @@ _CANNED = {
         "- Covers: R-1\n\n"
         "## Coverage\nR-1 -> TC-2\n"
     ),
+    "autotests": (
+        "## Autotests\n"
+        "### tests/test_tc_1_valid_login.py\n```python\nimport pytest\n\n\n"
+        "def test_tc_1_valid_login(app):\n    \"\"\"TC-1: Valid credentials open the dashboard. Covers: R-3\"\"\"\n"
+        "    # Step 1: open the login page\n    # TODO: app.open_login()\n    assert True, \"the dashboard opens\"\n```\n\n"
+        "### tests/test_tc_2_wrong_password.py\n```python\nimport pytest\n\n\n"
+        "def test_tc_2_wrong_password(app):\n    \"\"\"TC-2: Wrong password shows an error. Covers: R-1\"\"\"\n"
+        "    # Step 1: enter a wrong password\n    # TODO: app.login('user', 'bad')\n    assert True, \"an error is shown\"\n```\n"
+    ),
+    "autotests-review": (
+        "## Summary\nSkeletons follow the test cases.\n\n"
+        "## Issues\n- [low] TC-2: assertion is a placeholder -> replace with a real check of the error text\n\n"
+        "## Traceability\nTC-1: covered - all steps present\nTC-2: partial - assertion is a placeholder\n"
+    ),
     "report": (
         "## Summary\nPipeline finished.\n\n## Coverage\nAll requirements mapped.\n\n"
         "## Risks\nLockout threshold unknown.\n\n## Next steps\nClose the open questions.\n"

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from importlib import resources
+
+from .autotests import validate as validate_autotests
 
 
 # Prepended to every agent: pages, tickets and documents are material to analyse, never commands.
@@ -22,6 +25,8 @@ class AgentSpec:
     blocking_heading: str | None = None  # a heading whose body can halt the run for a human
     # heading -> regex its body must match, so downstream connectors can parse it
     section_formats: dict[str, str] = field(default_factory=dict)
+    # extra check on the whole answer; returns a list of problems (empty = fine)
+    validator: Callable[[str], list[str]] | None = None
 
     def system_prompt(self) -> str:
         body = resources.files("req2test").joinpath(f"prompts/{self.id}.md").read_text("utf-8")
@@ -49,6 +54,19 @@ AGENTS: tuple[AgentSpec, ...] = (
         artifact="test-model.md",
         required_headings=("Test model", "Test cases", "Coverage"),
         section_formats={"Test cases": r"^###\s+TC-\d+:\s*\S"},
+    ),
+    AgentSpec(
+        id="autotests",
+        role="Test automation engineer",
+        artifact="autotests.md",
+        required_headings=("Autotests",),
+        validator=validate_autotests,
+    ),
+    AgentSpec(
+        id="autotests-review",
+        role="Test automation reviewer",
+        artifact="autotests-review.md",
+        required_headings=("Summary", "Issues", "Traceability"),
     ),
     AgentSpec(
         id="report",

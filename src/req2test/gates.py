@@ -34,6 +34,8 @@ def check_gate(spec: AgentSpec, output: str) -> GateResult:
             issues.append(f"section '## {heading}' is empty")
         elif heading in spec.section_formats and not re.search(spec.section_formats[heading], body, re.MULTILINE):
             issues.append(f"section '## {heading}' does not follow the required format")
+    if spec.validator:
+        issues.extend(spec.validator(output))
     return GateResult(not issues, issues)
 
 
