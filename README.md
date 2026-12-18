@@ -44,6 +44,12 @@ system is unknown) and another reviews them against the test cases and reports a
 The generated code is **never executed** by the pipeline: it is only parsed (syntax, safe `tests/test_*.py` names, at least one
 `test_*` function) and written to `runs/<ts>/autotests/`. Run it yourself after you have read it.
 
+## Telegram bot
+
+`req2test bot` serves requirements sent as a message or a `.md`/`.txt` file and replies with the review, tasks, test model,
+autotest review, report and a zip of the generated tests. Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_ALLOWED_CHATS`
+(comma-separated chat ids); the bot **refuses to start** with an empty allow-list and silently ignores every other chat.
+
 ## Connectors
 
 Settings come from environment variables or a local `.env` (see `.env.example`; never commit it). One Atlassian site and API token (`JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`) serve both Confluence (read by script) and the Jira REST mode.
@@ -90,6 +96,7 @@ How the repository is worked on:
 | `src/req2test/gates.py` | quality gates and human escalation |
 | `src/req2test/pii.py` | masking of personal data and secrets |
 | `src/req2test/autotests.py` | static validation and writing of generated tests |
+| `src/req2test/telegram_bot.py` | Telegram interface |
 | `src/req2test/pipeline.py` | orchestration |
 | `src/req2test/connectors/` | requirement sources and publishing targets |
 

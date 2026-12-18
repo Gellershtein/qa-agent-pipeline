@@ -23,6 +23,9 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("providers", help="list available model providers")
 
+    bot = sub.add_parser("bot", help="run the Telegram bot (requirements in, artifacts out)")
+    bot.add_argument("--provider", choices=PROVIDER_NAMES, help="default: R2T_PROVIDER or claude")
+
     pub = sub.add_parser("publish", help="publish a finished run to Jira (tasks) and/or Qase (test cases)")
     pub.add_argument("run_dir", help="a runs/<timestamp> folder")
     pub.add_argument("--to", nargs="+", choices=TARGETS, default=list(TARGETS))
@@ -35,6 +38,20 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "providers":
         print("\n".join(PROVIDER_NAMES))
         return 0
+
+    if args.cmd == "bot":
+        from .telegram_bot import Bot
+
+        try:
+            bot = Bot.from_env(get_provider(args.provider))
+        except (ConfigError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print("Bot started. Press Ctrl+C to stop.", flush=True)
+        try:
+            bot.run_forever()
+        except KeyboardInterrupt:
+            return 0
 
     if args.cmd == "publish":
         try:
