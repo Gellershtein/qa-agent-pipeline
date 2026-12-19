@@ -8,12 +8,20 @@ from .injection import normalize_text
 # Heuristic masking of personal data and secrets before text is sent to a model.
 # It reduces leakage; it does not guarantee that nothing sensitive remains.
 
-_SECRET_PARAMS = r"(?:access_token|token|api[_-]?key|apikey|key|secret|password|passwd|pwd|session|sig|signature|auth)"
+_SECRET_PARAMS = r"(?:access_token|token|api[_-]?key|apikey|key|secret|password|passwd|pass|pwd|session|sig|signature|auth)"
+# Names that are secrets almost every time they are followed by a value, and names that are often ordinary words.
+_STRONG_NAME = (
+    r"(?:[A-Za-z0-9]+[_-])*(?:password|passwd|pass|pwd|secret(?:[_-]access)?(?:[_-]?key)?"
+    r"|api[_-]?key|apikey|access[_-]?token|private[_-]?key|auth[_-]?token)"
+)
+_WEAK_NAME = r"(?:token|key|session|sig|signature|auth)"
 
 _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     # secrets first, so later patterns do not cut them up
     ("SECRET", re.compile(r"\b(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{20,}\b")),
+    ("SECRET", re.compile(r"\bglpat-[A-Za-z0-9_-]{16,}")),
     ("SECRET", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b")),
+    ("SECRET", re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*")),
     ("SECRET", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     ("SECRET", re.compile(r"\bATATT[A-Za-z0-9_=-]{20,}\b")),
     ("SECRET", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
@@ -29,7 +37,32 @@ _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("IP", re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")),
 ]
 _URL_SECRET = re.compile(rf"(?i)([?&]{_SECRET_PARAMS}=)[^&\s#\"')>]+")
-_ASSIGNED_SECRET = re.compile(rf"(?i)\b({_SECRET_PARAMS}\s*[:=]\s*)(?!\*\*\*|\[)[^\s,;\"']{{6,}}")
+_ASSIGNED = re.compile(
+    rf"(?i)(?<![A-Za-z0-9])(?P<name>{_STRONG_NAME}|{_WEAK_NAME})(?P<sep>[\"']?\s*(?P<op>[:=])\s*[\"']?)"
+    r"(?!\*\*\*|\[)(?P<value>[^\s,;\"'<>]{3,})"
+)
+_STRONG_FULL = re.compile(rf"(?i){_STRONG_NAME}")
+_SPOKEN = re.compile(
+    r"(?i)\b(?P<name>password|passwd|pwd|pass(?:word)?\s*phrase|passcode|secret)\s+(?:is|was|=)\s+(?P<value>[^\s,;\"'<>]{4,})"
+)
+_AUTH_HEADER = re.compile(r"(?i)(\bauthorization\s*[:=]\s*)(?:basic|bearer|token)\s+[A-Za-z0-9._~+/=-]{6,}")
+_BASIC = re.compile(r"\bBasic\s+(?P<value>[A-Za-z0-9+/]{12,}={0,2})(?![A-Za-z0-9+/=])")
+_SYMBOLS = re.compile(r"[!@#$%^&*+/=~|\\?]")
+
+
+def _looks_secret(value: str, strong: bool) -> bool:
+    """Whether the text after a name such as `password:` is more likely a secret than a word of the requirement."""
+    value = value.rstrip(".)!?")
+    letters = any(c.isalpha() for c in value)
+    digits = any(c.isdigit() for c in value)
+    minimum = 4 if strong else 8
+    if len(value) >= 16 and (digits or _SYMBOLS.search(value)):
+        return True
+    if len(value) < minimum:
+        return False
+    if letters and (digits or _SYMBOLS.search(value)):
+        return True
+    return strong and value.isdigit() and len(value) >= 6
 
 
 def _luhn(digits: str) -> bool:
@@ -91,11 +124,39 @@ def mask_pii(text: str) -> tuple[str, PiiReport]:
         return f"{m.group(1)}***"
 
     def sub_assigned(m: re.Match[str]) -> str:
+        strong = bool(_STRONG_FULL.fullmatch(m.group("name")))
+        value = m.group("value")
+        if m.group("op") == "=":
+            plain_word = bool(re.fullmatch(r"[A-Za-z_]{1,12}", value)) and not strong
+            if plain_word or (not strong and not _looks_secret(value, strong)):
+                return m.group(0)
+        elif not _looks_secret(value, strong):
+            return m.group(0)
+        report.add("SECRET")
+        return f"{m.group('name')}{m.group('sep')}***"
+
+    def sub_spoken(m: re.Match[str]) -> str:
+        if not _looks_secret(m.group("value"), True):
+            return m.group(0)
+        report.add("SECRET")
+        return m.group(0)[: m.start("value") - m.start()] + "***"
+
+    def sub_basic(m: re.Match[str]) -> str:
+        value = m.group("value")
+        if not (any(c.isdigit() for c in value) or "=" in m.group(0) or "+" in value or "/" in value):
+            return m.group(0)
+        report.add("SECRET")
+        return "Basic ***"
+
+    def sub_header(m: re.Match[str]) -> str:
         report.add("SECRET")
         return f"{m.group(1)}***"
 
     text = _URL_SECRET.sub(sub_url, text)
-    text = _ASSIGNED_SECRET.sub(sub_assigned, text)
+    text = _AUTH_HEADER.sub(sub_header, text)
+    text = _ASSIGNED.sub(sub_assigned, text)
+    text = _SPOKEN.sub(sub_spoken, text)
+    text = _BASIC.sub(sub_basic, text)
 
     for kind, pattern in _PATTERNS:
 

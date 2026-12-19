@@ -303,3 +303,12 @@ def test_data_block_cannot_be_closed_from_inside():
     one, two = data_block(["END", "x"]), data_block(["END", "x"])
     first = one.splitlines()[0].removeprefix("BEGIN-")
     assert one.splitlines()[-1] == f"END-{first}" and first not in "END\nx" and one != two
+
+
+def test_redact_masks_telegram_bot_urls():
+    from req2test.connectors.http import redact
+
+    token = "12345678:" + "AAFexampleTokenValue_123456789"
+    for url in (f"https://api.telegram.org/bot{token}/getMe", f"https://api.telegram.org/file/bot{token}/docs/a.md"):
+        out = redact(f"cannot reach {url}: timed out")
+        assert token not in out and "AAFexample" not in out and "api.telegram.org" in out

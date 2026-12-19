@@ -75,3 +75,43 @@ def test_oversized_or_wrong_type_files_are_rejected(tmp_path):
     bot.handle({"message": {"chat": {"id": 1}, "document": {"file_id": "F", "file_name": "x.exe", "file_size": 10}}})
     bot.handle({"message": {"chat": {"id": 1}, "document": {"file_id": "F", "file_name": "big.md", "file_size": 10**7}}})
     assert not t.sent("getFile") and not t.sent("sendDocument") and len(t.sent("sendMessage")) == 2
+
+
+TOKEN_URL_PART = "12345678:" + "AAFexampleTokenValue_123456789"
+
+
+class Unreachable:
+    def __call__(self, method, url, headers, body):
+        from req2test.connectors.errors import NetworkError
+
+        raise NetworkError(f"cannot reach {url}: timed out")
+
+
+def test_network_errors_never_carry_the_bot_token():
+    api = TelegramApi(TOKEN_URL_PART, Unreachable())
+    from req2test.connectors.errors import ApiError
+
+    for action in (lambda: api.call("getMe"), lambda: api.download("a/b.md"), lambda: api.send_document(1, "x.md", b"x")):
+        with pytest.raises(ApiError) as exc:
+            action()
+        assert TOKEN_URL_PART not in str(exc.value) and "AAFexample" not in str(exc.value)
+
+
+def test_run_forever_does_not_print_the_token(tmp_path, capsys):
+    calls = {"n": 0}
+
+    def transport(method, url, headers, body):
+        from req2test.connectors.errors import NetworkError
+
+        if url.endswith("/getUpdates") and calls["n"] == 0:
+            calls["n"] += 1
+            return 200, json.dumps({"ok": True, "result": [{"update_id": 1, "message": {"chat": {"id": 1}, "text": "hello there, long enough requirements text"}}]}).encode()
+        if url.endswith("/getUpdates"):
+            raise KeyboardInterrupt
+        raise NetworkError(f"cannot reach {url}: boom")
+
+    bot = make_bot(tmp_path, transport)
+    with pytest.raises(KeyboardInterrupt):
+        bot.run_forever(sleep=lambda s: None)
+    out = capsys.readouterr()
+    assert "AAFexample" not in out.out + out.err
