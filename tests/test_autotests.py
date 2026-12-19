@@ -79,3 +79,46 @@ def test_generated_tests_must_really_assert_and_follow_the_naming():
     assert any("Covers" in i for i in validate(no_doc))
     mismatch = GOOD.replace("tests/test_tc_1_login.py", "tests/test_tc_2_login.py")
     assert any("does not match the test case number" in i for i in validate(mismatch))
+
+
+def _wrap(body: str, imports: str = "import pytest\n") -> str:
+    return (
+        "## Autotests\n### tests/test_tc_1_x.py\n```python\n" + imports + "\n\n"
+        f'def test_tc_1_x(app):\n    """TC-1: x. Covers: R-1"""\n{body}\n```\n'
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '    sp = pytest.importorskip("subprocess")\n    assert sp.run(["id"])',
+        '    os = pytest.importorskip("os")\n    assert os',
+        "    assert ().__class__.__base__.__subclasses__()",
+        "    assert vars(__builtins__)['op' + 'en']",
+        "    assert type(app)",
+        "    assert dir(app)",
+        "    setattr(app, 'x', 1)\n    assert app",
+        "    breakpoint()\n    assert app",
+        "    f = getattr\n    assert f(app, 'x')",
+        '    assert (1, "never fails")',
+    ],
+)
+def test_validator_refuses_the_known_bypasses(body):
+    assert validate(_wrap(body))
+
+
+def test_from_import_of_importorskip_is_refused():
+    assert validate(_wrap("    assert app", "from pytest import importorskip\nimport pytest\n"))
+
+
+def test_async_test_functions_are_checked_as_tests():
+    async_ok = _wrap("    assert app").replace("def test_tc_1_x", "async def test_tc_1_x")
+    assert validate(async_ok) == []
+    async_bad = _wrap("    pass").replace("def test_tc_1_x", "async def test_tc_1_x")
+    assert any("no assert" in i for i in validate(async_bad))
+    async_evil = _wrap('    sp = pytest.importorskip("subprocess")\n    assert sp').replace("def test_tc_1_x", "async def test_tc_1_x")
+    assert validate(async_evil)
+
+
+def test_name_and_doc_dunders_and_normal_code_stay_allowed():
+    assert validate(_wrap("    assert app.__doc__ is not None or __name__\n    assert app.type == 'a', 'msg'")) == []

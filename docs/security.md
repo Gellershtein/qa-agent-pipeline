@@ -8,14 +8,25 @@
 - **Data, not instructions.** Every agent prompt starts with a rule that requirements and document text are material to analyse;
   instruction-like text is to be reported as a finding. Text passed to publishing agents is wrapped in a data block.
 - **Isolated model call.** The Claude CLI provider runs without the user's configuration, tools or MCP servers.
-  The agent that publishes through MCP runs confined too: only create-style tools (a validated allow-list, no wildcards),
-  no shell, file or web tools, no user settings, a single MCP server from a temporary minimal config (or `R2T_MCP_CONFIG`),
-  no Jira, Qase or Telegram credentials in its environment, and a random delimiter around the data it copies.
-- **Generated code is never executed.** Autotests are only parsed (syntax, safe `tests/test_*.py` names, at least one `test_*` function)
-  and written to `runs/<ts>/autotests/`.
+  The agent that publishes through MCP runs confined too, with these exact limits:
+  - No built-in tool at all: `--tools ""`, and every built-in is also denied by name (Bash, BashOutput, KillShell, Edit,
+    MultiEdit, Write, NotebookEdit, NotebookRead, Read, Glob, Grep, LS, WebFetch, WebSearch, Task, Agent, TodoWrite,
+    ExitPlanMode, SlashCommand, Skill, PowerShell, Monitor). It cannot read `.env` or `~/.ssh` and paste them into a ticket.
+  - Only create-style MCP tools (`mcp__<server>__create...`, plus the Atlassian site-id lookup) from a validated allow-list, no wildcards.
+  - Always `--strict-mcp-config` with one server: a minimal config generated for Jira, for Qase from `R2T_QASE_MCP_URL`, or the file in
+    `R2T_MCP_CONFIG`. With none of them the call is refused instead of connecting every MCP server of the user.
+  - No user settings (`--setting-sources project`); no Jira, Qase, Telegram or `R2T_*` variables and nothing named `*_TOKEN`,
+    `*_SECRET`, `*_PASSWORD`, `*_KEY` in its environment (`ANTHROPIC_*` and `CLAUDE_*` are kept); a random delimiter around the data.
+  The Claude CLI provider gets the same environment filter, and its system prompt (with the canary) goes in through a private
+  temporary file, not through the command line that `ps` shows.
+- **Generated code is never executed here.** Autotests are only parsed and written to `runs/<ts>/autotests/`. The static filter
+  (`autotests.py`) allows a short list of imports, refuses `open`, `exec`, `eval`, `compile`, `__import__`, `getattr`, `setattr`,
+  `delattr`, `vars`, `type`, `dir`, `breakpoint`, `importlib`, `pytest.importorskip` and every dunder attribute except `__name__` and
+  `__doc__`, and flags `assert <constant>` and `assert (a, b)`. It is a heuristic filter, not a sandbox: it can be bypassed by code
+  it does not model. Run generated tests only in a throwaway environment (container or VM without secrets or network).
 - **Dry run by default, and a guard in code.** `publish` sends nothing without `--apply`. It also refuses, dry run included, a run
-  whose `run.json` is not `done`, whose review has an open `[blocker]` finding or an unreadable verdict, or whose `tasks.md` /
-  `test-model.md` differ from the SHA-256 recorded when the run finished. The verdict written by the model is not trusted alone.
+  whose `run.json` is not `done`, whose review is missing, has an open `[blocker]` finding or an unreadable verdict, or whose `tasks.md` /
+  `test-model.md` differ from the SHA-256 recorded when the run finished. Each file is read once; the text that was hashed is the text sent. The verdict written by the model is not trusted alone.
 - **Bot allow-list.** `req2test bot` refuses to start without `TELEGRAM_ALLOWED_CHATS` and ignores every other chat.
 
 ## Injection scan, limits and canary

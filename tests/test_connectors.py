@@ -303,3 +303,59 @@ def test_data_block_cannot_be_closed_from_inside():
     one, two = data_block(["END", "x"]), data_block(["END", "x"])
     first = one.splitlines()[0].removeprefix("BEGIN-")
     assert one.splitlines()[-1] == f"END-{first}" and first not in "END\nx" and one != two
+
+
+def test_publishing_agent_has_no_builtin_tools_and_denies_each_by_name(monkeypatch):
+    import req2test.connectors.agent as agent
+
+    seen = {}
+    monkeypatch.setattr(agent, "run_cli", lambda argv, stdin, timeout=600, env=None: seen.update(argv=argv) or "PROJ-1 | a")
+    monkeypatch.delenv("R2T_MCP_CONFIG", raising=False)
+    agent.claude_runner("R2T_NONE", "mcp__atlassian__createJiraIssue", mcp_server=("atlassian", "https://x.example/mcp"))("p")
+    argv = seen["argv"]
+    assert argv[argv.index("--tools") + 1] == ""
+    denied = argv[argv.index("--disallowedTools") + 1].split(",")
+    for tool in ("Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Read", "Glob", "Grep", "Task", "TodoWrite"):
+        assert tool in denied
+
+
+def test_agent_without_any_mcp_config_is_refused_not_given_every_user_server(monkeypatch):
+    import req2test.connectors.agent as agent
+    from req2test.connectors import ConfigError
+
+    monkeypatch.setattr(agent, "run_cli", lambda *a, **k: pytest.fail("must not run"))
+    monkeypatch.delenv("R2T_MCP_CONFIG", raising=False)
+    with pytest.raises(ConfigError, match="R2T_MCP_CONFIG"):
+        agent.claude_runner("R2T_NONE", "mcp__qase__create_case")("p")
+
+
+def test_qase_agent_gets_a_minimal_generated_config_from_its_url(monkeypatch):
+    import req2test.connectors.agent as agent
+    from req2test.connectors.qase_mcp import QaseMcpManagement
+
+    seen = {}
+
+    def fake_run_cli(argv, stdin, timeout=600, env=None):
+        seen.update(argv=argv, config=Path(argv[argv.index("--mcp-config") + 1]).read_text())
+        return "DEMO-1 | a"
+
+    monkeypatch.setattr(agent, "run_cli", fake_run_cli)
+    monkeypatch.delenv("R2T_MCP_CONFIG", raising=False)
+    monkeypatch.setenv("R2T_QASE_MCP_URL", "https://qase.example/mcp")
+    QaseMcpManagement("DEMO").runner("p")
+    assert "--strict-mcp-config" in seen["argv"] and list(json.loads(seen["config"])["mcpServers"]) == ["qase"]
+
+
+@pytest.mark.parametrize("tool", ["mcp__claude_ai_Atlassian_Rovo__createJiraIssue", "mcp__my_server__create_case"])
+def test_server_names_with_underscores_are_accepted_for_create_tools(tool):
+    from req2test.connectors.agent import validate_tools
+
+    assert validate_tools(tool) == tool
+
+
+@pytest.mark.parametrize("tool", ["mcp__a_b__deleteIssue", "mcp__a__b__createX", "mcp__a__createX*", "Read", "mcp__*"])
+def test_other_tools_are_still_refused(tool):
+    from req2test.connectors.agent import validate_tools
+
+    with pytest.raises(ConfigError):
+        validate_tools(tool)
