@@ -8,10 +8,22 @@ One Atlassian site and one personal API token serve Confluence (read) and Jira. 
 | `JIRA_EMAIL`, `JIRA_API_TOKEN` | Jira REST, Confluence | one token for both |
 | `JIRA_PROJECT` | Jira | project key, for example `PROJ` |
 | `CONFLUENCE_URL`, `CONFLUENCE_EMAIL`, `CONFLUENCE_API_TOKEN` | Confluence | optional; fall back to the `JIRA_*` values |
-| `R2T_JIRA_MCP_TOOLS` | Jira MCP mode | override the allowed MCP tool names |
+| `JIRA_ISSUE_TYPE` | Jira | issue type of the created tasks (default `Task`) |
+| `R2T_JIRA_MCP_TOOLS` | Jira MCP mode | allowed MCP tool names, comma-separated (only `mcp__<server>__create...` names, no wildcards) |
 | `QASE_PROJECT` | Qase | project code, for example `DEMO` |
 | `QASE_API_TOKEN` | Qase REST mode only | |
-| `R2T_QASE_MCP_TOOLS` | Qase MCP mode | override the allowed MCP tool names |
+| `QASE_SUITE_TITLE` | Qase REST mode | suite that receives the cases (default `req2test <run folder name>`) |
+| `R2T_QASE_MCP_TOOLS` | Qase MCP mode | allowed MCP tool names, comma-separated, same rules |
+| `R2T_MCP_CONFIG` | MCP modes | path to an MCP config file passed to `claude --strict-mcp-config`, so the agent sees only the servers in it; by default Jira MCP mode generates a config with only the Atlassian server, and Qase MCP mode uses the servers registered for `claude` |
+| `R2T_HTTP_TIMEOUT` | REST modes, Confluence | request timeout in seconds (default `30`) |
+| `R2T_HTTP_RETRIES` | REST modes, Confluence | retries after a transient error (default `3`) |
+| `R2T_MAX_SOURCE_CHARS` | Confluence | the page text is cut after this many characters, with a warning at the top (default `200000`) |
+| `R2T_MAX_INPUT_CHARS` | `run` | longest accepted requirements text (default `200000`) |
+| `R2T_MAX_CONTEXT_CHARS` | `run` | longest context for one agent (default `400000`) |
+| `R2T_MAX_ITEMS` | `publish` | most tasks or cases created in one go (default `100`) |
+
+The model and provider variables are in [providers](providers.md). `req2test init` creates a local `.env` from `.env.example` (it never
+overwrites an existing one and makes the file readable by you only); `req2test doctor` shows which of these settings are present.
 
 ## Confluence (source)
 
@@ -42,11 +54,53 @@ req2test publish runs/<timestamp> --to qase --qase-mode rest --apply
 
 Cases carry steps, expected result and requirement tags. MCP mode needs a Qase MCP server registered for `claude`.
 
+## Publishing
+
+```bash
+req2test run examples/requirements.md --publish                 # a clean run, then a dry run for Jira and Qase
+req2test run my-requirements.md --publish jira --apply          # only Jira, for real
+req2test run my-requirements.md --publish jira qase --apply     # both
+req2test publish runs/<timestamp>                               # a finished run, dry run
+req2test publish runs/<timestamp> --to qase --apply
+req2test publish runs/<timestamp> --apply --again               # repeat a target that already finished
+```
+
+`--publish` with no target means both. `--apply` is only valid together with `--publish` on `run` (otherwise `error: --apply needs --publish`, exit 1).
+`publish` takes `--to jira qase` (default both), `--jira-mode` and `--qase-mode` (`mcp` or `rest`, default `mcp`).
+
+What happens, in order:
+
+1. **Checks.** The run must have `run.json` with `status: done`, a review without a blocker, and files whose SHA-256 matches
+   `artifact_hashes`. Otherwise `publish` refuses (exit 1). This also applies to a dry run.
+2. **Settings.** Even a dry run builds the connector, so the settings must exist: `JIRA_PROJECT` for Jira in MCP mode (`error: set JIRA_PROJECT (see .env.example)`),
+   `QASE_PROJECT` for Qase in MCP mode. REST mode needs more: `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`, `JIRA_PROJECT` for Jira and
+   `QASE_API_TOKEN`, `QASE_PROJECT` for Qase. Dummy values are enough for a dry run: nothing is sent.
+3. **Order.** Jira first (`tasks.md`), then Qase (`test-model.md`).
+4. **Repeat guard.** With `--apply`, a target that `published.json` marks `complete` is refused unless `--again` is given
+   (`... already published from this run (see published.json); use --again to repeat it`). A dry run is never refused for this reason.
+5. **Receipt.** After each target `published.json` is written in the run folder.
+
+```json
+{
+  "jira": {"items": ["PROJ-1 | Clarify lockout threshold"], "complete": true, "mode": "mcp", "at": "2026-01-01T10:00:00+00:00"},
+  "qase": {"items": ["TC-1", "TC-2"], "complete": true, "mode": "rest", "at": "2026-01-01T10:00:05+00:00"}
+}
+```
+
+`items` are the created ids or titles, `complete` says whether the target finished, `mode` is `mcp` or `rest`, `at` is the UTC time.
+
+If a target fails half-way, the command prints the error and then
+`Already created before the failure: <items> (see published.json in the run folder)`, exits with 1, and records the target with
+`complete: false`. Remove or keep what was created, fix the cause, and run `publish` again; a target recorded as `complete: false`
+is not blocked, a finished one is.
+
 ## Dry run and a safe first check
 
 `publish` without `--apply` only prints the items. A careful first live check:
 
 1. Create a throwaway test project (`DEMO` in Qase, `PROJ` in Jira) and a token limited to it.
-2. Run `req2test run examples/requirements.md --provider fake`, then `req2test publish <run dir>` and read the dry-run list.
+2. Run `req2test run examples/requirements.md --provider fake`, then set the variables the dry run needs
+   (`JIRA_PROJECT` and `QASE_PROJECT` in MCP mode; in REST mode also the base URL, email and tokens) and run `req2test publish <run dir>`.
+   Without them the command stops with `error: set JIRA_PROJECT (see .env.example)`. Read the dry-run list.
 3. Publish one target with `--apply`, look at the result in the tool, delete it, then try the other target.
 4. Only then point the settings at a real project.

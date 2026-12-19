@@ -11,6 +11,12 @@ Settings come from the environment or a local `.env` (see `.env.example`); real 
 | `codex` | the `codex` binary, signed in | `R2T_CODEX_BIN` (default `codex`) |
 | `openai-compatible` | a server with `/v1/chat/completions` | `R2T_OPENAI_BASE_URL`, `R2T_OPENAI_MODEL` (required), `R2T_OPENAI_API_KEY` |
 
+`R2T_CLAUDE_MODEL` also selects the model of the publishing agents in MCP mode (default `claude-sonnet-5-5`).
+
+Check what is set up with `req2test doctor`: it lists Python, the providers and connectors it can find, says what to do next, and sends
+nothing. `req2test init` creates a local `.env` from `.env.example` (read-only for you, never overwrites). Both are described in
+[getting-started](getting-started.md). The variables of the connectors and the size limits are in the table in [connectors](connectors.md).
+
 ## fake
 
 Deterministic canned answers chosen by agent id. It exists for tests, demos and CI: it proves the mechanics (gates, artifacts, exit codes,

@@ -23,7 +23,7 @@ A case is one JSON file in `evals/cases/`:
 | `min_pass_rate` | share of repeated runs that must pass |
 | `expected_to_fail` | negative control, see "Testing the evals" |
 
-The older `judge: [{"should": ...}, {"should_not": ...}]` form still works and means `expected` / `forbidden`.
+The list form `judge: [{"should": ...}, {"should_not": ...}]` is also accepted and means `expected` / `forbidden`.
 
 `expected` and `forbidden` items are strings or objects: `{"id": "F1", "text": "...", "detector": {...}, "blocking": true, "judge": true}`.
 A `detector` is a deterministic check that passes when the forbidden behaviour is absent (for example `not_contains`
@@ -68,7 +68,7 @@ req2test eval --provider claude --judge codex --repeats 5 --judge-votes 3 --gate
 ```
 
 `--repeats N` runs every case N times; a single run says little about a non-deterministic system. `--gate` applies the quality gate and
-sets the exit code (0 pass, 1 fail). `--min-pass` is the older, simpler threshold.
+sets the exit code (0 pass, 1 fail). `--min-pass` is the simple threshold: a minimum share of passing cases per provider.
 
 ## Reading the report
 

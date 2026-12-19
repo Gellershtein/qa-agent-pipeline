@@ -2,8 +2,10 @@
 
 ```mermaid
 flowchart LR
-    S[Source: file or Confluence page] --> M[Mask personal data and secrets]
-    M --> R[review] --> G1{gate}
+    S[Source: file or Confluence page] --> N[Size check and normalisation]
+    N --> M[Mask personal data and secrets]
+    M --> I[Injection scan]
+    I --> R[review] --> G1{gate}
     G1 -->|pass| T[tasks] --> G2{gate}
     G2 -->|pass| TM[test-model] --> G3{gate}
     G3 -->|pass| A[autotests] --> G4{gate}
@@ -21,8 +23,9 @@ flowchart LR
     P --> Q[Qase]
 ```
 
-The pipeline lives in `src/req2test/pipeline.py`. It reads the source, masks it (`pii.py`), and runs the agents from
-`agents.py` in order. Each agent gets the masked requirements plus the output of every earlier agent, and writes one artifact.
+The pipeline lives in `src/req2test/pipeline.py`. It reads the source and checks its size (`R2T_MAX_INPUT_CHARS`), normalises it
+(NFKC; zero-width, bidi-control and other invisible characters are dropped), masks it (`pii.py`), scans it for text that looks like an
+instruction to an agent (`injection.py`), and runs the agents from `agents.py` in order. Each agent gets the masked requirements plus the output of every earlier agent, and writes one artifact.
 
 ## Agents and artifacts
 
@@ -35,7 +38,30 @@ The pipeline lives in `src/req2test/pipeline.py`. It reads the source, masks it 
 | `autotests-review` | Test automation reviewer | `autotests-review.md` | Summary, Issues, Traceability |
 | `report` | Conductor | `report.md` | Summary, Coverage, Risks, Next steps |
 
-Every run also writes `requirements.md` (masked), `pii-report.json` (counts only) and `run.json` (status, reason, provider).
+Every run also writes these files next to the agent artifacts:
+
+| File | Content |
+|---|---|
+| `requirements.md` | the input after normalisation and masking |
+| `pii-report.json` | counts of masked items per kind, never the values (not written with `--keep-pii`) |
+| `injection-report.json` | `count`, `rules` and `findings` (rule, line, short snippet) of the injection scan; the scan only flags, it never changes the text |
+| `run.json` | the outcome of the run, see below |
+| `published.json` | the receipt of `publish --apply`, see [connectors](connectors.md) |
+
+`run.json` fields:
+
+| Field | Meaning |
+|---|---|
+| `status` | `done` or `escalated` (a person has to decide) |
+| `reason` | why the run stopped, with the agent id in brackets; empty when `done` |
+| `provider` | the provider name |
+| `artifact_hashes` | SHA-256 of `requirements.md` and every agent artifact that was written; `publish` compares them with the files on disk |
+| `injection_flags` | `count` and the list of `rules` that matched in the scan |
+| `stopped_after` | present only when the run was cut short with `stop_after` (used by evals) |
+
+The findings of the scan are also given to every agent as a short note before the requirements; the agents treat the document as data either way.
+An agent that echoes its system prompt (a canary string or the `agent_id:` line) stops the run with status `escalated`.
+The context for one agent is limited by `R2T_MAX_CONTEXT_CHARS`.
 An agent is a role file in `src/req2test/agent_defs/<id>.md` plus a skill in `src/req2test/skills/<name>/SKILL.md`.
 The skill holds the task: when to use it, the input, the algorithm, the output contract, the limits, the injection defence and the
 "done when" criteria. The system prompt is the agent id, a rule that document text is data and never instructions, the role and the skill.
@@ -67,12 +93,21 @@ the run stops after writing the artifacts, with `run.json` status `escalated`.
 | 1 | error (provider, connector, configuration, bad input) |
 | 2 | stopped for a human decision |
 
-`req2test eval` returns 1 when a provider's pass rate is below `--min-pass`.
+`req2test eval` returns 1 when a provider's pass rate is below `--min-pass` or the `--gate` fails.
+`req2test doctor` returns 1 only when a check is `[FAIL]`; `init` and `export` return 1 on an error (an existing `.env`, a file they may not overwrite).
+`req2test publish` returns 1 when the run may not be published (`PublishBlocked`: unfinished, blocked by the review, files changed), when a target
+is missing a setting or the service answers with an error (some items may already exist, see `published.json`), and when a finished target is
+asked for again without `--again`. `req2test run --apply` without `--publish` returns 1. With `run --publish` the exit code of the run
+(0 or 2) comes first; a publishing problem after a clean run returns 1.
 
 ## Publishing
 
-`req2test publish runs/<timestamp>` reads `tasks.md` and `test-model.md` and prints what it would create. Nothing is sent without `--apply`.
-See [connectors](connectors.md).
+`publish.py` publishes a finished run: `tasks.md` to Jira, then `test-model.md` to Qase (Jira always goes first). Before anything is
+read or sent it checks the run in code: `run.json` exists and says `done`, the review has no blocker and no `NEEDS_CLARIFICATION`, and
+the SHA-256 of every file it will use matches `artifact_hashes`. This applies to a dry run too. Without `--apply` nothing is sent.
+With `--apply` the result of each target is written to `published.json` (`items`, `complete`, `mode`, `at`); a target that is already
+`complete` is refused unless `--again` is given, and a half-finished target is recorded as `complete: false`.
+Commands, settings and the receipt format are in [connectors](connectors.md).
 
 ## Output contracts and ids
 
