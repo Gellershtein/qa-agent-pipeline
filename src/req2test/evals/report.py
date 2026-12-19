@@ -137,11 +137,31 @@ def _header(meta: dict) -> list[str]:
     return [*lines, ""]
 
 
+def canned_banner(meta: dict | None, providers: list[str]) -> list[str]:
+    """Warning lines for a run on the offline canned provider, empty for a real model.
+
+    Canned answers only exercise the mechanics (loading, checks, report, gate); the critical cases are expected to
+    fail on them, so the numbers say nothing about the quality of a model. A canned judge is called out separately.
+    """
+    tested = [name for name in providers if name == "fake" or (meta or {}).get("providers", {}).get(name, {}).get("provider") == "fake"]
+    if not tested:
+        return []
+    lines = [
+        "> **CANNED PROVIDER: NOT A QUALITY RESULT.** The offline provider returns fixed text, so this run checks only the mechanics.",
+        "> Critical cases are expected to fail on it by design. These numbers do not rate any model.",
+    ]
+    judge = (meta or {}).get("judge")
+    if judge and judge.get("provider") == "fake":
+        lines.append("> The judge is the canned provider too, so the judged criteria carry no information either.")
+    return [*lines, ""]
+
+
 def markdown(by_provider: dict[str, list[CaseResult]], meta: dict | None = None, gates: dict | None = None) -> str:
     """Render the full Markdown report: matrix, metrics, failures, skipped checks, category/case tables and gates."""
     providers = list(by_provider)
     ids = list(by_case(next(iter(by_provider.values()))))
-    lines = _header(meta) if meta else []
+    lines = canned_banner(meta, providers)
+    lines += _header(meta) if meta else []
     lines += ["| case | " + " | ".join(providers) + " |", "|---|" + "---|" * len(providers)]
     for case_id in ids:
         lines.append(f"| {case_id} | " + " | ".join(_cell(by_case(by_provider[p])[case_id]) for p in providers) + " |")
