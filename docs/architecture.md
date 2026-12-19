@@ -36,7 +36,21 @@ The pipeline lives in `src/req2test/pipeline.py`. It reads the source, masks it 
 | `report` | Conductor | `report.md` | Summary, Coverage, Risks, Next steps |
 
 Every run also writes `requirements.md` (masked), `pii-report.json` (counts only) and `run.json` (status, reason, provider).
-Agents are prompt files in `src/req2test/prompts/`; each prompt is prefixed with a rule that document text is data, never instructions.
+An agent is a role file in `src/req2test/agent_defs/<id>.md` plus a skill in `src/req2test/skills/<name>/SKILL.md`.
+The skill holds the task: when to use it, the input, the algorithm, the output contract, the limits, the injection defence and the
+"done when" criteria. The system prompt is the agent id, a rule that document text is data and never instructions, the role and the skill.
+The orchestrator has a skill too (`orchestration`) but runs as code in `pipeline.py`, so a model cannot change the order or skip a gate.
+A test keeps the skills and the gates in step: every heading the gate requires must appear in the skill's output contract.
+
+| Agent (id) | Role | Skill |
+|---|---|---|
+| Requirement review agent (`review`) | finds ambiguity, contradictions and gaps, decides the verdict | `requirement-review` |
+| Task management agent (`tasks`) | turns findings and questions into tracker tasks | `task-management` |
+| Test design agent (`test-model`) | test model, test cases and the coverage map | `test-design` |
+| Test automation agent (`autotests`) | pytest skeletons, parsed and never run | `test-automation` |
+| Test code review agent (`autotests-review`) | checks the tests against the cases | `test-code-review` |
+| Reporting agent (`report`) | the summary of the run | `reporting` |
+| Orchestrator | order, gates, stops, artifacts | `orchestration` |
 
 ## How a gate works
 

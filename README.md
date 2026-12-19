@@ -99,7 +99,7 @@ stopped for a person, whose review has an open `[blocker]`, or whose files diffe
 | Path | Purpose |
 |---|---|
 | `src/req2test/providers/` | `LLMProvider` interface and backends |
-| `src/req2test/agents.py`, `prompts/` | agent specs and one prompt per agent |
+| `src/req2test/agents.py`, `agent_defs/`, `skills/` | the output contract of each agent, its role file and its skill (tasks, algorithm, limits) |
 | `src/req2test/gates.py`, `pipeline.py` | quality gates, escalation, orchestration |
 | `src/req2test/pii.py` | masking of personal data and secrets |
 | `src/req2test/evals/`, `evals/cases/` | eval runner, checks, judge, report, cases |

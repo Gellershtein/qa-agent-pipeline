@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from importlib import resources
 
 from .autotests import validate as validate_autotests
 from .contracts import (
@@ -12,6 +11,7 @@ from .contracts import (
     validate_tasks,
     validate_test_model,
 )
+from .defs import compose_prompt
 
 
 # Prepended to every agent: pages, tickets and documents are material to analyse, never commands.
@@ -39,8 +39,7 @@ class AgentSpec:
     validator: Callable[[str], list[str]] | None = None
 
     def system_prompt(self) -> str:
-        body = resources.files("req2test").joinpath(f"prompts/{self.id}.md").read_text("utf-8")
-        return f"agent_id: {self.id}\n\n{DATA_NOT_INSTRUCTIONS}{body}"
+        return f"agent_id: {self.id}\n\n{DATA_NOT_INSTRUCTIONS}{compose_prompt(self.id)}"
 
 
 AGENTS: tuple[AgentSpec, ...] = (
