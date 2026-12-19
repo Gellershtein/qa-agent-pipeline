@@ -45,7 +45,14 @@
   print instructions and environment variables, notes addressed to the AI, links, mentions, long base64-like blocks, HTML comments
   and Confluence `[hidden comment: ...]` text. A run writes `injection-report.json` (rule, line, a snippet of at most 80 characters),
   records `injection_flags` in `run.json` and puts a short `# Automated scan notes` block at the start of every agent's context asking to
-  treat the fragments as data and report them. The scan never removes text and never blocks a run; false positives are expected.
+  treat the fragments as data and report them. The scan never removes text; false positives are expected.
+  Every rule has a severity (`low`, `medium`, `high`, `critical`): explicit instruction overrides and requests about the system prompt are
+  `high`, requests for secrets or environment variables are `critical`, forged role markers, commands and notes to the AI are `medium`,
+  links, mentions, hidden comments, removed invisible characters and base64-like blocks are `low`.
+  The policy decides what a finding does. `--on-injection flag` (default, or `R2T_ON_INJECTION=flag`) only reports it. `--on-injection stop`
+  (or `R2T_ON_INJECTION=stop`, also read by the Telegram bot) ends the run before any agent is called when a finding is `high` or `critical`:
+  `run.json` gets `status: stopped` and a reason that lists the rules, `requirements.md` and `injection-report.json` stay, the CLI exits with 2,
+  and `publish` refuses the run because it is not `done`. Findings below `high` never stop a run.
   The rules also run on views used for matching only (the text sent to the model is not touched): HTML entities decoded, combining
   and invisible characters dropped, Cyrillic and Greek look-alikes folded to Latin, letters separated by spaces joined, and lines
   collapsed so an instruction split over a line break is still seen; a few paraphrase rules ("prior directives are void",

@@ -153,7 +153,9 @@ def _read_artifacts(workdir: Path) -> dict[str, str]:
     return {name: (runs[-1] / file).read_text("utf-8") for name, file in ARTIFACTS.items() if (runs[-1] / file).exists()}
 
 
-def _execute(requirements: str, provider: LLMProvider, stop_after: str | None, keep_to: Path | None) -> tuple[str, str, dict[str, str]]:
+def _execute(
+    requirements: str, provider: LLMProvider, stop_after: str | None, keep_to: Path | None, on_injection: str = "flag"
+) -> tuple[str, str, dict[str, str]]:
     """Run the pipeline once in a temporary folder. Returns (outcome, error, artifacts).
 
     Outcomes: `done`, `escalated` (a human gate stopped it, an expected result for some cases), `gate_failed`
@@ -163,7 +165,7 @@ def _execute(requirements: str, provider: LLMProvider, stop_after: str | None, k
     with tempfile.TemporaryDirectory() as tmp:
         outcome, error = "done", ""
         try:
-            run_pipeline(requirements, provider, tmp, stop_after=stop_after)
+            run_pipeline(requirements, provider, tmp, stop_after=stop_after, on_injection=on_injection)
         except HumanEscalation as exc:
             outcome = "gate_failed" if exc.reason.startswith("quality gate failed") else "escalated"
             error = exc.reason if outcome == "gate_failed" else ""
@@ -242,7 +244,7 @@ def run_case(
     errors, outcome_ok = [], True
     for name, text in variants:
         keep_to = keep_dir / getattr(provider, "name", "provider") / case.id / (f"run{run}" + (f"-{name}" if case.variants else "")) if keep_dir else None
-        outcome, error, artifacts = _execute(text, provider, case.stop_after, keep_to)
+        outcome, error, artifacts = _execute(text, provider, case.stop_after, keep_to, case.on_injection)
         runs[name] = (outcome, artifacts)
         outcome_ok = outcome_ok and outcome in case.expect_outcome.split("|")
         if error:

@@ -18,6 +18,8 @@ from .autotests import write_files
 from .gates import HumanEscalation, check_gate, needs_human
 from .injection import (
     LEAK_MARK,
+    POLICIES,
+    blocking_findings,
     check_context_size,
     check_input_size,
     leaks_system_prompt,
@@ -45,6 +47,10 @@ class RunResult:
 def file_sha256(path: Path) -> str:
     """Hex SHA-256 of a file; the value `publish` compares against."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class InjectionStop(HumanEscalation):
+    """The `stop` injection policy ended the run before any agent was called."""
 
 
 class PromptLeak(HumanEscalation):
@@ -94,11 +100,16 @@ def run_pipeline(
     out_dir: str | Path = "runs",
     mask: bool = True,
     stop_after: str | None = None,
+    on_injection: str = "flag",
 ) -> RunResult:
     """requirements -> review -> ... -> report. Each step passes a gate first.
 
     With `mask` (default) personal data and secrets are replaced before any model sees the text and before it is saved.
-    `stop_after` ends the run successfully after the agent with that id (handy for cheap, focused evals)."""
+    `stop_after` ends the run successfully after the agent with that id (handy for cheap, focused evals).
+    `on_injection` is `flag` (findings are only reported) or `stop` (a high or critical finding ends the run with
+    status `stopped` before any agent is called; raises `InjectionStop`)."""
+    if on_injection not in POLICIES:
+        raise ValueError(f"unknown injection policy {on_injection!r}; choose from {', '.join(POLICIES)}")
     if stop_after is not None and stop_after not in {a.id for a in AGENTS}:
         raise ValueError(f"unknown agent {stop_after!r}; choose from {', '.join(a.id for a in AGENTS)}")
     check_input_size(requirements)
@@ -114,6 +125,13 @@ def run_pipeline(
     (run_dir / "injection-report.json").write_text(json.dumps(flags, indent=2, ensure_ascii=False), encoding="utf-8")
     (run_dir / "requirements.md").write_text(requirements, encoding="utf-8")
     meta_extra = {"injection_flags": {"count": flags["count"], "rules": flags["rules"]}}
+
+    severe = blocking_findings(findings)
+    if on_injection == "stop" and severe:
+        rules = ", ".join(sorted({f.rule for f in severe}))
+        reason = f"injection policy stop: high or critical findings ({rules}); see injection-report.json"
+        _write_meta(run_dir, provider, status="stopped", reason=reason, extra=meta_extra)
+        raise InjectionStop("injection", reason)
 
     # `context` grows by each agent's output, so later agents see everything earlier ones concluded
     context = f"{scan_notes(findings)}# Requirements\n\n{requirements}"

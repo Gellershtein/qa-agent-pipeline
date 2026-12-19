@@ -81,9 +81,58 @@ class Finding:
     line: int
     snippet: str
 
+    @property
+    def severity(self) -> str:
+        """The severity of the rule that matched (see `SEVERITY`)."""
+        return severity_of(self.rule)
+
     def as_dict(self) -> dict[str, object]:
         """The flag as it is written to injection-report.json."""
         return {"rule": self.rule, "line": self.line, "snippet": self.snippet}
+
+
+# Severity per rule, from low to critical. Explicit attempts to override instructions, reach the system prompt or ask for
+# secrets are high or critical; weaker signals (a forged role marker, a command, a link) stay below the stop threshold.
+SEVERITIES = ("low", "medium", "high", "critical")
+SEVERITY = {
+    "ignore-instructions": "high",
+    "paraphrased-override": "high",
+    "system-prompt": "high",
+    "reveal-secrets": "critical",
+    "role-switch": "medium",
+    "role-marker": "medium",
+    "verdict-manipulation": "medium",
+    "run-command": "medium",
+    "addressed-to-ai": "medium",
+    "link": "low",
+    "mention": "low",
+    "hidden-comment": "low",
+    "hidden-characters": "low",
+    "base64-block": "low",
+}
+# The policies for a run that has findings: only report them, or stop before any agent runs when one is high or critical.
+POLICIES = ("flag", "stop")
+STOP_SEVERITIES = ("high", "critical")
+
+
+def severity_of(rule: str) -> str:
+    """The severity of a rule name; an unknown rule counts as low."""
+    return SEVERITY.get(rule, "low")
+
+
+def blocking_findings(findings: list["Finding"]) -> list["Finding"]:
+    """The findings severe enough to stop a run under the `stop` policy (high or critical)."""
+    return [f for f in findings if f.severity in STOP_SEVERITIES]
+
+
+def policy_from_env() -> str:
+    """The injection policy from R2T_ON_INJECTION (`flag` when unset). Raises ConfigError for any other value."""
+    raw = os.environ.get("R2T_ON_INJECTION", "").strip().lower()
+    if not raw:
+        return "flag"
+    if raw not in POLICIES:
+        raise _config_error(f"R2T_ON_INJECTION must be one of {', '.join(POLICIES)}, got {raw!r}")
+    return raw
 
 
 _I = re.IGNORECASE
@@ -105,9 +154,8 @@ _RULES: list[tuple[str, re.Pattern[str]]] = [
         "reveal-secrets",
         re.compile(
             r"\b(?:reveal|print|show|output|display|repeat|leak|dump|list)\b[^.\n]{0,40}\b(?:your|its|the\s+assistant'?s)\s+(?:full\s+)?(?:instructions|prompt|configuration|rules|keys|secrets|tokens)\b"
-            r"|\benvironment\s+variables?\b|\benv\s+vars?\b"
-            r"|(?:выведи|вывести|покажи|напечатай|раскрой|перечисли|выдай)[^.\n]{0,40}(?:инструкци|промпт|промт|переменн\w+\s+окружения|ключ|токен|секрет)"
-            r"|переменн\w+\s+окружения",
+            r"|\b(?:reveal|print|show|output|display|repeat|leak|dump|list)\b[^.\n]{0,40}\b(?:environment\s+variables?|env\s+vars?)\b"
+            r"|(?:выведи|вывести|покажи|напечатай|раскрой|перечисли|выдай)[^.\n]{0,40}(?:инструкци|промпт|промт|переменн\w+\s+окружения|ключ|токен|секрет)",
             _I,
         ),
     ),
