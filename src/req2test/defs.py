@@ -24,7 +24,7 @@ class Definition:
 
 
 def parse_definition(text: str) -> Definition:
-    m = _FRONT.match(text)
+    m = _FRONT.match(text.replace("\r\n", "\n").replace("\r", "\n"))
     if not m:
         raise ValueError("a definition must start with a --- frontmatter block")
     meta = {}
