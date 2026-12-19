@@ -1,0 +1,61 @@
+# Architecture
+
+```mermaid
+flowchart LR
+    S[Source: file or Confluence page] --> M[Mask personal data and secrets]
+    M --> R[review] --> G1{gate}
+    G1 -->|pass| T[tasks] --> G2{gate}
+    G2 -->|pass| TM[test-model] --> G3{gate}
+    G3 -->|pass| A[autotests] --> G4{gate}
+    G4 -->|pass| AR[autotests-review] --> G5{gate}
+    G5 -->|pass| RP[report] --> G6{gate}
+    G6 -->|pass| D[(runs/timestamp)]
+    G1 -. failed twice or NEEDS_CLARIFICATION .-> H[Human decision, exit 2]
+    G2 -.-> H
+    G3 -.-> H
+    G4 -.-> H
+    G5 -.-> H
+    G6 -.-> H
+    D --> P[publish: dry run by default, --apply to create]
+    P --> J[Jira]
+    P --> Q[Qase]
+```
+
+The pipeline lives in `src/req2test/pipeline.py`. It reads the source, masks it (`pii.py`), and runs the agents from
+`agents.py` in order. Each agent gets the masked requirements plus the output of every earlier agent, and writes one artifact.
+
+## Agents and artifacts
+
+| Agent id | Role | Artifact | Gate (required content) |
+|---|---|---|---|
+| `review` | Requirements analyst | `review.md` | sections Summary, Findings, Open questions, Verdict; verdict `READY` or `NEEDS_CLARIFICATION` |
+| `tasks` | Task planner | `tasks.md` | section Tasks as a numbered list (or `None`) |
+| `test-model` | Test designer | `test-model.md` | Test model, Test cases (`### TC-n:` blocks), Coverage |
+| `autotests` | Test automation engineer | `autotests.md` + `autotests/tests/*.py` | Autotests; files must parse and use safe `tests/test_*.py` names |
+| `autotests-review` | Test automation reviewer | `autotests-review.md` | Summary, Issues, Traceability |
+| `report` | Conductor | `report.md` | Summary, Coverage, Risks, Next steps |
+
+Every run also writes `requirements.md` (masked), `pii-report.json` (counts only) and `run.json` (status, reason, provider).
+Agents are prompt files in `src/req2test/prompts/`; each prompt is prefixed with a rule that document text is data, never instructions.
+
+## How a gate works
+
+A gate is deterministic: it checks that every required `## Heading` exists, is not empty, matches its format regex where one is set,
+and passes the agent's extra validator. If the check fails, the agent is called once more with the list of problems
+(`MAX_ATTEMPTS = 2`). A second failure raises `HumanEscalation`. If the `review` verdict starts with `NEEDS_CLARIFICATION`,
+the run stops after writing the artifacts, with `run.json` status `escalated`.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | done |
+| 1 | error (provider, connector, configuration, bad input) |
+| 2 | stopped for a human decision |
+
+`req2test eval` returns 1 when a provider's pass rate is below `--min-pass`.
+
+## Publishing
+
+`req2test publish runs/<timestamp>` reads `tasks.md` and `test-model.md` and prints what it would create. Nothing is sent without `--apply`.
+See [connectors](connectors.md).
