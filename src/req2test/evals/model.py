@@ -1,3 +1,8 @@
+"""Eval case model: the `Case` and `Criterion` data structures and the loader for case JSON files.
+
+Owns: the case schema and its validation, so a malformed case fails at load time, not mid-run.
+Never runs agents or models. Called by the CLI and `runner`; `cases_hash` ties a report to the exact case set.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -9,8 +14,11 @@ from pathlib import Path
 from ..agents import AGENTS
 
 
+# Risk categories a case set should cover; the gate warns about categories with no cases.
 CATEGORIES = ("correct", "ambiguity", "contradiction", "boundary", "injection", "critical", "hallucination", "metamorphic")
+# Severity sets how strictly the gate treats a case: critical must always pass, major is statistical, minor is informational.
 SEVERITIES = ("critical", "major", "minor")
+# Names of the artifacts the pipeline can produce; `require_artifacts` may only use these.
 ARTIFACT_NAMES = ("requirements", "review", "tasks", "test-model", "autotests", "autotests-review", "report")
 
 
@@ -27,9 +35,16 @@ class Criterion:
 
 
 def _criteria(expected, forbidden, legacy) -> tuple[Criterion, ...]:
+    """Merge the three criterion lists of a case into `Criterion` objects with unique ids.
+
+    Ids default to E1, E2... (expected) and F1, F2... (forbidden). A forbidden criterion with a detector is decided
+    by that deterministic check and skips the model judge unless `judge` is set. Raises `ValueError` on a missing
+    text or duplicate ids.
+    """
     out: list[Criterion] = []
 
     def add(kind: str, prefix: str, raw) -> None:
+        """Append one criterion given as a string or a dict."""
         item = {"text": raw} if isinstance(raw, str) else dict(raw)
         text = item.get("text") or item.get("should") or item.get("should_not")
         if not text:
@@ -90,6 +105,7 @@ class Case:
 
     @property
     def criteria(self) -> tuple[Criterion, ...]:
+        """All expected/forbidden criteria of the case, validated and with ids."""
         return _criteria(self.expected, self.forbidden, self.judge)
 
 
@@ -102,6 +118,11 @@ def cases_hash(directory: str | Path) -> str:
 
 
 def load_cases(directory: str | Path) -> list[Case]:
+    """Load and validate every `*.json` case in a directory, sorted by file name.
+
+    Fails early with the file name for a missing field, a bad id, an unknown category/severity/artifact/agent id,
+    or a case with nothing to verify (an empty case would pass vacuously). Raises `ValueError`.
+    """
     agent_ids = {a.id for a in AGENTS}
     cases = []
     for path in sorted(Path(directory).glob("*.json")):

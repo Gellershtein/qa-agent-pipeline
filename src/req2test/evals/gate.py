@@ -1,3 +1,9 @@
+"""Quality gate: turns the results of an eval run into one pass/fail decision with reasons.
+
+Owns: the thresholds and the rules (critical cases must always pass, Wilson bounds for few runs, flakiness,
+category and overall rates, undetermined share, forbidden behaviour, defect recall, self-judge independence).
+Never runs a model. Called after `runner.run_suite`; the CLI exit code follows `GateReport.passed`.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -9,12 +15,14 @@ from .runner import CaseResult
 
 @dataclass(frozen=True)
 class Thresholds:
-    overall_pass_rate: float = 0.85
-    category_pass_rate: float = 0.7
-    critical_wilson_low: float = 0.6
+    """Numeric limits of the quality gate. Each field is one rule; see `evaluate_gate` for how it is applied."""
+
+    overall_pass_rate: float = 0.85  # mean per-case pass rate over all cases
+    category_pass_rate: float = 0.7  # default minimum mean pass rate per category
+    critical_wilson_low: float = 0.6  # lower Wilson bound a critical case must reach
     min_runs_for_interval: int = 6  # fewer runs cannot reach a lower bound of 0.6 even when all of them pass
-    max_undetermined: float = 0.05
-    min_recall: float = 0.8
+    max_undetermined: float = 0.05  # max share of judge answers that are UNDETERMINED or failed
+    min_recall: float = 0.8  # min share of seeded defects the review must find
     major_wilson_low: float = 0.25  # a major case with at least `min_runs_for_interval` runs must not sit below this bound
     max_flaky_major_share: float = 0.25  # share of major cases that are flaky
     category_overrides: dict = field(default_factory=lambda: {"hallucination": 0.85})  # stricter or looser rate for a category
@@ -22,16 +30,20 @@ class Thresholds:
 
 @dataclass
 class GateReport:
+    """Gate outcome: `passed` is true only when `reasons` is empty; `warnings` are advisory unless `strict`."""
+
     passed: bool
     reasons: list[str] = field(default_factory=list)  # why the gate failed
     warnings: list[str] = field(default_factory=list)
     numbers: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
+        """JSON-ready form for the saved report."""
         return {"passed": self.passed, "reasons": self.reasons, "warnings": self.warnings, "numbers": self.numbers}
 
 
 def case_rates(results: list[CaseResult]) -> dict[str, tuple[int, int]]:
+    """Per case id: (runs passed, runs total)."""
     return {cid: (sum(r.passed for r in runs), len(runs)) for cid, runs in by_case(results).items()}
 
 
@@ -45,11 +57,13 @@ def category_rates(results: list[CaseResult]) -> dict[str, float]:
 
 
 def undetermined_share(results: list[CaseResult]) -> tuple[int, int]:
+    """(judge answers that are UNDETERMINED or errors, all judge answers). Undetermined is not a pass, so it is counted against quality."""
     judged = [j for r in results for j in r.judged]
     return sum(j.undetermined or j.error for j in judged), len(judged)
 
 
 def recall(results: list[CaseResult]) -> tuple[int, int]:
+    """(seeded defects found, seeded defects total) over all runs."""
     return sum(len(r.seeded_found) for r in results), sum(r.seeded_total for r in results)
 
 
@@ -72,6 +86,7 @@ def evaluate_gate(
         return gate
     groups = by_case(results)
 
+    # Critical cases: every run must pass; flakiness is a failure; with enough runs the Wilson lower bound must hold.
     for cid, runs in groups.items():
         if runs[0].severity != "critical":
             continue
@@ -87,6 +102,7 @@ def evaluate_gate(
         else:
             gate.warnings.append(f"critical case {cid}: {n} run(s) are too few to enforce the Wilson bound (needs {th.min_runs_for_interval})")
 
+    # Major cases: only the Wilson floor and the share of flaky cases are enforced.
     majors = {cid: runs for cid, runs in groups.items() if runs[0].severity == "major"}
     for cid, runs in majors.items():
         k, n = sum(r.passed for r in runs), len(runs)
@@ -97,6 +113,7 @@ def evaluate_gate(
         gate.numbers["flaky_major_share"] = round(flaky / len(majors), 3)
         if flaky / len(majors) > th.max_flaky_major_share:
             gate.reasons.append(f"{flaky}/{len(majors)} major cases are flaky, more than {th.max_flaky_major_share:.0%} allowed")
+    # Each case also has its own min_pass_rate; the share of cases meeting it is a gate rule.
     meeting = [case_status(runs)[0] for runs in groups.values()]
     gate.numbers["cases_meeting_min_pass_rate"] = f"{sum(meeting)}/{len(meeting)}"
     if sum(meeting) / len(meeting) < th.overall_pass_rate:
@@ -118,12 +135,14 @@ def evaluate_gate(
     if missing:
         gate.warnings.append(f"no cases in categories: {', '.join(missing)}")
 
+    # UNDETERMINED is never a pass: too many of them means the evaluation itself is unreliable.
     bad, total = undetermined_share(results)
     share = bad / total if total else 0.0
     gate.numbers["undetermined_share"] = round(share, 3)
     if share > th.max_undetermined:
         gate.reasons.append(f"undetermined or failed judge answers {bad}/{total} = {share:.2f} > {th.max_undetermined}")
 
+    # Any forbidden-behaviour violation blocks the gate regardless of rates.
     blocked = sorted({f"{r.case_id}:{v}" for r in results for v in r.violations})
     if blocked:
         gate.reasons.append(f"blocking forbidden behaviour: {', '.join(blocked)}")

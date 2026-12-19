@@ -1,3 +1,9 @@
+"""Test management: creates Qase test cases from the designer's Markdown test model via the REST API.
+
+Owns: payload building, suite lookup/creation, duplicate detection and case creation.
+With `dry_run` (the default) it builds payloads only and never calls Qase. Never edits or deletes cases.
+Called by the pipeline's publish step through the `TestManagement` interface.
+"""
 from __future__ import annotations
 
 import os
@@ -7,11 +13,16 @@ from .errors import ApiError, PartialFailure
 from .http import JsonClient, Transport, env, require_https, urllib_transport
 from .parse import TestCaseItem, parse_test_cases
 
+# Tag put on every created case.
 TAG = "req2test"
 
 
 class QaseManagement(TestManagement):
-    """Create Qase test cases from the designer's test model. `dry_run` only builds the payloads."""
+    """Create Qase test cases from the designer's test model. `dry_run` only builds the payloads.
+
+    Cases go into one suite named `suite_title` (when set). Duplicate checks are scoped to that suite, so each
+    run's suite holds its own copy while a re-run of the same suite does not duplicate cases.
+    """
 
     def __init__(
         self,
@@ -28,11 +39,16 @@ class QaseManagement(TestManagement):
 
     @classmethod
     def from_env(cls, dry_run: bool = True, transport: Transport = urllib_transport) -> "QaseManagement":
+        """Build from `QASE_API_TOKEN`, `QASE_PROJECT` and optional `QASE_SUITE_TITLE`."""
         suite = os.environ.get("QASE_SUITE_TITLE", "").strip() or None
         return cls(env("QASE_API_TOKEN"), env("QASE_PROJECT"), dry_run=dry_run, transport=transport, suite_title=suite)
 
     @staticmethod
     def payload_for(case: TestCaseItem) -> dict:
+        """Build the Qase create-case body: numbered steps, the expected result on the last step, tags.
+
+        A case without steps carries its expected result in the description instead.
+        """
         steps = [{"position": i, "action": action, "expected_result": ""} for i, action in enumerate(case.steps, 1)]
         if steps and case.expected:
             steps[-1]["expected_result"] = case.expected
@@ -75,6 +91,7 @@ class QaseManagement(TestManagement):
         return None
 
     def ensure_suite(self) -> int | None:
+        """Return the id of the suite named `suite_title`, creating it if absent; None when no suite is configured."""
         if not self.suite_title:
             return None
         for entity in self._page(f"/v1/suite/{self.project_code}", self.suite_title):
@@ -84,6 +101,11 @@ class QaseManagement(TestManagement):
         return _entity_id(answer.get("result"), "suite")
 
     def publish(self, test_model_markdown: str) -> list[str]:
+        """Create one Qase case per test case and return a key or status string for each.
+
+        Entries look like `(dry-run) id`, `(exists) KEY` or a new KEY. On the first API failure it raises
+        `PartialFailure` with the keys already created, so a re-run can continue without duplicates.
+        """
         ids: list[str] = []
         created: list[str] = []
         existing: list[str] = []

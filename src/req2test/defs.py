@@ -11,7 +11,9 @@ import re
 from dataclasses import dataclass
 from importlib import resources
 
+# `---` frontmatter `---` body, at the very start of the file
 _FRONT = re.compile(r"\A---\n(.*?)\n---\n(.*)\Z", re.DOTALL)
+# the only `## ` headings that start a skill section; other `## ` lines belong to the output contract text
 SKILL_SECTIONS = (
     "When to use", "Input", "Algorithm", "Output contract", "Limits", "Injection defence", "Done when",
 )
@@ -19,11 +21,16 @@ SKILL_SECTIONS = (
 
 @dataclass(frozen=True)
 class Definition:
+    """A parsed Markdown definition: `meta` is the frontmatter key/value pairs, `body` the text after it."""
+
     meta: dict[str, str]
     body: str
 
 
 def parse_definition(text: str) -> Definition:
+    """Split a definition file into frontmatter (`key: value` lines between `---` fences) and body.
+
+    Raises ValueError when the frontmatter block is missing or a line in it is not `key: value`."""
     m = _FRONT.match(text.replace("\r\n", "\n").replace("\r", "\n"))
     if not m:
         raise ValueError("a definition must start with a --- frontmatter block")
@@ -37,14 +44,17 @@ def parse_definition(text: str) -> Definition:
 
 
 def _read(path: str) -> Definition:
+    """Read a definition packaged inside `req2test` (works from an installed wheel as well as a checkout)."""
     return parse_definition(resources.files("req2test").joinpath(path).read_text("utf-8"))
 
 
 def load_agent(agent_id: str) -> Definition:
+    """The agent definition `agent_defs/<id>.md`: role text plus the name of the skill it uses."""
     return _read(f"agent_defs/{agent_id}.md")
 
 
 def load_skill(name: str) -> Definition:
+    """The skill definition `skills/<name>/SKILL.md`: the procedure and output contract in prose."""
     return _read(f"skills/{name}/SKILL.md")
 
 

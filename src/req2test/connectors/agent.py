@@ -1,3 +1,11 @@
+"""Confined model agent that publishes tasks or test cases through an MCP server.
+
+Publishing by agent is the optional alternative to the direct REST connectors. This module owns the safety box around
+it: an allow-list of create-style tools only, no built-in tools, one MCP server, no credentials in the child
+environment, untrusted text wrapped as data, and strict parsing of the agent's report. The agent is a courier for
+text that has already been sanitised; it must never be able to read files, run commands or delete anything.
+Used by `jira_mcp.py` and `qase_mcp.py`."""
+
 from __future__ import annotations
 
 import json
@@ -11,6 +19,7 @@ from pathlib import Path
 from ..providers._cli import clean_env, run_cli
 from .errors import ApiError, ConfigError, PartialFailure
 
+# A runner takes one prompt and returns the agent's reply; tests inject a fake one.
 # prompt -> the agent's text answer
 AgentRunner = Callable[[str], str]
 
@@ -19,6 +28,7 @@ AgentRunner = Callable[[str], str]
 _ALLOWED_TOOL = re.compile(
     r"mcp__(?:[A-Za-z0-9-]|_(?!_))+__(create[A-Za-z0-9_]*|getAccessibleAtlassianResources)"
 )
+# Names of tools allowed for the agent: `mcp__<server>__create*` plus the one site-id lookup.
 # Every built-in tool of the CLI. `--tools ""` already removes them; the deny list repeats it so a changed CLI
 # default or a settings file cannot bring one back.
 _DENIED_BUILTINS = (
@@ -28,7 +38,10 @@ _DENIED_BUILTINS = (
 
 
 def validate_tools(tools: str) -> str:
-    """Accept a comma-separated allow-list made only of create-style MCP tools; refuse wildcards and anything else."""
+    """Accept a comma-separated allow-list made only of create-style MCP tools; refuse wildcards and anything else.
+
+    Why: the agent reads text that came from outside, so its tool set is the real limit on what an injection can do.
+    Returns the cleaned list joined by commas. Raises ConfigError for an empty list or any name outside the pattern."""
     names = [t.strip() for t in tools.split(",") if t.strip()]
     bad = [t for t in names if not _ALLOWED_TOOL.fullmatch(t)]
     if not names or bad:
@@ -40,7 +53,9 @@ def validate_tools(tools: str) -> str:
 
 
 def mcp_config_file(server: str, url: str) -> str:
-    """Write a minimal MCP config that knows only `server`, so the agent sees no other MCP server."""
+    """Write a minimal MCP config that knows only `server` and return its path (the caller deletes the file).
+
+    Why: a user-wide config could expose other servers (mail, files, chat) to a prompt-injected agent."""
     handle, path = tempfile.mkstemp(prefix="req2test-mcp-", suffix=".json")
     with os.fdopen(handle, "w", encoding="utf-8") as fh:
         json.dump({"mcpServers": {server: {"type": "http", "url": url}}}, fh)
@@ -58,11 +73,15 @@ def claude_runner(
     The call is confined: user settings and CLAUDE.md are not loaded (`--setting-sources project`), no built-in tool is
     available (`--tools ""`, and every one is also denied by name), and only one MCP server is connected: the config in
     R2T_MCP_CONFIG, or a minimal one generated for `mcp_server`. Without either the call is refused. The child
-    process does not inherit Jira, Qase or Telegram credentials. The prompt goes in on stdin."""
+    process does not inherit Jira, Qase or Telegram credentials. The prompt goes in on stdin.
+
+    Returns a function `prompt -> answer`. Raises ConfigError at once for a bad tool list and, when the function is
+    called, for a missing MCP configuration."""
     allowed = validate_tools(os.environ.get(tools_env, default_tools))
     model = model or os.environ.get("R2T_CLAUDE_MODEL", "claude-sonnet-5-5")
 
     def run(prompt: str) -> str:
+        """One confined `claude -p` call; the generated MCP config file is removed afterwards."""
         argv = ["claude", "-p", "--model", model, "--tools", "", "--allowedTools", allowed,
                 "--disallowedTools", _DENIED_BUILTINS, "--setting-sources", "project"]
         config = os.environ.get("R2T_MCP_CONFIG")
@@ -89,7 +108,9 @@ def data_block(lines: list[str]) -> str:
     return f"BEGIN-{mark}\n" + "\n".join(lines) + f"\nEND-{mark}"
 
 
+# A report line for a created item: `PROJ-12 | title`.
 _KEY_LINE = re.compile(r"^\s*([A-Z][A-Z0-9]*-\d+)\s*\|")
+# A report line for an item that failed: `FAILED | title | reason`.
 _FAILED_LINE = re.compile(r"^\s*FAILED\s*\|\s*([^|]*?)\s*(?:\|.*)?$")
 
 

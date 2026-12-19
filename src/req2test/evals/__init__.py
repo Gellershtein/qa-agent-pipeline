@@ -1,3 +1,9 @@
+"""Evals: measure how well the agent pipeline behaves on a fixed set of cases.
+
+A case (`model`) is run through the agents (`runner`), checked by deterministic checks (`checks`), optionally
+scored by a judge (`judge`), turned into pass/fail by thresholds (`gate`) and written up (`report`).
+This package re-exports the public entry points; it never changes the pipeline it measures.
+"""
 from .gate import GateReport, Thresholds, evaluate_gate
 from .model import CATEGORIES, Case, cases_hash, load_cases
 from .report import markdown, metrics, save, wilson_interval

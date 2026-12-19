@@ -1,3 +1,10 @@
+"""Static validation and extraction of the test files the autotests agent writes.
+
+Role in the flow: step "autotests". Parses the answer, checks it with `ast` and writes the files under the run
+folder. It must never import, execute or run the generated code: the checks are a heuristic filter, not a sandbox.
+Called by `agents` (as the gate validator) and `pipeline` (to write the files).
+"""
+
 from __future__ import annotations
 
 import ast
@@ -6,7 +13,9 @@ from pathlib import Path, PurePosixPath
 
 # The agent answers with `### tests/test_x.py` headings, each followed by a ```python fenced block.
 _FILE = re.compile(r"^###\s+(\S+\.py)[ \t]*\n+```[^\n]*\n(.*?)\n```", re.MULTILINE | re.DOTALL)
+# only `test_<name>.py`, optionally under `tests/`; no other folders
 _SAFE_NAME = re.compile(r"^(?:tests/)?test_[a-z0-9_]+\.py$")
+# test case number in a file name such as test_tc_3_login.py
 _FILE_NUMBER = re.compile(r"test_tc_(\d+)_")
 # Generated tests may import only these; subprocess, socket, os, urllib and the like are refused.
 ALLOWED_IMPORTS = frozenset(
@@ -25,16 +34,20 @@ _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 
 def _is_dunder(name: str) -> bool:
+    """True for dunder names that a generated test may not touch (everything except `__name__`, `__doc__`)."""
     return name.startswith("__") and name.endswith("__") and name not in ALLOWED_DUNDERS
 
 
 def extract_files(output: str) -> dict[str, str]:
-    """Pull `{path: source}` out of the autotests answer."""
+    """Pull `{path: source}` out of the autotests answer (one fenced block per `### path.py` heading)."""
     return {m.group(1): m.group(2) for m in _FILE.finditer(output.replace("\r\n", "\n").replace("\r", "\n"))}
 
 
 def validate(output: str) -> list[str]:
-    """Static checks only: the generated code is never executed here. A heuristic filter, not a sandbox."""
+    """Static checks only: the generated code is never executed here. A heuristic filter, not a sandbox.
+
+    Returns a list of problems (empty = fine) covering file names, syntax, naming of tests, allowed imports,
+    forbidden calls, always-true asserts and the `Covers: R-n` docstring that ties a test to a requirement."""
     files = extract_files(output)
     if not files:
         return ["no test files found: use `### tests/test_<name>.py` followed by a ```python block"]

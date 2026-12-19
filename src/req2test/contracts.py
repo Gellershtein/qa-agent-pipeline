@@ -1,5 +1,8 @@
 """Machine-checked output contracts of the agents.
 
+Role in the flow: one pure validator per agent (review ... report), wired in through `agents.AGENTS`. It only reads
+text and never calls a model or changes anything. Called by `gates.check_gate`.
+
 Every validator takes the agent's whole answer and returns a list of problems (empty = the answer follows the
 contract). The gate runs them, so a malformed answer is retried once and then handed to a person instead of
 reaching the connectors or the next agent.
@@ -13,26 +16,39 @@ import re
 
 from .md import sections, verdict_word
 
+# severity words accepted in a review finding
 SEVERITY = r"(?:blocker|major|minor)"
+# `- F-1 [major] (R-2, R-3) "quote": problem`
 _FINDING = re.compile(rf"^\s*[-*]\s*F-\d+\s*\[{SEVERITY}\]\s*\(R-\d+(?:\s*,\s*R-\d+)*\)\s*\S")
+# `- Q-1: question`
 _QUESTION = re.compile(r"^\s*[-*]\s*Q-\d+\s*:\s*\S")
+# numbered task line that names the finding or question it resolves (F-n / Q-n)
 _TASK = re.compile(r"^\s*\d+\.\s+\S.*\b[FQ]-\d+\b")
+# `R-1: TC-1, TC-2` or `R-1: UNCOVERED`
 _COVERAGE = re.compile(r"^\s*[-*]?\s*(R-\d+)\s*:\s*(UNCOVERED|TC-\d+(?:\s*,\s*TC-\d+)*)\s*\.?\s*$")
+# `- [high|medium|low] TC-1: problem -> change`
 _ISSUE = re.compile(r"^\s*[-*]\s*\[(?:high|medium|low)\]\s*TC-\d+\s*:\s*\S")
+# `TC-1: covered|partial|missing - reason`
 _TRACE = re.compile(r"^\s*[-*]?\s*(TC-\d+)\s*:\s*(covered|partial|missing)\s+[-\u2013\u2014]\s+\S")
+# `- [high|medium|low] risk text`
 _RISK = re.compile(r"^\s*[-*]\s*\[(?:high|medium|low)\]\s*\S")
+# any numbered list line
 _STEP = re.compile(r"^\s*\d+\.\s+\S")
 
 
 def _lines(body: str) -> list[str]:
+    """Non-blank lines of a section body."""
     return [line for line in body.splitlines() if line.strip()]
 
 
 def _is_none(body: str) -> bool:
+    """True when a section body is just `None` (case and trailing dot ignored): an allowed empty answer."""
     return body.strip().lower().rstrip(".") == "none"
 
 
 def validate_review(output: str) -> list[str]:
+    """Review contract: findings and questions in the required shapes with unique ids, and a verdict that starts with
+    READY or NEEDS_CLARIFICATION and does not contradict an open `[blocker]` finding."""
     sec = sections(output)
     issues: list[str] = []
     findings = sec.get("findings", "")
@@ -68,6 +84,7 @@ def validate_review(output: str) -> list[str]:
 
 
 def validate_tasks(output: str) -> list[str]:
+    """Tasks contract: one numbered line per task, each tracing back to a finding (F-n) or question (Q-n)."""
     body = sections(output).get("tasks", "")
     if not body or _is_none(body):
         return []
@@ -81,6 +98,8 @@ def validate_tasks(output: str) -> list[str]:
 
 
 def validate_test_model(output: str) -> list[str]:
+    """Test-model contract: unique TC ids, non-empty Steps / Expected / Covers per case, and a Coverage section that
+    agrees with the cases in both directions (R-n -> TC-n and TC-n -> R-n)."""
     from .connectors.errors import ConfigError
     from .connectors.parse import parse_test_cases
 
@@ -132,6 +151,7 @@ def validate_test_model(output: str) -> list[str]:
 
 
 def validate_autotests_review(output: str) -> list[str]:
+    """Autotests-review contract: issues as `[severity] TC-n: problem -> change` and one traceability line per case."""
     sec = sections(output)
     issues = []
     body = sec.get("issues", "")
@@ -151,6 +171,7 @@ def validate_autotests_review(output: str) -> list[str]:
 
 
 def validate_report(output: str) -> list[str]:
+    """Report contract: risks carry a severity and next steps are a numbered list."""
     sec = sections(output)
     issues = []
     risks = sec.get("risks", "")

@@ -1,3 +1,9 @@
+"""Telegram front end: requirements arrive as a message or file, pipeline artifacts go back as documents.
+
+It adds no analysis of its own; it calls `run_pipeline` and relays results. Only chats on the allow-list are served,
+so a stranger cannot spend the owner's model quota, and masking happens inside the pipeline before any model call.
+Started from the CLI; the HTTP transport is injectable for tests."""
+
 from __future__ import annotations
 
 import io
@@ -14,26 +20,32 @@ from .gates import HumanEscalation
 from .pipeline import run_pipeline
 from .providers import LLMProvider, ProviderError
 
+# Base URL of the Telegram Bot API.
 API = "https://api.telegram.org"
 MAX_UPLOAD = 200_000  # bytes of requirements text we accept
 HELP = (
     "Send the requirements as a message or as a .md/.txt file. I will review them, plan tasks, design tests and "
     "autotests, and send the results back. Personal data and secrets are masked before the model sees the text."
 )
+# Artifacts sent back to the chat, in this order (those that exist).
 RESULT_FILES = ("review.md", "tasks.md", "test-model.md", "autotests-review.md", "report.md")
 
 
 class TelegramApi:
+    """Minimal Telegram Bot API client: JSON calls, file download and multipart document upload."""
+
     def __init__(self, token: str, transport: Transport = urllib_transport) -> None:
         self.token, self.transport = token, transport
 
     def _send(self, *args) -> tuple:
+        """Run the transport; a network failure becomes an ApiError with the bot token masked (it sits in the URL)."""
         try:
             return self.transport(*args)
         except NetworkError as exc:
             raise ApiError(f"Telegram request failed: {redact(str(exc), (self.token,))}") from None
 
     def call(self, method: str, params: dict | None = None) -> dict:
+        """Call a Bot API method and return its `result`. Raises ApiError on an HTTP error or `ok: false`."""
         body = json.dumps(params or {}).encode()
         status, raw = self._send(
             "POST", f"{API}/bot{self.token}/{method}", {"Content-Type": "application/json"}, body
@@ -44,12 +56,14 @@ class TelegramApi:
         return data["result"]
 
     def download(self, file_path: str) -> bytes:
+        """Download a file by the path returned from `getFile`. Raises ApiError on an HTTP error."""
         status, raw = self._send("GET", f"{API}/file/bot{self.token}/{urllib.parse.quote(file_path)}", {}, None)
         if status >= 400:
             raise ApiError(f"Telegram file download failed: HTTP {status}", status)
         return raw
 
     def send_document(self, chat_id: int, name: str, data: bytes, caption: str = "") -> None:
+        """Upload `data` as a document named `name` (multipart/form-data built by hand, no extra dependency)."""
         boundary = uuid.uuid4().hex
         parts = [("chat_id", str(chat_id)), ("caption", caption)]
         body = b""
@@ -77,13 +91,18 @@ class Bot:
 
     @classmethod
     def from_env(cls, provider: LLMProvider, transport: Transport = urllib_transport) -> "Bot":
+        """Build a bot from TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_CHATS (comma-separated chat ids)."""
         allowed = {int(x) for x in env("TELEGRAM_ALLOWED_CHATS").replace(" ", "").split(",") if x}
         return cls(TelegramApi(env("TELEGRAM_BOT_TOKEN"), transport), provider, allowed)
 
     def say(self, chat_id: int, text: str) -> None:
+        """Send a text message, cut to fit Telegram's length limit."""
         self.api.call("sendMessage", {"chat_id": chat_id, "text": text[:4000]})
 
     def requirements_from(self, message: dict) -> str | None:
+        """Requirements text from a message: a small .md/.txt attachment, or plain text of at least 20 characters.
+
+        Returns None for anything else (commands, short text, other file types, oversized files)."""
         doc = message.get("document")
         if doc:
             name = doc.get("file_name", "").lower()
@@ -95,6 +114,9 @@ class Bot:
         return text if len(text) >= 20 and not text.startswith("/") else None
 
     def handle(self, update: dict) -> None:
+        """Process one update: ignore chats outside the allow-list, answer /help, otherwise run the pipeline and send the results.
+
+        Pipeline failures are reported to the chat, not raised."""
         message = update.get("message") or {}
         chat_id = message.get("chat", {}).get("id")
         if chat_id is None or chat_id not in self.allowed:
@@ -130,6 +152,7 @@ class Bot:
             self.api.send_document(chat_id, "autotests.zip", buf.getvalue(), "Generated pytest files (not executed)")
 
     def run_forever(self, poll_seconds: int = 30, sleep=time.sleep) -> None:
+        """Long-poll for updates until the process is stopped; an API error pauses 5 seconds, a bad update is logged and skipped."""
         offset = None
         while True:
             try:

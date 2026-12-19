@@ -1,3 +1,9 @@
+"""Task tracker: creates Jira Cloud issues from the planner's Markdown task list.
+
+Owns: payload building (ADF description, labels), duplicate detection and issue creation.
+With `dry_run` (the default) it builds payloads only and never calls Jira. Never deletes or edits issues.
+Called by the pipeline's publish step through the `TaskTracker` interface.
+"""
 from __future__ import annotations
 
 import os
@@ -8,8 +14,11 @@ from .errors import ApiError, PartialFailure
 from .http import JsonClient, Transport, basic_auth, env, require_https, urllib_transport
 from .parse import TaskItem, parse_tasks
 
+# Label put on every created issue; also the key for finding earlier issues.
 LABEL = "req2test"
+# Jira summary limit (characters).
 MAX_SUMMARY = 250
+# Safe cap for the description text, below the Jira field limit.
 MAX_DESCRIPTION = 32000
 
 
@@ -19,10 +28,12 @@ def label(text: str) -> str:
 
 
 def summary_of(title: str) -> str:
+    """Normalize a task title into a Jira summary: one line, collapsed spaces, at most `MAX_SUMMARY` chars."""
     return re.sub(r"\s+", " ", title).strip()[:MAX_SUMMARY]
 
 
 def _jql_quote(text: str) -> str:
+    """Quote a value for JQL, escaping backslashes and double quotes."""
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
@@ -39,7 +50,11 @@ def adf(text: str) -> dict:
 
 
 class JiraTracker(TaskTracker):
-    """Create Jira Cloud issues from the planner's task list. `dry_run` only builds the payloads."""
+    """Create Jira Cloud issues from the planner's task list. `dry_run` only builds the payloads.
+
+    Creation is idempotent: before each POST the tracker searches for an issue with the same label and
+    summary, so a re-run does not duplicate issues. `payloads` keeps every payload built, for inspection.
+    """
 
     def __init__(
         self,
@@ -58,12 +73,14 @@ class JiraTracker(TaskTracker):
 
     @classmethod
     def from_env(cls, dry_run: bool = True, transport: Transport = urllib_transport) -> "JiraTracker":
+        """Build a tracker from `JIRA_*` environment variables."""
         return cls(
             env("JIRA_BASE_URL", "JIRA_URL"), env("JIRA_EMAIL"), env("JIRA_API_TOKEN"), env("JIRA_PROJECT"),
             dry_run=dry_run, transport=transport,
         )
 
     def payload_for(self, task: TaskItem) -> dict:
+        """Build the Jira create-issue body for one task (project, type, summary, ADF description, labels)."""
         body = task.description or task.title
         if task.requirement_ids:
             body += f"\n\nRelated requirements: {', '.join(task.requirement_ids)}"
@@ -97,6 +114,11 @@ class JiraTracker(TaskTracker):
                 return None
 
     def create_tasks(self, tasks_markdown: str) -> list[str]:
+        """Create one issue per task and return a status string or key for each.
+
+        Entries look like `(dry-run) title`, `(exists) KEY` or a new KEY. On the first API failure it stops and
+        raises `PartialFailure` carrying the keys already created, so the caller can report and resume.
+        """
         keys: list[str] = []
         created: list[str] = []
         existing: list[str] = []

@@ -1,3 +1,8 @@
+"""Error types shared by all connectors.
+
+Every remote failure maps to one `ApiError` subclass (by HTTP status or failure kind) so callers can react to the kind
+of problem without parsing messages. `ConfigError` is separate: it means a local setting is missing, not a remote fault."""
+
 from __future__ import annotations
 
 

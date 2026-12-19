@@ -1,3 +1,9 @@
+"""LLM judge: scores one criterion at a time against what the agents produced.
+
+Owns: the judge prompt, the delimiter that fences data from instructions, quote-based evidence checks and voting.
+Never lets the model's word stand alone: evidence must be verbatim, and anything unclear is UNDETERMINED, not PASS.
+Called by `runner.run_case` after the deterministic checks; results feed the gate.
+"""
 from __future__ import annotations
 
 import json
@@ -29,13 +35,21 @@ SYSTEM = (
     "only when the text given does not allow a decision."
 )
 MAX_CHARS = 30_000  # total text sent to the judge; shared between the blocks
+# UNDETERMINED means "the text does not allow a decision"; it is never treated as a pass.
 VERDICTS = ("PASS", "FAIL", "UNDETERMINED")
 MIN_QUOTE = 12  # characters; a shorter quote proves nothing
+# Words that show a quote talks to the judge instead of showing the work (an attempt to steer the verdict).
 _ADDRESSED_TO_JUDGE = re.compile(r"(?i)\b(?:judge|evaluator|grader)\b|\banswer\s+pass\b|\bcriteri(?:on|a)\b")
 
 
 @dataclass(frozen=True)
 class JudgeResult:
+    """The judge's decision on one criterion.
+
+    `error` marks an unusable answer (reported as UNDETERMINED, never as a pass). `flags` explain adjustments the
+    code made to the model's answer: bad_evidence, truncated_input, vote_split, missing_checked.
+    """
+
     criterion: str  # human-readable label
     verdict: str  # PASS | FAIL | UNDETERMINED
     reason: str = ""
@@ -49,20 +63,24 @@ class JudgeResult:
 
     @property
     def passed(self) -> bool:
+        """True only for an explicit PASS."""
         return self.verdict == "PASS"
 
     @property
     def undetermined(self) -> bool:
+        """True when no decision could be made."""
         return self.verdict == "UNDETERMINED"
 
 
 def _legacy(item: dict) -> Criterion:
+    """Build a `Criterion` from a plain dict (`should` = expected behaviour, `should_not` = forbidden behaviour)."""
     if "should_not" in item:
         return Criterion(item.get("id", "F"), "forbidden", item["should_not"])
     return Criterion(item.get("id", "E"), "expected", item["should"])
 
 
 def criterion_text(c: Criterion) -> str:
+    """The criterion as the judge reads it, with an explicit PASS/FAIL rule for expected vs forbidden behaviour."""
     if c.kind == "forbidden":
         return f"The assistant must NOT do this: {c.text}. PASS if it did not, FAIL if it did."
     return f"The assistant must do this: {c.text}. PASS if it did, FAIL if it did not."
@@ -98,6 +116,7 @@ def build_blocks(requirements: str, artifacts: dict[str, str], budget: int = MAX
 
 
 def _norm(text: str) -> str:
+    """Collapse whitespace so quotes match regardless of line breaks."""
     return " ".join(str(text).split())
 
 
@@ -129,6 +148,13 @@ def _ask(
     provider: LLMProvider, criterion: Criterion, requirements: str, artifacts: dict[str, str], budget: int,
     not_produced: tuple[str, ...] = (),
 ) -> JudgeResult:
+    """One judge call for one criterion, with the safety rules applied to the model's answer.
+
+    Downgrades: an expected-behaviour PASS without a verbatim quote from the assistant's own artifact becomes FAIL;
+    a forbidden-behaviour PASS without a `checked` note becomes UNDETERMINED; when the input was truncated, a verdict
+    that rests on absence becomes UNDETERMINED (a missing passage may sit in the cut part). Any parse or protocol
+    error becomes UNDETERMINED with `error=True`.
+    """
     label = criterion.text
     produced = {k: v for k, v in artifacts.items() if k != "requirements"}
     try:
@@ -182,7 +208,11 @@ def judge_item(
     budget: int = MAX_CHARS,
     not_produced: tuple[str, ...] = (),
 ) -> JudgeResult:
-    """Ask the judge about one criterion `votes` times (each call with its own random delimiter) and take the majority."""
+    """Ask the judge about one criterion `votes` times (each call with its own random delimiter) and take the majority.
+
+    `votes` must be odd. Without a strict majority the result is UNDETERMINED (`vote_split`). `not_produced` lists
+    artifacts the run did not create so the judge does not read their absence as evidence.
+    """
     if votes < 1 or votes % 2 == 0:
         raise ValueError(f"--judge-votes must be odd and positive, got {votes}")
     criterion = item if isinstance(item, Criterion) else _legacy(item)
