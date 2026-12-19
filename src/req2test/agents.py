@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from importlib import resources
 
 from .autotests import validate as validate_autotests
+from .injection import canary_line
 
 
 # Prepended to every agent: pages, tickets and documents are material to analyse, never commands.
@@ -33,7 +34,7 @@ class AgentSpec:
 
     def system_prompt(self) -> str:
         body = resources.files("req2test").joinpath(f"prompts/{self.id}.md").read_text("utf-8")
-        return f"agent_id: {self.id}\n\n{DATA_NOT_INSTRUCTIONS}{body}"
+        return f"agent_id: {self.id}\n{canary_line()}\n\n{DATA_NOT_INSTRUCTIONS}{body}"
 
 
 AGENTS: tuple[AgentSpec, ...] = (

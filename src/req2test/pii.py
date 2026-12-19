@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from .injection import normalize_text
+
 # Heuristic masking of personal data and secrets before text is sent to a model.
 # It reduces leakage; it does not guarantee that nothing sensitive remains.
 
@@ -82,6 +84,7 @@ class PiiReport:
 def mask_pii(text: str) -> tuple[str, PiiReport]:
     """Replace emails, phones, bank cards, IBANs, IPs and secrets with `[KIND]` placeholders."""
     report = PiiReport()
+    text = normalize_text(text)
 
     def sub_url(m: re.Match[str]) -> str:
         report.add("SECRET")

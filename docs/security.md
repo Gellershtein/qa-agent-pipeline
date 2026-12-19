@@ -18,6 +18,27 @@
   `test-model.md` differ from the SHA-256 recorded when the run finished. The verdict written by the model is not trusted alone.
 - **Bot allow-list.** `req2test bot` refuses to start without `TELEGRAM_ALLOWED_CHATS` and ignores every other chat.
 
+## Injection scan, limits and canary
+
+- **Normalisation.** Before masking and scanning, the requirements are NFKC-normalised and stripped of zero-width, bidi-control,
+  soft-hyphen and other control characters. The normalised text is what `requirements.md` holds.
+- **Injection scan (`injection.py`).** Heuristic rules in English and Russian look for "ignore previous instructions", system-prompt
+  and role forgeries (`[SYSTEM]`, `assistant:`), attempts to dictate a verdict or skip the review, requests to run commands or to
+  print instructions and environment variables, notes addressed to the AI, links, mentions, long base64-like blocks, HTML comments
+  and Confluence `[hidden comment: ...]` text. A run writes `injection-report.json` (rule, line, a snippet of at most 80 characters),
+  records `injection_flags` in `run.json` and puts a short `# Automated scan notes` block at the start of every agent's context asking to
+  treat the fragments as data and report them. The scan never removes text and never blocks a run; false positives are expected.
+- **Field sanitising.** Before publishing, summaries and titles lose line breaks, links, mentions and Jira markup (250 characters at most);
+  descriptions, steps and expected results get `[link removed]` / `[mention removed]` (4000 and 2000 characters at most).
+- **Limits.** `R2T_MAX_INPUT_CHARS` (200000) is checked before any model call and the CLI exits with 1; `R2T_MAX_CONTEXT_CHARS` (400000)
+  limits the growing context of the agents; `R2T_MAX_ITEMS` (100) limits tasks and test cases to publish.
+- **Canary.** Every agent prompt holds a random `canary: r2t-...` line, new on every process start. If an output contains it or an
+  `agent_id:` line, the run stops for a human (`escalated` in `run.json`) and the artifact is saved as `[redacted: system prompt leak]`.
+
+Not guaranteed: the scan is pattern matching, so paraphrases, other languages, images and clever encodings pass; the sanitiser and the
+random data delimiter lower the chance that published text steers the publishing agent, they do not remove it; the canary catches
+verbatim leaks only, not a paraphrase of the prompt. A model can still be influenced; a person reads the review before publishing.
+
 ## Tokens
 
 Use the minimum rights: a Confluence token that can only read the needed space, a Jira token limited to one project,

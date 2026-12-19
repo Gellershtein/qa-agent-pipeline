@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from ..injection import STEP_MAX, check_item_count, sanitize_text, sanitize_title
 from ..md import sections
 
 
@@ -47,7 +48,8 @@ def parse_tasks(markdown: str) -> list[TaskItem]:
         title, _, rest = first.partition(sep)
         description = " ".join(([rest] if rest else []) + lines[1:]).strip()
         ids = tuple(dict.fromkeys(_REQ.findall(" ".join(lines))))
-        tasks.append(TaskItem(title.strip()[:250], description, ids))
+        tasks.append(TaskItem(sanitize_title(title), sanitize_text(description), ids))
+    check_item_count(len(tasks), "tasks")
     return tasks
 
 
@@ -73,11 +75,12 @@ def parse_test_cases(markdown: str) -> list[TestCaseItem]:
         cases.append(
             TestCaseItem(
                 id=m.group(1),
-                title=m.group(2).strip().replace("**", ""),
-                preconditions=" ".join(fields.get("preconditions", [])).strip(),
-                steps=steps,
-                expected=" ".join(fields.get("expected", [])).strip(),
+                title=sanitize_title(m.group(2).replace("**", "")),
+                preconditions=sanitize_text(" ".join(fields.get("preconditions", [])), STEP_MAX),
+                steps=tuple(sanitize_text(step, STEP_MAX) for step in steps),
+                expected=sanitize_text(" ".join(fields.get("expected", [])), STEP_MAX),
                 covers=tuple(dict.fromkeys(_REQ.findall(" ".join(fields.get("covers", []))))),
             )
         )
+    check_item_count(len(cases), "test cases")
     return cases
