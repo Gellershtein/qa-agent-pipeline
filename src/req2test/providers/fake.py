@@ -7,13 +7,13 @@ from .base import LLMProvider, LLMResponse
 _CANNED = {
     "review": (
         "## Summary\nRequirements are mostly clear.\n\n"
-        "## Findings\n- R-1: login error text is not specified.\n\n"
-        "## Open questions\n- What is the lockout threshold?\n\n"
+        "## Findings\n- F-1 [major] (R-1) \"shows an error\": the login error text is not specified.\n\n"
+        "## Open questions\n- Q-1: What is the lockout threshold?\n\n"
         "## Verdict\nREADY\n"
     ),
     "tasks": (
-        "## Tasks\n1. Clarify lockout threshold - ask the analyst, resolves R-2.\n"
-        "2. Specify the login error text - needed for the negative test, resolves R-1.\n"
+        "## Tasks\n1. Clarify lockout threshold - ask the analyst (Q-1, R-2).\n"
+        "2. Specify the login error text - needed for the negative test (F-1, R-1).\n"
     ),
     "test-model": (
         "## Test model\nFeature: login. Partitions: valid, invalid, locked.\n\n"
@@ -28,25 +28,25 @@ _CANNED = {
         "- Steps:\n  1. Open the login page\n  2. Enter a wrong password\n  3. Press Sign in\n"
         "- Expected: an error message is shown and the user stays on the login page\n"
         "- Covers: R-1\n\n"
-        "## Coverage\nR-1 -> TC-2\n"
+        "## Coverage\nR-1: TC-2\nR-3: TC-1\n"
     ),
     "autotests": (
         "## Autotests\n"
         "### tests/test_tc_1_valid_login.py\n```python\nimport pytest\n\n\n"
         "def test_tc_1_valid_login(app):\n    \"\"\"TC-1: Valid credentials open the dashboard. Covers: R-3\"\"\"\n"
-        "    # Step 1: open the login page\n    # TODO: app.open_login()\n    assert True, \"the dashboard opens\"\n```\n\n"
+        "    # Step 1: open the login page\n    # TODO: app.open_login()\n    assert app.dashboard_is_open(), \"the dashboard opens\"\n```\n\n"
         "### tests/test_tc_2_wrong_password.py\n```python\nimport pytest\n\n\n"
         "def test_tc_2_wrong_password(app):\n    \"\"\"TC-2: Wrong password shows an error. Covers: R-1\"\"\"\n"
-        "    # Step 1: enter a wrong password\n    # TODO: app.login('user', 'bad')\n    assert True, \"an error is shown\"\n```\n"
+        "    # Step 1: enter a wrong password\n    # TODO: app.login('user', 'bad')\n    assert app.error_is_shown(), \"an error is shown\"\n```\n"
     ),
     "autotests-review": (
         "## Summary\nSkeletons follow the test cases.\n\n"
-        "## Issues\n- [low] TC-2: assertion is a placeholder -> replace with a real check of the error text\n\n"
-        "## Traceability\nTC-1: covered - all steps present\nTC-2: partial - assertion is a placeholder\n"
+        "## Issues\n- [low] TC-2: the error text is not compared -> assert the exact message\n\n"
+        "## Traceability\nTC-1: covered - all steps present\nTC-2: partial - the error text is not compared\n"
     ),
     "report": (
         "## Summary\nPipeline finished.\n\n## Coverage\nAll requirements mapped.\n\n"
-        "## Risks\nLockout threshold unknown.\n\n## Next steps\nClose the open questions.\n"
+        "## Risks\n- [medium] The lockout threshold is unknown (Q-1, R-2).\n\n## Next steps\n1. Close the open questions.\n"
     ),
 }
 

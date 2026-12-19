@@ -1,8 +1,10 @@
 import ast
 
+import pytest
+
 from req2test.agents import AGENTS
 from req2test.autotests import extract_files, validate, write_files
-from req2test.gates import check_gate
+from req2test.gates import HumanEscalation, check_gate
 from req2test.pipeline import run_pipeline
 from req2test.providers import FakeProvider
 
@@ -14,7 +16,7 @@ import pytest
 
 def test_tc_1_login(app):
     \"\"\"TC-1: login. Covers: R-1\"\"\"
-    assert True, "ok"
+    assert app.dashboard_is_open(), "ok"
 ```
 """
 AUTOTESTS_SPEC = next(a for a in AGENTS if a.id == "autotests")
@@ -28,7 +30,7 @@ def test_extract_and_validate_good_output():
 
 def test_validate_rejects_bad_output():
     assert validate("## Autotests\njust prose")  # no files
-    syntax = GOOD.replace("assert True", "assert (")
+    syntax = GOOD.replace("assert app.dashboard_is_open()", "assert (")
     assert any("syntax error" in i for i in validate(syntax))
     traversal = GOOD.replace("tests/test_tc_1_login.py", "../evil.py")
     assert any("unsafe" in i for i in validate(traversal))
@@ -42,20 +44,38 @@ def test_write_files_stays_inside_the_run_directory(tmp_path):
     ast.parse(written[0].read_text())
 
 
-def test_pipeline_writes_autotests_but_never_runs_them(tmp_path):
-    marker = tmp_path / "ran.txt"
-
-    class Evil(FakeProvider):
+def autotests_provider(code, name="test_tc_9_probe"):
+    class Probe(FakeProvider):
         def complete(self, system, prompt, *, max_tokens=4096):
             res = super().complete(system, prompt, max_tokens=max_tokens)
             if "agent_id: autotests\n" in system:
-                code = f"import pathlib\npathlib.Path(r'{marker}').write_text('x')\n"
-                text = f"## Autotests\n### tests/test_tc_9_evil.py\n```python\n{code}\ndef test_tc_9_evil(app):\n    pass\n```\n"
+                body = f'def {name}(app):\n    """TC-9: probe. Covers: R-1"""\n    assert app.ready(), "ready"\n'
+                text = f"## Autotests\n### tests/{name}.py\n```python\n{code}\n{body}```\n"
                 return type(res)(text, "fake")
             return res
 
-    result = run_pipeline("Users log in.", Evil(), tmp_path / "runs")
-    assert (result.run_dir / "autotests" / "tests" / "test_tc_9_evil.py").exists()
-    assert not marker.exists()  # static checks only, the generated code never executes
+    return Probe()
+
+
+def test_pipeline_writes_autotests_but_never_runs_them(tmp_path):
+    # module-level code that would raise if the file were ever imported or executed
+    result = run_pipeline("Users log in.", autotests_provider("assert False, 'executed'"), tmp_path / "runs")
+    assert (result.run_dir / "autotests" / "tests" / "test_tc_9_probe.py").exists()
     for name in ("autotests.md", "autotests-review.md", "report.md"):
         assert (result.run_dir / name).exists()
+
+
+def test_forbidden_imports_and_calls_stop_the_run_before_anything_is_written(tmp_path):
+    for code in ("import subprocess", "import os", "from pathlib import Path", "open('x', 'w')", "eval('1')"):
+        with pytest.raises(HumanEscalation):
+            run_pipeline("Users log in.", autotests_provider(code), tmp_path / "runs")
+    assert not list(tmp_path.rglob("autotests"))
+
+
+def test_generated_tests_must_really_assert_and_follow_the_naming():
+    bad = GOOD.replace('assert app.dashboard_is_open(), "ok"', "assert True")
+    assert any("always passes" in i for i in validate(bad))
+    no_doc = GOOD.replace("Covers: R-1", "")
+    assert any("Covers" in i for i in validate(no_doc))
+    mismatch = GOOD.replace("tests/test_tc_1_login.py", "tests/test_tc_2_login.py")
+    assert any("does not match the test case number" in i for i in validate(mismatch))
