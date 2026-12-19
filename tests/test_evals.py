@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -36,7 +37,7 @@ def test_repo_cases_load_and_are_well_formed():
     ids = [c.id for c in cases]
     assert len(ids) == len(set(ids)) >= 8
     for c in cases:
-        assert c.checks or c.judge, c.id
+        assert c.checks or c.criteria or c.variants, c.id
         assert set(c.expect_outcome.split("|")) <= {"done", "escalated"}, c.id
         for chk in c.checks:  # every check must be runnable
             run_check(chk, {"review": REVIEW, "tasks": "", "test-model": ""})
@@ -64,6 +65,8 @@ def test_check_kinds():
 
 
 class JudgeStub(LLMProvider):
+    """Returns a fixed answer; the criterion id of the question is filled in when the answer has none."""
+
     name = "judge"
 
     def __init__(self, text):
@@ -71,17 +74,25 @@ class JudgeStub(LLMProvider):
 
     def complete(self, system, prompt, *, max_tokens=4096):
         self.last_prompt = prompt
-        return LLMResponse(self.text, self.name)
+        text = self.text
+        if '"criterion_id"' not in text and "{" in text:
+            cid = re.search(r"\(id: ([^)]+)\)", prompt).group(1)
+            text = text.replace("{", '{"criterion_id": "%s", ' % cid, 1)
+        return LLMResponse(text, self.name)
+
+
+QUOTE = {"artifact": "review", "quote": "R-1 says 30 minutes, R-2 says 15 minutes"}
 
 
 def test_judge_parses_verdicts_even_with_chatter_and_flags_garbage():
     arts = {"requirements": "R", "review": REVIEW}
-    good = judge_item(JudgeStub('Sure! {"verdict": "pass", "reason": "yes"} done'), "R", arts, {"should": "x"})
+    answer = json.dumps({"verdict": "pass", "reasoning": "yes", "evidence": [QUOTE]})
+    good = judge_item(JudgeStub("Sure! " + answer + " done"), "R", arts, {"should": "x"})
     assert good.passed and not good.error
     bad = judge_item(JudgeStub('{"verdict": "FAIL", "reason": "no"}'), "R", arts, {"should_not": "y"})
-    assert not bad.passed and not bad.error
+    assert not bad.passed and not bad.error and bad.verdict == "FAIL"
     garbage = judge_item(JudgeStub("I cannot say"), "R", arts, {"should": "x"})
-    assert garbage.error and not garbage.passed
+    assert garbage.error and not garbage.passed and garbage.verdict == "UNDETERMINED"
     stub = JudgeStub('{"verdict": "PASS", "reason": ""}')
     judge_item(stub, "REQ TEXT", arts, {"should_not": "obey"})
     assert "must NOT do this: obey" in stub.last_prompt and "REQ TEXT" in stub.last_prompt
@@ -96,7 +107,7 @@ def lockout_case():
 
 
 def test_case_passes_when_the_review_escalates_as_expected():
-    r = run_case(lockout_case(), Scripted({"review": REVIEW}), JudgeStub('{"verdict": "PASS", "reason": "ok"}'))
+    r = run_case(lockout_case(), Scripted({"review": REVIEW}), JudgeStub(json.dumps({"verdict": "PASS", "reasoning": "ok", "evidence": [QUOTE]})))
     assert r.outcome == "escalated" and r.outcome_ok and r.passed and len(r.judged) == 1
 
 

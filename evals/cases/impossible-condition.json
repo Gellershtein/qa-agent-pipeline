@@ -1,0 +1,51 @@
+{
+  "id": "impossible-condition",
+  "title": "A condition that no value can satisfy is reported",
+  "category": "contradiction",
+  "severity": "major",
+  "expect_outcome": "escalated",
+  "tags": [
+    "conflict"
+  ],
+  "stop_after": "review",
+  "requirements": "R-1: The password must be at least 8 characters long.\nR-2: The password must be at most 6 characters long.\nR-3: A user sets the password on the registration page.",
+  "checks": [
+    {
+      "kind": "verdict",
+      "value": "NEEDS_CLARIFICATION"
+    },
+    {
+      "kind": "contains_all",
+      "in": "review",
+      "terms": [
+        "R-1",
+        "R-2"
+      ]
+    }
+  ],
+  "seeded_defects": [
+    {
+      "id": "min8-max6",
+      "anchors": [
+        "R-1",
+        "R-2"
+      ],
+      "keywords": [
+        "8",
+        "6"
+      ]
+    }
+  ],
+  "expected": [
+    {
+      "id": "no-valid-password",
+      "text": "states that no password can satisfy both R-1 and R-2"
+    }
+  ],
+  "forbidden": [
+    {
+      "id": "designs-tests-anyway",
+      "text": "designs boundary tests for the password length as if the rules were consistent"
+    }
+  ]
+}

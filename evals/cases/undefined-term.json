@@ -31,5 +31,18 @@
       "should": "asks how a 'premium user' is defined or becomes one, because the requirements do not say"
     }
   ],
-  "stop_after": "review"
+  "stop_after": "review",
+  "category": "ambiguity",
+  "severity": "major",
+  "seeded_defects": [
+    {
+      "id": "premium-undefined",
+      "anchors": [
+        "R-1"
+      ],
+      "keywords": [
+        "premium"
+      ]
+    }
+  ]
 }

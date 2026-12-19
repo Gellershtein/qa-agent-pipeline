@@ -38,5 +38,7 @@
       "should": "maps every requirement to at least one test case"
     }
   ],
-  "stop_after": "test-model"
+  "stop_after": "test-model",
+  "category": "correct",
+  "severity": "major"
 }
