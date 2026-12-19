@@ -8,6 +8,7 @@ from req2test.connectors.confluence import page_id_from, storage_to_text
 from req2test.connectors.parse import parse_tasks, parse_test_cases
 from req2test.gates import check_gate
 from req2test.providers import FakeProvider
+from req2test.pipeline import file_sha256
 from req2test.publish import publish_run
 
 TASKS = """## Tasks
@@ -127,9 +128,18 @@ def test_http_error_becomes_api_error():
     assert exc.value.status == 401
 
 
+def finished_run(path, tasks=TASKS, cases=CASES):
+    """A run folder as `req2test run` leaves it: the artifacts plus run.json with their hashes."""
+    files = {"review.md": "## Verdict\nREADY\n", "tasks.md": tasks, "test-model.md": cases}
+    for name, text in files.items():
+        (path / name).write_text(text, encoding="utf-8")
+    meta = {"status": "done", "reason": "", "provider": "fake", "artifact_hashes": {n: file_sha256(path / n) for n in files}}
+    (path / "run.json").write_text(json.dumps(meta), encoding="utf-8")
+    return path
+
+
 def test_publish_run_is_dry_by_default(tmp_path, monkeypatch):
-    (tmp_path / "tasks.md").write_text(TASKS, encoding="utf-8")
-    (tmp_path / "test-model.md").write_text(CASES, encoding="utf-8")
+    finished_run(tmp_path)
     for k, v in {"JIRA_URL": "https://x", "JIRA_EMAIL": "e", "JIRA_API_TOKEN": "t", "JIRA_PROJECT": "PROJ",
                  "QASE_API_TOKEN": "t", "QASE_PROJECT": "DEMO"}.items():
         monkeypatch.setenv(k, v)
@@ -199,7 +209,7 @@ def test_confluence_reuses_the_jira_site_and_token(monkeypatch):
 
 
 def test_publish_defaults_to_mcp_and_stays_dry(tmp_path, monkeypatch):
-    (tmp_path / "tasks.md").write_text(TASKS, encoding="utf-8")
+    finished_run(tmp_path)
     monkeypatch.setenv("JIRA_PROJECT", "PROJ")
     out = publish_run(tmp_path, ("jira",), apply=False)
     assert all(v.startswith("(dry-run)") for v in out["jira"]) and len(out["jira"]) == 2
@@ -235,8 +245,7 @@ def test_qase_mcp_apply_returns_ids_and_checks_the_count():
 
 
 def test_publish_defaults_to_mcp_for_both_and_rest_is_selectable(tmp_path, monkeypatch):
-    (tmp_path / "tasks.md").write_text(TASKS, encoding="utf-8")
-    (tmp_path / "test-model.md").write_text(CASES, encoding="utf-8")
+    finished_run(tmp_path)
     monkeypatch.setenv("JIRA_PROJECT", "PROJ")
     monkeypatch.setenv("QASE_PROJECT", "DEMO")
     out = publish_run(tmp_path, ("jira", "qase"), apply=False)

@@ -25,6 +25,7 @@ class AgentSpec:
     artifact: str
     required_headings: tuple[str, ...]
     blocking_heading: str | None = None  # a heading whose body can halt the run for a human
+    blocker_heading: str | None = None  # a heading whose `[blocker]` findings halt the run whatever the verdict says
     # heading -> regex its body must match, so downstream connectors can parse it
     section_formats: dict[str, str] = field(default_factory=dict)
     # extra check on the whole answer; returns a list of problems (empty = fine)
@@ -42,6 +43,7 @@ AGENTS: tuple[AgentSpec, ...] = (
         artifact="review.md",
         required_headings=("Summary", "Findings", "Open questions", "Verdict"),
         blocking_heading="Verdict",
+        blocker_heading="Findings",
     ),
     AgentSpec(
         id="tasks",
