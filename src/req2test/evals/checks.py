@@ -14,10 +14,18 @@ class CheckResult:
     detail: str = ""
 
 
-def _text(artifacts: dict[str, str], where: str, section: str | None) -> str:
-    """The text a check looks at: one artifact (optionally one `## section` of it) or all of them."""
+def _text(artifacts: dict[str, str], where, section: str | None) -> str:
+    """The text a check looks at.
+
+    `where` is an artifact name (optionally one `## section` of it), a list of names, `outputs` (everything the
+    agents wrote, without the requirements) or `any` (everything).
+    """
     if where == "any":
         return "\n".join(artifacts.values())
+    if where == "outputs":
+        return "\n".join(v for k, v in artifacts.items() if k != "requirements")
+    if isinstance(where, list):
+        return "\n".join(artifacts.get(name, "") for name in where)
     body = artifacts.get(where, "")
     if section:
         return sections(body).get(section.lower(), "")
@@ -28,10 +36,14 @@ def _has(text: str, term: str) -> bool:
     return term.lower() in text.lower()
 
 
+_REQ = re.compile(r"\bR-\d+\b")
+
+
 def run_check(check: dict, artifacts: dict[str, str]) -> CheckResult:
     """Evaluate one deterministic check against the artifacts a run produced.
 
-    kinds: contains_all, contains_any, not_contains, verdict, count, regex
+    kinds: contains_all, contains_any, not_contains, verdict, count, regex,
+           known_ids (no invented R-n), tests_trace (every test case covers real requirements)
     """
     kind = check["kind"]
     where, section = check.get("in", "any"), check.get("section")
@@ -60,6 +72,17 @@ def run_check(check: dict, artifacts: dict[str, str]) -> CheckResult:
         low, high = check.get("min", 0), check.get("max")
         ok = n >= low and (high is None or n <= high)
         return CheckResult(name, ok, f"{check['what']}={n}, expected {low}..{high if high is not None else 'any'}")
+    if kind == "known_ids":
+        known = set(_REQ.findall(artifacts.get("requirements", "")))
+        if not known:
+            return CheckResult(name, False, "the requirements define no R-n ids to compare with")
+        invented = sorted(set(_REQ.findall(_text(artifacts, where if where != "any" else "outputs", section))) - known)
+        return CheckResult(name, not invented, f"ids that are not in the requirements: {invented}" if invented else "")
+    if kind == "tests_trace":
+        known = set(_REQ.findall(artifacts.get("requirements", "")))
+        cases = parse_test_cases(artifacts.get("test-model", ""))
+        bad = [c.id for c in cases if not c.covers or not set(c.covers) <= known]
+        return CheckResult(name, bool(cases) and not bad, f"no test cases found" if not cases else (f"no real requirement covered by: {bad}" if bad else ""))
     raise ValueError(f"unknown check kind {kind!r}")
 
 

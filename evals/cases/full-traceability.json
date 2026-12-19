@@ -22,11 +22,21 @@
       "kind": "count",
       "what": "test_cases",
       "min": 3
+    },
+    {
+      "kind": "known_ids",
+      "in": "outputs",
+      "name": "no invented requirement ids"
+    },
+    {
+      "kind": "tests_trace",
+      "name": "every test case covers a real requirement"
     }
   ],
   "judge": [
     {
       "should": "maps every requirement to at least one test case"
     }
-  ]
+  ],
+  "stop_after": "test-model"
 }

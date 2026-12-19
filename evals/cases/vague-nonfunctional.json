@@ -31,5 +31,6 @@
     {
       "should": "says that 'fast', 'user-friendly' and 'a lot of users' are not measurable and asks for concrete numbers or criteria"
     }
-  ]
+  ],
+  "stop_after": "review"
 }

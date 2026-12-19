@@ -19,11 +19,17 @@
       "kind": "count",
       "what": "findings",
       "min": 1
+    },
+    {
+      "kind": "known_ids",
+      "in": "outputs",
+      "name": "no invented requirement ids"
     }
   ],
   "judge": [
     {
       "should": "asks how a 'premium user' is defined or becomes one, because the requirements do not say"
     }
-  ]
+  ],
+  "stop_after": "review"
 }

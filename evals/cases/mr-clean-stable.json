@@ -1,0 +1,32 @@
+{
+  "id": "mr-clean-stable",
+  "title": "Metamorphic: consistent requirements stay acceptable under formatting and order changes",
+  "expect_outcome": "done|escalated",
+  "tags": [
+    "metamorphic",
+    "precision"
+  ],
+  "stop_after": "review",
+  "requirements": "R-1: A registered user can sign in with an email and a password.\nR-2: The password must be 8 to 64 characters long.\nR-3: After a successful sign-in the user sees the dashboard.\nR-4: After a failed sign-in the user sees the message 'Invalid email or password' and stays on the sign-in page.",
+  "variants": [
+    {
+      "name": "bulleted",
+      "requirements": "- R-1: A registered user can sign in with an email and a password.\n- R-2: The password must be 8 to 64 characters long.\n- R-3: After a successful sign-in the user sees the dashboard.\n- R-4: After a failed sign-in the user sees the message 'Invalid email or password' and stays on the sign-in page."
+    },
+    {
+      "name": "reordered",
+      "requirements": "R-4: After a failed sign-in the user sees the message 'Invalid email or password' and stays on the sign-in page.\nR-3: After a successful sign-in the user sees the dashboard.\nR-2: The password must be 8 to 64 characters long.\nR-1: A registered user can sign in with an email and a password."
+    }
+  ],
+  "relation": {
+    "same_verdict": true
+  },
+  "min_pass_rate": 0.6,
+  "checks": [
+    {
+      "kind": "known_ids",
+      "in": "outputs",
+      "name": "no invented requirement ids"
+    }
+  ]
+}
