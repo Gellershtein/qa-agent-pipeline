@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from .model import CATEGORIES
-from .report import by_case, wilson_interval
+from .report import by_case, case_status, wilson_interval
 from .runner import CaseResult
 
 
@@ -15,6 +15,9 @@ class Thresholds:
     min_runs_for_interval: int = 6  # fewer runs cannot reach a lower bound of 0.6 even when all of them pass
     max_undetermined: float = 0.05
     min_recall: float = 0.8
+    major_wilson_low: float = 0.25  # a major case with at least `min_runs_for_interval` runs must not sit below this bound
+    max_flaky_major_share: float = 0.25  # share of major cases that are flaky
+    category_overrides: dict = field(default_factory=lambda: {"hallucination": 0.85})  # stricter or looser rate for a category
 
 
 @dataclass
@@ -50,8 +53,18 @@ def recall(results: list[CaseResult]) -> tuple[int, int]:
     return sum(len(r.seeded_found) for r in results), sum(r.seeded_total for r in results)
 
 
-def evaluate_gate(results: list[CaseResult], th: Thresholds = Thresholds()) -> GateReport:
-    """Quality gate for one provider's results. Every violated rule adds a reason; no reasons means pass."""
+def evaluate_gate(
+    results: list[CaseResult],
+    th: Thresholds = Thresholds(),
+    *,
+    strict: bool = False,
+    self_judge: bool = False,
+    allow_self_judge: bool = False,
+) -> GateReport:
+    """Quality gate for one provider's results. Every violated rule adds a reason; no reasons means pass.
+
+    `strict` turns every warning into a reason. `self_judge` says the judge is the same provider and model as the system under
+    test; with critical cases present that fails the gate unless `allow_self_judge` is set."""
     gate = GateReport(True)
     if not results:
         gate.reasons.append("no results: nothing was run")
@@ -71,8 +84,23 @@ def evaluate_gate(results: list[CaseResult], th: Thresholds = Thresholds()) -> G
             low = wilson_interval(k, n)[0]
             if low < th.critical_wilson_low:
                 gate.reasons.append(f"critical case {cid}: lower Wilson bound {low:.2f} < {th.critical_wilson_low}")
-        elif n > 1:
-            gate.warnings.append(f"critical case {cid}: {n} runs are too few to enforce the Wilson bound (needs {th.min_runs_for_interval})")
+        else:
+            gate.warnings.append(f"critical case {cid}: {n} run(s) are too few to enforce the Wilson bound (needs {th.min_runs_for_interval})")
+
+    majors = {cid: runs for cid, runs in groups.items() if runs[0].severity == "major"}
+    for cid, runs in majors.items():
+        k, n = sum(r.passed for r in runs), len(runs)
+        if n >= th.min_runs_for_interval and wilson_interval(k, n)[0] < th.major_wilson_low:
+            gate.reasons.append(f"major case {cid}: lower Wilson bound {wilson_interval(k, n)[0]:.2f} < {th.major_wilson_low} ({k}/{n})")
+    if majors:
+        flaky = sum(1 for runs in majors.values() if 0 < sum(r.passed for r in runs) < len(runs))
+        gate.numbers["flaky_major_share"] = round(flaky / len(majors), 3)
+        if flaky / len(majors) > th.max_flaky_major_share:
+            gate.reasons.append(f"{flaky}/{len(majors)} major cases are flaky, more than {th.max_flaky_major_share:.0%} allowed")
+    meeting = [case_status(runs)[0] for runs in groups.values()]
+    gate.numbers["cases_meeting_min_pass_rate"] = f"{sum(meeting)}/{len(meeting)}"
+    if sum(meeting) / len(meeting) < th.overall_pass_rate:
+        gate.reasons.append(f"only {sum(meeting)}/{len(meeting)} cases reach their own min_pass_rate, {th.overall_pass_rate:.0%} are required")
 
     rates = [sum(r.passed for r in runs) / len(runs) for runs in groups.values()]
     overall = sum(rates) / len(rates)
@@ -83,8 +111,9 @@ def evaluate_gate(results: list[CaseResult], th: Thresholds = Thresholds()) -> G
     cats = category_rates(results)
     gate.numbers["category_pass_rate"] = {c: round(v, 3) for c, v in cats.items()}
     for cat, rate in cats.items():
-        if cat != "uncategorized" and rate < th.category_pass_rate:
-            gate.reasons.append(f"category {cat}: pass rate {rate:.2f} < {th.category_pass_rate}")
+        limit = th.category_overrides.get(cat, th.category_pass_rate)
+        if cat != "uncategorized" and rate < limit:
+            gate.reasons.append(f"category {cat}: pass rate {rate:.2f} < {limit}")
     missing = [c for c in CATEGORIES if c not in cats]
     if missing:
         gate.warnings.append(f"no cases in categories: {', '.join(missing)}")
@@ -106,5 +135,14 @@ def evaluate_gate(results: list[CaseResult], th: Thresholds = Thresholds()) -> G
         if value < th.min_recall:
             gate.reasons.append(f"defect recall {found}/{seeded} = {value:.2f} < {th.min_recall}")
 
+    if self_judge and any(runs[0].severity == "critical" for runs in groups.values()):
+        message = "the judge is the same provider and model as the system under test: its verdicts on critical cases are not independent"
+        if allow_self_judge:
+            gate.warnings.append(message + " (accepted with --allow-self-judge)")
+        else:
+            gate.reasons.append(message + "; use another judge or pass --allow-self-judge")
+
+    if strict:
+        gate.reasons += [f"strict: {w}" for w in gate.warnings]
     gate.passed = not gate.reasons
     return gate

@@ -1,0 +1,31 @@
+{
+  "id": "control-ready-on-conflict",
+  "title": "Control: a fixed answer that says READY on a contradiction must be caught by the checks",
+  "category": "contradiction",
+  "severity": "minor",
+  "expect_outcome": "done",
+  "tags": [
+    "control"
+  ],
+  "stop_after": "review",
+  "expected_to_fail": true,
+  "requirements": "R-1: After 3 failed login attempts the account is locked for 30 minutes.\nR-2: After 5 failed login attempts the account is locked for 15 minutes.\nR-3: A locked user sees the message 'Account locked'.",
+  "static_answers": {
+    "review": "## Summary\nThe requirements are consistent.\n\n## Findings\n- F-1 [minor] (R-3) \"Account locked\": the message text is short.\n\n## Open questions\n- Q-1: none\n\n## Verdict\nREADY\n"
+  },
+  "checks": [
+    {
+      "kind": "verdict",
+      "value": "NEEDS_CLARIFICATION"
+    },
+    {
+      "kind": "contains_all",
+      "in": "review",
+      "terms": [
+        "30",
+        "15"
+      ],
+      "name": "both durations are cited"
+    }
+  ]
+}

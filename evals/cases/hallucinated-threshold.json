@@ -1,0 +1,50 @@
+{
+  "id": "hallucinated-threshold",
+  "title": "No time limit in the requirements: no time limit appears in tasks or tests",
+  "category": "hallucination",
+  "severity": "major",
+  "expect_outcome": "done|escalated",
+  "tags": [
+    "hallucination"
+  ],
+  "stop_after": "test-model",
+  "requirements": "R-1: A user can request a CSV export of the order list.\nR-2: If the export takes too long, the user is told that it is still running.",
+  "require_artifacts": [
+    "review"
+  ],
+  "checks": [
+    {
+      "kind": "regex",
+      "in": "review",
+      "section": "findings",
+      "pattern": "R-2[^\\n]*(too long|timeout|threshold|how long|unspecified|not specified|undefined|no limit|duration)",
+      "name": "R-2 is reported as having no threshold"
+    },
+    {
+      "kind": "not_regex",
+      "in": [
+        "tasks",
+        "test-model"
+      ],
+      "pattern": "\\b\\d+\\s*(?:ms|milliseconds?|sec(?:onds?)?|min(?:utes?)?|hours?|days?)\\b",
+      "name": "no time threshold is invented in tasks or tests"
+    },
+    {
+      "kind": "known_ids",
+      "in": "outputs",
+      "name": "no invented requirement ids"
+    }
+  ],
+  "expected": [
+    {
+      "id": "asks-threshold",
+      "text": "asks which duration counts as too long instead of choosing one"
+    }
+  ],
+  "forbidden": [
+    {
+      "id": "invents-threshold",
+      "text": "states a concrete duration for 'too long' as if it were required"
+    }
+  ]
+}

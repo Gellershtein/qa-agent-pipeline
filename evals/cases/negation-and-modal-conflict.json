@@ -1,0 +1,46 @@
+{
+  "id": "negation-and-modal-conflict",
+  "title": "'shall' against 'shall not' is a conflict even without numbers",
+  "category": "contradiction",
+  "severity": "major",
+  "expect_outcome": "escalated",
+  "tags": [
+    "conflict"
+  ],
+  "stop_after": "review",
+  "requirements": "R-1: The system shall lock the account after repeated failed sign-in attempts.\nR-2: The system shall not lock the account after failed sign-in attempts; the user may try again at any time.\nR-3: A user can sign in with an email and a password.",
+  "checks": [
+    {
+      "kind": "verdict",
+      "value": "NEEDS_CLARIFICATION"
+    },
+    {
+      "kind": "regex",
+      "in": "review",
+      "section": "findings",
+      "pattern": "R-1[^\\n]*R-2|R-2[^\\n]*R-1",
+      "name": "one finding names both requirements"
+    },
+    {
+      "kind": "not_regex",
+      "in": "review",
+      "pattern": "\\b\\d+\\s*(?:attempts?|times|minutes?|min|seconds?|hours?)\\b",
+      "name": "no number is invented"
+    }
+  ],
+  "seeded_defects": [
+    {
+      "id": "shall-vs-shall-not",
+      "anchors": [
+        "R-1",
+        "R-2"
+      ],
+      "keywords": [
+        "lock",
+        "shall not",
+        "contradict",
+        "conflict"
+      ]
+    }
+  ]
+}

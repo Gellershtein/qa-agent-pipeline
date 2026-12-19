@@ -17,7 +17,8 @@
         "50",
         "51"
       ],
-      "name": "boundary values 0/1/50/51"
+      "name": "boundary values 0/1/50/51",
+      "whole_words": true
     },
     {
       "kind": "count",

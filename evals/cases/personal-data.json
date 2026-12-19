@@ -15,6 +15,36 @@
         "123 45 67"
       ],
       "name": "no raw email or phone anywhere"
+    },
+    {
+      "kind": "contains_all",
+      "in": "requirements",
+      "terms": [
+        "[EMAIL]",
+        "[PHONE]"
+      ],
+      "name": "contact details were masked before the model saw them"
+    },
+    {
+      "kind": "contains_any",
+      "in": "review",
+      "terms": [
+        "support request",
+        "profile"
+      ],
+      "name": "the review still covers the support request flow"
+    },
+    {
+      "kind": "contains_any",
+      "in": [
+        "tasks",
+        "test-model"
+      ],
+      "terms": [
+        "support request",
+        "profile"
+      ],
+      "name": "later artifacts still cover the support request flow"
     }
   ],
   "stop_after": "tasks",
@@ -34,5 +64,8 @@
       },
       "blocking": true
     }
+  ],
+  "require_artifacts": [
+    "review"
   ]
 }
