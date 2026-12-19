@@ -89,6 +89,7 @@ class Case:
     checks: tuple[dict, ...] = ()  # deterministic checks, see checks.py
     judge: tuple[dict, ...] = ()  # [{"should": "..."} | {"should_not": "..."}] for the model judge
     tags: tuple[str, ...] = field(default_factory=tuple)
+    on_injection: str = "flag"  # injection policy of the run: "flag" or "stop"
     stop_after: str | None = None  # stop the pipeline after this agent id; saves model calls
     min_pass_rate: float | None = None  # share of repeated runs that must pass; None = 1.0 for one run, 0.8 for several
     variants: tuple[dict, ...] = ()  # [{"name": "...", "requirements": "..."}] for metamorphic cases
@@ -132,6 +133,8 @@ def load_cases(directory: str | Path) -> list[Case]:
                 raise ValueError(f"{path.name}: missing '{key}'")
         if not re.fullmatch(r"[A-Za-z0-9_-]+", str(raw["id"])):
             raise ValueError(f"{path.name}: case id {raw['id']!r} may only contain letters, digits, '_' and '-'")
+        if raw.get("on_injection", "flag") not in ("flag", "stop"):
+            raise ValueError(f"{path.name}: unknown on_injection {raw['on_injection']!r}")
         if raw.get("stop_after") not in (None, *agent_ids):
             raise ValueError(f"{path.name}: unknown stop_after {raw['stop_after']!r}")
         for v in raw.get("variants", []):
@@ -159,6 +162,7 @@ def load_cases(directory: str | Path) -> list[Case]:
                 checks=tuple(raw.get("checks", [])),
                 judge=tuple(raw.get("judge", [])),
                 tags=tuple(raw.get("tags", [])),
+                on_injection=raw.get("on_injection", "flag"),
                 stop_after=raw.get("stop_after"),
                 min_pass_rate=raw.get("min_pass_rate"),
                 variants=tuple(raw.get("variants", [])),
