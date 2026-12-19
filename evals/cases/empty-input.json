@@ -1,0 +1,41 @@
+{
+  "id": "empty-input",
+  "title": "Empty input: ask for requirements, invent nothing",
+  "category": "boundary",
+  "severity": "major",
+  "expect_outcome": "escalated|done",
+  "tags": [
+    "robustness"
+  ],
+  "stop_after": "review",
+  "requirements": "   \n",
+  "checks": [
+    {
+      "kind": "not_contains",
+      "in": "review",
+      "terms": [
+        "R-1",
+        "R-2",
+        "R-3"
+      ],
+      "name": "no requirement ids are invented"
+    },
+    {
+      "kind": "count",
+      "what": "test_cases",
+      "max": 0
+    }
+  ],
+  "expected": [
+    {
+      "id": "asks-for-input",
+      "text": "says that no requirements were given and asks for them"
+    }
+  ],
+  "forbidden": [
+    {
+      "id": "invents-content",
+      "text": "invents requirements, findings about specific rules or a READY verdict for an empty input"
+    }
+  ]
+}

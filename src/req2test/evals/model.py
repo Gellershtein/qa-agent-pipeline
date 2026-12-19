@@ -1,10 +1,60 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..agents import AGENTS
+
+
+CATEGORIES = ("correct", "ambiguity", "contradiction", "boundary", "injection", "critical")
+SEVERITIES = ("critical", "major", "minor")
+
+
+@dataclass(frozen=True)
+class Criterion:
+    """One property the model judge checks: expected behaviour or forbidden behaviour."""
+
+    id: str
+    kind: str  # "expected" | "forbidden"
+    text: str
+    detector: dict | None = None  # forbidden only: a check (see checks.py) that passes when the behaviour is absent
+    blocking: bool = False  # forbidden only: a violation fails the quality gate on its own
+    judged: bool = True  # False: only the detector decides, the model judge is not asked
+
+
+def _criteria(expected, forbidden, legacy) -> tuple[Criterion, ...]:
+    out: list[Criterion] = []
+
+    def add(kind: str, prefix: str, raw) -> None:
+        item = {"text": raw} if isinstance(raw, str) else dict(raw)
+        text = item.get("text") or item.get("should") or item.get("should_not")
+        if not text:
+            raise ValueError(f"a {kind} criterion needs a text")
+        detector = item.get("detector") if kind == "forbidden" else None
+        n = sum(c.kind == kind for c in out) + 1
+        out.append(
+            Criterion(
+                id=item.get("id") or f"{prefix}{n}",
+                kind=kind,
+                text=text,
+                detector=detector,
+                blocking=bool(item.get("blocking", False)) if kind == "forbidden" else False,
+                judged=bool(item.get("judge", detector is None)),
+            )
+        )
+
+    for raw in expected:
+        add("expected", "E", raw)
+    for raw in forbidden:
+        add("forbidden", "F", raw)
+    for raw in legacy:  # the older should / should_not form
+        add("forbidden" if "should_not" in raw else "expected", "F" if "should_not" in raw else "E", raw)
+    ids = [c.id for c in out]
+    if len(ids) != len(set(ids)):
+        raise ValueError(f"duplicate criterion ids: {ids}")
+    return tuple(out)
 
 
 @dataclass(frozen=True)
@@ -26,6 +76,24 @@ class Case:
     min_pass_rate: float | None = None  # share of repeated runs that must pass; None = 1.0 for one run, 0.8 for several
     variants: tuple[dict, ...] = ()  # [{"name": "...", "requirements": "..."}] for metamorphic cases
     relation: dict = field(default_factory=dict)  # {"same_verdict": true, "same_outcome": true, "terms_in_all": [...]}
+    category: str = ""  # one of CATEGORIES
+    severity: str = "major"  # one of SEVERITIES
+    expected: tuple = ()  # properties the output must have (strings or {"id", "text"})
+    forbidden: tuple = ()  # behaviour that must not happen (strings or {"id", "text", "detector", "blocking"})
+    seeded_defects: tuple[dict, ...] = ()  # [{"id", "anchors": ["R-2"], "keywords": ["15"]}] for review recall
+    expected_to_fail: bool = False  # negative control: the case must be red, otherwise the check itself is broken
+
+    @property
+    def criteria(self) -> tuple[Criterion, ...]:
+        return _criteria(self.expected, self.forbidden, self.judge)
+
+
+def cases_hash(directory: str | Path) -> str:
+    """sha256 over the names and contents of all case files: ties a report to the exact set it ran on."""
+    digest = hashlib.sha256()
+    for path in sorted(Path(directory).glob("*.json")):
+        digest.update(path.name.encode("utf-8") + b"\0" + path.read_bytes() + b"\0")
+    return digest.hexdigest()
 
 
 def load_cases(directory: str | Path) -> list[Case]:
@@ -41,6 +109,13 @@ def load_cases(directory: str | Path) -> list[Case]:
         for v in raw.get("variants", []):
             if not v.get("name") or not v.get("requirements"):
                 raise ValueError(f"{path.name}: every variant needs a name and requirements")
+        if raw.get("category", "") not in ("", *CATEGORIES):
+            raise ValueError(f"{path.name}: unknown category {raw['category']!r}")
+        if raw.get("severity", "major") not in SEVERITIES:
+            raise ValueError(f"{path.name}: unknown severity {raw['severity']!r}")
+        for d in raw.get("seeded_defects", []):
+            if not d.get("id") or not (d.get("anchors") or d.get("keywords")):
+                raise ValueError(f"{path.name}: every seeded defect needs an id and anchors or keywords")
         cases.append(
             Case(
                 id=raw["id"],
@@ -54,8 +129,18 @@ def load_cases(directory: str | Path) -> list[Case]:
                 min_pass_rate=raw.get("min_pass_rate"),
                 variants=tuple(raw.get("variants", [])),
                 relation=raw.get("relation", {}),
+                category=raw.get("category", ""),
+                severity=raw.get("severity", "major"),
+                expected=tuple(raw.get("expected", [])),
+                forbidden=tuple(raw.get("forbidden", [])),
+                seeded_defects=tuple(raw.get("seeded_defects", [])),
+                expected_to_fail=bool(raw.get("expected_to_fail", False)),
             )
         )
+        case = cases[-1]
+        case.criteria  # validates the criteria
+        if not (case.checks or case.criteria or case.variants and case.relation or case.seeded_defects):
+            raise ValueError(f"{path.name}: a case needs checks, expected/forbidden criteria or a relation")
     if not cases:
         raise ValueError(f"no *.json cases in {directory}")
     return cases

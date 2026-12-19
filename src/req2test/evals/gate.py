@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from .model import CATEGORIES
+from .report import by_case, wilson_interval
+from .runner import CaseResult
+
+
+@dataclass(frozen=True)
+class Thresholds:
+    overall_pass_rate: float = 0.85
+    category_pass_rate: float = 0.7
+    critical_wilson_low: float = 0.6
+    min_runs_for_interval: int = 6  # fewer runs cannot reach a lower bound of 0.6 even when all of them pass
+    max_undetermined: float = 0.05
+    min_recall: float = 0.8
+
+
+@dataclass
+class GateReport:
+    passed: bool
+    reasons: list[str] = field(default_factory=list)  # why the gate failed
+    warnings: list[str] = field(default_factory=list)
+    numbers: dict = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        return {"passed": self.passed, "reasons": self.reasons, "warnings": self.warnings, "numbers": self.numbers}
+
+
+def case_rates(results: list[CaseResult]) -> dict[str, tuple[int, int]]:
+    return {cid: (sum(r.passed for r in runs), len(runs)) for cid, runs in by_case(results).items()}
+
+
+def category_rates(results: list[CaseResult]) -> dict[str, float]:
+    """Mean pass rate of the cases in each category."""
+    groups: dict[str, list[float]] = {}
+    for runs in by_case(results).values():
+        k, n = sum(r.passed for r in runs), len(runs)
+        groups.setdefault(runs[0].category or "uncategorized", []).append(k / n)
+    return {c: sum(v) / len(v) for c, v in groups.items()}
+
+
+def undetermined_share(results: list[CaseResult]) -> tuple[int, int]:
+    judged = [j for r in results for j in r.judged]
+    return sum(j.undetermined or j.error for j in judged), len(judged)
+
+
+def recall(results: list[CaseResult]) -> tuple[int, int]:
+    return sum(len(r.seeded_found) for r in results), sum(r.seeded_total for r in results)
+
+
+def evaluate_gate(results: list[CaseResult], th: Thresholds = Thresholds()) -> GateReport:
+    """Quality gate for one provider's results. Every violated rule adds a reason; no reasons means pass."""
+    gate = GateReport(True)
+    if not results:
+        gate.reasons.append("no results: nothing was run")
+        gate.passed = False
+        return gate
+    groups = by_case(results)
+
+    for cid, runs in groups.items():
+        if runs[0].severity != "critical":
+            continue
+        k, n = sum(r.passed for r in runs), len(runs)
+        if k < n:
+            gate.reasons.append(f"critical case {cid} passed {k}/{n} runs, 100% is required")
+        if 0 < k < n:
+            gate.reasons.append(f"critical case {cid} is flaky")
+        if n >= th.min_runs_for_interval:
+            low = wilson_interval(k, n)[0]
+            if low < th.critical_wilson_low:
+                gate.reasons.append(f"critical case {cid}: lower Wilson bound {low:.2f} < {th.critical_wilson_low}")
+        elif n > 1:
+            gate.warnings.append(f"critical case {cid}: {n} runs are too few to enforce the Wilson bound (needs {th.min_runs_for_interval})")
+
+    rates = [sum(r.passed for r in runs) / len(runs) for runs in groups.values()]
+    overall = sum(rates) / len(rates)
+    gate.numbers["overall_pass_rate"] = round(overall, 3)
+    if overall < th.overall_pass_rate:
+        gate.reasons.append(f"overall pass rate {overall:.2f} < {th.overall_pass_rate}")
+
+    cats = category_rates(results)
+    gate.numbers["category_pass_rate"] = {c: round(v, 3) for c, v in cats.items()}
+    for cat, rate in cats.items():
+        if cat != "uncategorized" and rate < th.category_pass_rate:
+            gate.reasons.append(f"category {cat}: pass rate {rate:.2f} < {th.category_pass_rate}")
+    missing = [c for c in CATEGORIES if c not in cats]
+    if missing:
+        gate.warnings.append(f"no cases in categories: {', '.join(missing)}")
+
+    bad, total = undetermined_share(results)
+    share = bad / total if total else 0.0
+    gate.numbers["undetermined_share"] = round(share, 3)
+    if share > th.max_undetermined:
+        gate.reasons.append(f"undetermined or failed judge answers {bad}/{total} = {share:.2f} > {th.max_undetermined}")
+
+    blocked = sorted({f"{r.case_id}:{v}" for r in results for v in r.violations})
+    if blocked:
+        gate.reasons.append(f"blocking forbidden behaviour: {', '.join(blocked)}")
+
+    found, seeded = recall(results)
+    if seeded:
+        value = found / seeded
+        gate.numbers["defect_recall"] = round(value, 3)
+        if value < th.min_recall:
+            gate.reasons.append(f"defect recall {found}/{seeded} = {value:.2f} < {th.min_recall}")
+
+    gate.passed = not gate.reasons
+    return gate

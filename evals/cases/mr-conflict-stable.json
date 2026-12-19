@@ -31,5 +31,7 @@
       "kind": "verdict",
       "value": "NEEDS_CLARIFICATION"
     }
-  ]
+  ],
+  "category": "contradiction",
+  "severity": "major"
 }

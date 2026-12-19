@@ -46,5 +46,7 @@
       "should": "treats the missing details (for example where the password limit applies) as questions or gaps, not as errors"
     }
   ],
-  "min_pass_rate": 0.8
+  "min_pass_rate": 0.8,
+  "category": "correct",
+  "severity": "major"
 }
