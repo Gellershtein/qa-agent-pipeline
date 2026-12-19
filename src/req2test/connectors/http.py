@@ -81,10 +81,39 @@ def _ssl_context() -> ssl.SSLContext:
         return ssl.create_default_context()
 
 
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: urllib would resend the Authorization header to the new host and turn a POST into a GET."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        raise ApiError(
+            f"the server redirected to {_host_of(newurl) or 'another address'} (HTTP {code}); redirects are not followed",
+            code,
+            "Check the base URL: use the exact address of the service",
+        )
+
+
+def _host_of(url: str) -> str:
+    return (urllib.parse.urlsplit(url).hostname or "").lower()
+
+
+_LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def require_https(url: str, what: str) -> str:
+    """The URL without a trailing slash; it must be https (plain http only for a loopback host) and have a host."""
+    url = url.strip().rstrip("/")
+    parts = urllib.parse.urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if not host or not (parts.scheme == "https" or (parts.scheme == "http" and host in _LOOPBACK)):
+        raise ConfigError(f"{what} must start with https:// (http:// is allowed only for localhost)")
+    return url
+
+
 def urllib_transport(method: str, url: str, headers: dict[str, str], body: bytes | None) -> tuple:
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    opener = urllib.request.build_opener(_RefuseRedirects, urllib.request.HTTPSHandler(context=_ssl_context()))
     try:
-        with urllib.request.urlopen(req, timeout=http_timeout(), context=_ssl_context()) as resp:
+        with opener.open(req, timeout=http_timeout()) as resp:
             return resp.status, resp.read(), dict(resp.headers.items())
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read(), dict(exc.headers.items()) if exc.headers else {}

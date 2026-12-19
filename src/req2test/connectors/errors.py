@@ -49,9 +49,13 @@ class RateLimited(ApiError):
 class PartialFailure(ApiError):
     """A write stopped half-way: `created` lists what already exists remotely, `failed_at` the item that failed."""
 
-    def __init__(self, message: str, created: list[str], failed_at: str = "", cause: ApiError | None = None) -> None:
+    def __init__(
+        self, message: str, created: list[str], failed_at: str = "", cause: ApiError | None = None,
+        existing: list[str] | None = None,
+    ) -> None:
         super().__init__(message, cause.status if cause else None)
         self.created = list(created)
+        self.existing = list(existing or [])
         self.failed_at = failed_at
         self.cause = cause
 
