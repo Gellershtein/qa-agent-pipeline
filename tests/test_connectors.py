@@ -100,10 +100,11 @@ def test_jira_dry_run_sends_nothing_and_builds_adf():
 
 
 def test_jira_apply_creates_issues_and_returns_keys():
-    t = Recorder((201, {"key": "PROJ-1"}), (201, {"key": "PROJ-2"}))
+    empty = (200, {"issues": [], "isLast": True})
+    t = Recorder(empty, (201, {"key": "PROJ-1"}), empty, (201, {"key": "PROJ-2"}))
     jira = JiraTracker("https://x.atlassian.net", "me@x.com", "tok", "PROJ", dry_run=False, transport=t)
     assert jira.create_tasks(TASKS) == ["PROJ-1", "PROJ-2"]
-    assert t.calls[0][0] == "POST" and t.calls[0][1].endswith("/rest/api/3/issue")
+    assert t.calls[1][0] == "POST" and t.calls[1][1].endswith("/rest/api/3/issue")
 
 
 def test_qase_payload_puts_expected_on_last_step_and_tags_requirements():
@@ -116,10 +117,11 @@ def test_qase_payload_puts_expected_on_last_step_and_tags_requirements():
 
 
 def test_qase_apply_uses_token_header_and_returns_ids():
-    t = Recorder((200, {"status": True, "result": {"id": 7}}), (200, {"status": True, "result": {"id": 8}}))
+    none = (200, {"status": True, "result": {"entities": [], "total": 0, "filtered": 0}})
+    t = Recorder(none, (200, {"status": True, "result": {"id": 7}}), none, (200, {"status": True, "result": {"id": 8}}))
     qase = QaseManagement("secret", "DEMO", dry_run=False, transport=t)
     assert qase.publish(CASES) == ["DEMO-7", "DEMO-8"]
-    assert t.calls[0][2]["Token"] == "secret" and t.calls[0][1].endswith("/v1/case/DEMO")
+    assert t.calls[1][2]["Token"] == "secret" and t.calls[1][1].endswith("/v1/case/DEMO")
 
 
 def test_http_error_becomes_api_error():

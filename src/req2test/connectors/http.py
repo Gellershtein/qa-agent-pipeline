@@ -3,16 +3,73 @@ from __future__ import annotations
 import base64
 import json
 import os
+import random
+import re
+import socket
 import ssl
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
 
-from .errors import ApiError, ConfigError
+from .errors import (
+    ApiError,
+    AuthError,
+    Conflict,
+    ConfigError,
+    NetworkError,
+    NotFound,
+    PermissionDenied,
+    RateLimited,
+    ValidationFailed,
+)
 
-# (method, url, headers, body) -> (status, response body)
-Transport = Callable[[str, str, dict[str, str], bytes | None], tuple[int, bytes]]
+# (method, url, headers, body) -> (status, response body) or (status, response body, response headers)
+Transport = Callable[[str, str, dict[str, str], bytes | None], tuple]
+
+RETRY_STATUSES = frozenset({429, 502, 503, 504})
+
+_HINTS = {
+    401: "Check the account email and the API token; the token may be expired or revoked",
+    403: "The account has no permission for this action; check the project role and the token scopes",
+    404: "Not found. Atlassian also answers 404 when the account has no access, so check the id, the URL and the permissions",
+    409: "The resource changed or already exists; reload it and try again",
+    422: "The service rejected the payload; see the field errors",
+    429: "Rate limit reached; wait and run again",
+}
+
+
+def http_timeout() -> float:
+    try:
+        value = float(os.environ.get("R2T_HTTP_TIMEOUT", "").strip() or 30)
+    except ValueError:
+        return 30.0
+    return value if value > 0 else 30.0
+
+
+def http_retries() -> int:
+    try:
+        return max(0, int(os.environ.get("R2T_HTTP_RETRIES", "").strip() or 3))
+    except ValueError:
+        return 3
+
+
+_AUTH_HEADER = re.compile(r"(?i)(authorization['\"]?\s*[:=]\s*['\"]?)(?:(?:basic|bearer|token)\s+)?[A-Za-z0-9+/=._~-]{6,}")
+_SCHEME = re.compile(r"(?i)\b(basic|bearer)\s+[A-Za-z0-9+/=._~-]{6,}")
+_KEYED = re.compile(r"(?i)(['\"]?(?:token|api[_-]?key|password|secret)['\"]?\s*[:=]\s*['\"]?)[^\s'\",;&}]{4,}")
+_QUERY = re.compile(r"(?i)([?&](?:token|api[_-]?key|access_token)=)[^&\s]+")
+
+
+def redact(text: str, secrets: tuple[str, ...] = ()) -> str:
+    """Mask tokens and Authorization values before text goes into an error message."""
+    for secret in secrets:
+        if secret and len(secret) >= 4:
+            text = text.replace(secret, "***")
+    text = _AUTH_HEADER.sub(lambda m: m.group(1) + "***", text)
+    text = _SCHEME.sub(lambda m: m.group(1) + " ***", text)
+    text = _KEYED.sub(lambda m: m.group(1) + "***", text)
+    return _QUERY.sub(lambda m: m.group(1) + "***", text)
 
 
 def _ssl_context() -> ssl.SSLContext:
@@ -24,15 +81,17 @@ def _ssl_context() -> ssl.SSLContext:
         return ssl.create_default_context()
 
 
-def urllib_transport(method: str, url: str, headers: dict[str, str], body: bytes | None) -> tuple[int, bytes]:
+def urllib_transport(method: str, url: str, headers: dict[str, str], body: bytes | None) -> tuple:
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=30, context=_ssl_context()) as resp:
-            return resp.status, resp.read()
+        with urllib.request.urlopen(req, timeout=http_timeout(), context=_ssl_context()) as resp:
+            return resp.status, resp.read(), dict(resp.headers.items())
     except urllib.error.HTTPError as exc:
-        return exc.code, exc.read()
+        return exc.code, exc.read(), dict(exc.headers.items()) if exc.headers else {}
     except urllib.error.URLError as exc:
-        raise ApiError(f"cannot reach {url}: {exc.reason}") from exc
+        raise NetworkError(f"cannot reach {redact(url)}: {redact(str(exc.reason))}") from exc
+    except (TimeoutError, socket.timeout) as exc:
+        raise NetworkError(f"timeout while calling {redact(url)}") from exc
 
 
 def basic_auth(user: str, token: str) -> str:
@@ -48,20 +107,144 @@ def env(*names: str) -> str:
     raise ConfigError(f"set {' or '.join(names)} (see .env.example)")
 
 
-class JsonClient:
-    """Tiny JSON-over-HTTP client. The transport is injectable so tests never touch the network."""
+def _retry_after(headers: dict) -> float | None:
+    for key, value in headers.items():
+        if str(key).lower() == "retry-after":
+            try:
+                return max(0.0, float(str(value).strip()))
+            except ValueError:
+                return None
+    return None
 
-    def __init__(self, base_url: str, headers: dict[str, str], transport: Transport = urllib_transport) -> None:
+
+def _error_fields(body: object) -> dict:
+    """Field-level problems from Qase (`errorFields`) and Jira (`errors`) error bodies."""
+    if not isinstance(body, dict):
+        return {}
+    out: dict = {}
+    for item in body.get("errorFields") or []:
+        if isinstance(item, dict):
+            out[str(item.get("field", "?"))] = str(item.get("error", item.get("message", "")))
+    errors = body.get("errors")
+    if isinstance(errors, dict):
+        out.update({str(k): str(v) for k, v in errors.items()})
+    return out
+
+
+def _error_summary(body: object, raw: bytes) -> str:
+    if isinstance(body, dict):
+        parts = [str(body[k]) for k in ("message", "error") if body.get(k)]
+        msgs = body.get("errorMessages")
+        if isinstance(msgs, list):
+            parts += [str(m) for m in msgs]
+        if parts:
+            return "; ".join(parts)
+    return raw.decode("utf-8", "replace").strip()[:300]
+
+
+class JsonClient:
+    """Tiny JSON-over-HTTP client. The transport is injectable so tests never touch the network.
+
+    GET requests are retried on 429/502/503/504 and on network failures with exponential backoff and
+    jitter (Retry-After wins when present). Writes are never retried: a repeated POST could create a duplicate.
+    """
+
+    def __init__(
+        self,
+        base_url: str,
+        headers: dict[str, str],
+        transport: Transport = urllib_transport,
+        *,
+        retries: int | None = None,
+        backoff: float = 0.5,
+        max_delay: float = 30.0,
+        sleep: Callable[[float], None] = time.sleep,
+        jitter: Callable[[], float] = random.random,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.headers = {"Accept": "application/json", "Content-Type": "application/json", **headers}
         self.transport = transport
+        self.retries = http_retries() if retries is None else max(0, retries)
+        self.backoff, self.max_delay, self.sleep, self.jitter = backoff, max_delay, sleep, jitter
+
+    def _secrets(self) -> tuple[str, ...]:
+        found: list[str] = []
+        for value in self.headers.values():
+            found.append(value)
+            if " " in value:
+                found.append(value.split(" ", 1)[1])
+        return tuple(found)
+
+    def _delay(self, attempt: int, retry_after: float | None) -> float:
+        if retry_after is not None:
+            return min(retry_after, self.max_delay)
+        return min(self.backoff * (2**attempt) * (1 + self.jitter()), self.max_delay)
+
+    def _fail(self, method: str, path: str, status: int, raw: bytes, retry_after: float | None) -> None:
+        try:
+            body = json.loads(raw) if raw else None
+        except ValueError:
+            body = None
+        secrets = self._secrets()
+        message = f"{method} {path} -> HTTP {status}: {redact(_error_summary(body, raw), secrets)}"
+        hint = _HINTS.get(status, "")
+        if status == 401:
+            raise AuthError(message, status, hint)
+        if status == 403:
+            raise PermissionDenied(message, status, hint)
+        if status == 404:
+            raise NotFound(message, status, hint)
+        if status == 409:
+            raise Conflict(message, status, hint)
+        if status in (400, 422):
+            fields = {k: redact(v, secrets) for k, v in _error_fields(body).items()}
+            detail = "; ".join(f"{k}: {v}" for k, v in fields.items())
+            raise ValidationFailed(message + (f" ({detail})" if detail else ""), status, hint if status == 422 else "", fields)
+        if status == 429:
+            raise RateLimited(message, status, hint, retry_after)
+        raise ApiError(message, status, "The service had a problem; try again later" if status >= 500 else "")
 
     def request(self, method: str, path: str, *, body: dict | None = None, params: dict | None = None) -> dict:
         url = f"{self.base_url}{path}"
         if params:
             url += "?" + urllib.parse.urlencode(params)
         data = json.dumps(body).encode() if body is not None else None
-        status, raw = self.transport(method, url, self.headers, data)
-        if status >= 400:
-            raise ApiError(f"{method} {path} -> HTTP {status}: {raw.decode('utf-8', 'replace')[:300]}", status)
-        return json.loads(raw) if raw else {}
+        attempts = 1 + (self.retries if method.upper() == "GET" else 0)
+        status, raw = 0, b""
+        for attempt in range(attempts):
+            last = attempt == attempts - 1
+            try:
+                result = self.transport(method, url, self.headers, data)
+            except NetworkError:
+                if last:
+                    raise
+                self.sleep(self._delay(attempt, None))
+                continue
+            except ApiError:
+                raise
+            except OSError as exc:  # includes TimeoutError and socket.timeout
+                if last:
+                    text = redact(str(exc) or type(exc).__name__, self._secrets())
+                    raise NetworkError(f"{method} {path} failed: {text}") from exc
+                self.sleep(self._delay(attempt, None))
+                continue
+            status, raw = result[0], result[1]
+            headers = result[2] if len(result) > 2 else {}
+            if status < 400:
+                break
+            retry_after = _retry_after(headers)
+            if status in RETRY_STATUSES and not last:
+                self.sleep(self._delay(attempt, retry_after))
+                continue
+            self._fail(method, path, status, raw, retry_after)
+        if not raw:
+            return {}
+        try:
+            return json.loads(raw)
+        except ValueError as exc:
+            snippet = redact(raw.decode("utf-8", "replace").strip()[:80].replace("\n", " "), self._secrets())
+            raise NetworkError(
+                f"{method} {path} -> HTTP {status}: the answer is not JSON ({snippet!r})",
+                status,
+                "A login or proxy page instead of the API usually means a wrong URL or an expired session",
+            ) from exc
