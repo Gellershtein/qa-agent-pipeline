@@ -1,120 +1,141 @@
 # req2test-agents
 
-A model-agnostic multi-agent pipeline that turns requirements into a review, tasks, a test model, pytest skeletons and a report.
-Every step passes a deterministic quality gate, and the run stops for a human when a decision is needed.
+**Requirements in, a reviewed test plan out.** A model-agnostic multi-agent pipeline that reads requirements, finds what is wrong with them,
+plans the work, designs tests, drafts pytest skeletons and reports. Every step passes a deterministic quality gate, and the run stops for a
+person when a decision is needed.
 
 ```mermaid
 flowchart LR
-    S[requirements] --> M[mask PII] --> R[review] --> T[tasks] --> TM[test model] --> A[autotests] --> AR[autotests review] --> RP[report]
-    R -. gate fails twice / NEEDS_CLARIFICATION .-> H[human, exit 2]
-    RP --> P[publish to Jira / Qase: dry run, then --apply]
+    S[requirements<br/>file or Confluence] --> M[mask PII +<br/>injection scan] --> R[review agent]
+    R -->|blocker / NEEDS_CLARIFICATION| H[stop for a person<br/>exit 2]
+    R --> T[task agent] --> TM[test design agent] --> A[autotests] --> AR[autotests review] --> RP[report]
+    RP --> P[publish: Jira, then Qase<br/>dry run until --apply]
 ```
 
-## Why
+## What it does
 
-- **Provider-agnostic**: Claude (CLI or API), Codex, any OpenAI-compatible server (Ollama, LM Studio, vLLM) behind one interface.
-- **Gates, not trust**: structure is checked after every agent; a failure is retried once with feedback, then escalated.
-- **Safe by default**: personal data is masked before any model call, generated tests are never executed, publishing is a dry run until `--apply`.
-- **Measured**: `req2test eval` scores the agents on cases with known problems, with repeated runs and confidence intervals.
-- **No runtime dependencies** in the core.
+| Step | Agent and skill | Output |
+|---|---|---|
+| Review | Requirement review agent, `requirement-review` | findings `F-n` with severity, open questions `Q-n`, a verdict |
+| Plan | Task management agent, `task-management` | tracker tasks for findings and questions |
+| Design | Test design agent, `test-design` | test model, cases `TC-n`, coverage map |
+| Automate | `test-automation`, `test-code-review` | pytest skeletons (parsed, never run) and their review |
+| Report | `reporting` | one-page summary of the run |
+| Orchestrate | `orchestration` (runs as code) | order, gates, stops, hashes in `run.json` |
 
-## Quick start (5 minutes, no keys)
+If the requirements have a blocker, the pipeline stops after the review: **no tasks and no test cases are created** from broken requirements.
+
+## Quick start
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -e '.[dev]'
 
-req2test run examples/requirements.md --provider fake --out /tmp/r2t-demo
-ls /tmp/r2t-demo/*/                                   # review.md tasks.md test-model.md report.md ...
-JIRA_PROJECT=PROJ QASE_PROJECT=DEMO req2test publish /tmp/r2t-demo/*/   # dry run: lists what would be created
-pytest -q
+req2test doctor                                                  # what is set up, what is missing
+req2test run examples/requirements.md --provider fake            # no keys, no model: shows the mechanics
+req2test run examples/requirements.md --provider claude          # a real model (or codex, or a local server)
 ```
 
-The fake provider returns canned answers: it demonstrates the mechanics, not model quality.
-A ready result is in [examples/sample-run](examples/sample-run).
+New here? Follow [docs/getting-started.md](docs/getting-started.md): install, first run, real model, publishing, evals, troubleshooting.
+A finished example is in [examples/sample-run](examples/sample-run).
 
-## How to check it works
+## Commands
 
-| Command | Expected result | Exit code |
-|---|---|---|
-| `req2test run examples/requirements.md --provider fake --out /tmp/r2t-demo` | `Done. Artifacts in /tmp/r2t-demo/<timestamp>` | 0 |
-| `JIRA_PROJECT=PROJ QASE_PROJECT=DEMO req2test publish <run dir>` | a `(dry-run)` list for jira and qase, `Dry run: nothing was sent.` | 0 |
-| `req2test providers` | `claude`, `codex`, `openai-compatible`, `fake` | 0 |
-| `req2test run missing.md --provider fake` | `error: ...` on stderr | 1 |
-| `req2test eval --provider fake --out /tmp/r2t-eval` | a report with a table and a `Failures` list, saved as `.md` and `.json` | 0 (1 with `--min-pass` above the pass rate) |
-| `pytest -q` | all tests pass, offline | 0 |
+| Command | Purpose |
+|---|---|
+| `req2test doctor` | check Python, models and connectors; says what to do next; sends nothing |
+| `req2test init` | create a local `.env` from `.env.example` (never overwrites) |
+| `req2test run <file or confluence:page>` | run the pipeline; add `--publish [jira qase] [--apply]` to publish after a clean run |
+| `req2test publish <run dir>` | publish a finished run to Jira and Qase; dry run unless `--apply`; `--again` repeats a finished target |
+| `req2test eval` | score the agents on the golden cases: `--repeats`, `--judge`, `--judge-votes`, `--gate`, `--min-pass` |
+| `req2test export` | write the agents and skills as Claude Code subagents and skills |
+| `req2test bot` | Telegram interface: requirements in, artifacts out |
+| `req2test providers` | list model backends |
 
-Exit code 2 means a run stopped for a human decision (review verdict `NEEDS_CLARIFICATION` or a gate that failed twice).
+Exit codes: `0` done, `1` error, `2` stopped for a person. Exit code 2 is a normal outcome: read `review.md`.
 
-## Real models
+## Why you can trust a run
+
+- **Gates, not trust.** The structure of every answer is checked (sections, id shapes, severities, coverage of requirements by cases);
+  a failure is retried once with feedback, then escalated.
+- **Safe by default.** Personal data and secrets are masked before any model call; text in documents is data, never instructions, and an
+  injection scan flags what looks like a command; generated tests are never executed; publishing is a dry run until `--apply`.
+- **Publish guard.** `run.json` records the status and a SHA-256 of every artifact. `publish` refuses a run that did not finish, whose review
+  has a blocker, or whose files were changed afterwards. Each target leaves a receipt in `published.json`.
+- **Measured.** `req2test eval` runs the agents on cases with known problems and reports pass rate with a confidence interval, with an
+  optional LLM-as-a-Judge that must quote its evidence.
+- **Provider-agnostic.** Claude (CLI or API), Codex, any OpenAI-compatible server (Ollama, LM Studio, vLLM). No runtime dependencies in the core.
+
+## Real models and connectors
 
 ```bash
 req2test run requirements.md --provider claude                     # Claude Code CLI (default)
 req2test run requirements.md --provider codex
 R2T_OPENAI_BASE_URL=http://localhost:11434/v1 R2T_OPENAI_MODEL=<model> \
-  req2test run requirements.md --provider openai-compatible        # Ollama, LM Studio, vLLM
+  req2test run requirements.md --provider openai-compatible
 ```
 
-Variables and details: [docs/providers.md](docs/providers.md). Connectors (Confluence as a source, Jira and Qase as targets):
-[docs/connectors.md](docs/connectors.md). Telegram interface: [docs/telegram-bot.md](docs/telegram-bot.md).
+| Topic | Page |
+|---|---|
+| Model backends and variables | [docs/providers.md](docs/providers.md) |
+| Confluence as a source, Jira and Qase as targets (MCP or REST) | [docs/connectors.md](docs/connectors.md) |
+| Telegram bot | [docs/telegram-bot.md](docs/telegram-bot.md) |
+| Using the agents inside Claude Code | [docs/runtimes.md](docs/runtimes.md) |
 
 ## Evals
 
-`req2test eval` runs the agents on cases whose problems are known in advance (contradictions, untestable wording, undefined terms,
-boundary values, prompt injection, prompt leak, hallucinated ids, metamorphic rewrites) with deterministic checks, an optional model judge,
-`--repeats N` and a Wilson interval. The judge answers with a verbatim quote for every expected property and checks the forbidden
-behaviour; `--judge-votes` takes a majority and `--gate` applies the suite rules (critical cases, per-category pass rate, defect recall).
+The golden dataset in `evals/cases/` covers correct requirements, ambiguity, contradiction, boundary values, prompt injection, prompt leak,
+hallucinated ids, critical severity and metamorphic rewrites. Each case lists the behaviour that is expected and the behaviour that is forbidden.
 
 ```bash
 req2test eval --provider fake                                      # offline, shows the machinery
-req2test eval --provider claude codex --repeats 5 --judge claude --min-pass 0.8
+req2test eval --provider claude codex --repeats 5 --judge claude --gate --min-pass 0.8
 ```
 
-Details: [docs/evals.md](docs/evals.md). How the testing approach maps to ISTQB principles: [docs/testing-approach.md](docs/testing-approach.md).
+The report gives pass rate per category with a Wilson interval, defect recall and the failures with the judge's evidence quotes.
+Details: [docs/evals.md](docs/evals.md). How the approach maps to ISTQB AI-testing principles: [docs/testing-approach.md](docs/testing-approach.md).
 
 ## Security and limits
 
-Masking is heuristic, generated code is only parsed, and tokens should have minimal rights. See [docs/security.md](docs/security.md)
-and [SECURITY.md](SECURITY.md). Architecture, gates and artifacts: [docs/architecture.md](docs/architecture.md).
+Masking is heuristic, the injection scan is a tripwire and not a wall, generated code is only parsed, and tokens should have minimal rights.
+See [docs/security.md](docs/security.md) and [SECURITY.md](SECURITY.md). Architecture, gates, contracts and artifacts: [docs/architecture.md](docs/architecture.md).
 
 ## FAQ
 
-**Do I need an API key?** No for the fake provider and for local models; yes (or a signed-in CLI) for hosted ones.
+**Do I need an API key?** No for the fake provider and for local models; a signed-in CLI or a key for hosted ones.
 
 **Why does the fake run talk about a login page for my requirements?** The fake provider returns fixed text; it checks the machinery only.
 
-**What does exit code 2 mean?** The run stopped for a person: the review asked for clarification or a gate failed twice. Artifacts so far are kept.
+**What does exit code 2 mean?** The run stopped for a person: the review asked for clarification, found a blocker, or a gate failed twice. Artifacts so far are kept.
 
 **Are the generated tests run?** Never. They are parsed and written to `autotests/`; read them before you run them.
 
-**Will it create tickets by accident?** No: `publish` is a dry run unless you pass `--apply`, and it refuses (dry run included) a run that
-stopped for a person, whose review has an open `[blocker]`, or whose files differ from the hashes recorded in `run.json`.
+**Will it create tickets by accident?** No. `publish` is a dry run unless you pass `--apply`, refuses a run that stopped for a person, has an open
+blocker or was edited, and refuses a second publish of the same run unless you pass `--again`.
 
 **Is my data safe to send to a hosted model?** Masking removes common personal data and secrets but is not a guarantee; see the security page.
 
-**Can a small local model do this?** It may fail the gates; check it with `req2test eval --provider openai-compatible` first.
+**Can a small local model do this?** It may fail the gates. Check it with `req2test eval --provider openai-compatible` first.
 
-## Layout
+## Repository layout
 
 | Path | Purpose |
 |---|---|
+| `src/req2test/agent_defs/`, `skills/` | one role file and one skill (when to use, input, algorithm, output contract, limits, injection defence, done criteria) per agent |
+| `src/req2test/agents.py`, `contracts.py`, `gates.py` | output contracts, validators, quality gates and escalation |
+| `src/req2test/pipeline.py` | orchestration, artifacts, `run.json` |
+| `src/req2test/pii.py`, `injection.py` | masking, injection scan, limits, prompt-leak canary |
 | `src/req2test/providers/` | `LLMProvider` interface and backends |
-| `src/req2test/export.py` | `req2test export`: the agents and skills as Claude Code subagents and skills ([docs/runtimes.md](docs/runtimes.md)) |
-| `src/req2test/agents.py`, `agent_defs/`, `skills/` | the output contract of each agent, its role file and its skill (tasks, algorithm, limits) |
-| `src/req2test/gates.py`, `pipeline.py` | quality gates, escalation, orchestration |
-| `src/req2test/pii.py` | masking of personal data and secrets |
-| `src/req2test/evals/`, `evals/cases/` | eval runner, checks, judge, report, cases |
-| `src/req2test/connectors/`, `publish.py` | Confluence, Jira, Qase |
-| `src/req2test/telegram_bot.py` | Telegram interface |
-| `examples/` | sample requirements and a sample run |
+| `src/req2test/connectors/`, `publish.py` | Confluence, Jira, Qase; the publish guard and receipt |
+| `src/req2test/evals/`, `evals/cases/` | eval runner, checks, judge, report, golden cases |
+| `src/req2test/export.py`, `doctor.py`, `telegram_bot.py` | export to Claude Code, setup check, Telegram interface |
+| `docs/`, `examples/`, `tests/` | documentation, sample requirements and run, offline test suite (`pytest -q`) |
 
 ## Roadmap
 
-Planned, not implemented yet:
-
-- skills for reusable agent behaviours;
-- a prompt-injection detector in front of the agents;
-- live checks of the connectors against real workspaces and a published provider comparison.
+- live checks of the connectors against real workspaces;
+- a published provider comparison with real models;
+- re-sync of a changed requirements page without duplicates.
 
 ## License
 

@@ -1,0 +1,115 @@
+# Getting started
+
+A walk from zero to a first real result. Every step says what you should see; if you do not see it, run `req2test doctor`.
+
+## 0. What you need
+
+- Python 3.10 or newer.
+- Nothing else for the first run. A model (Claude Code, Codex or a local server) is needed only from step 4.
+
+## 1. Install
+
+```bash
+git clone <this repository> && cd req2test-agents
+python -m venv .venv && source .venv/bin/activate
+pip install -e '.[dev]'
+req2test --help
+```
+
+## 2. Check the setup
+
+```bash
+req2test doctor
+```
+
+It lists Python, the model backends it can find, and the connectors that are configured. `[ok]` is ready, `[warn]` is optional or
+not set yet, `[FAIL]` has to be fixed. It sends nothing and calls no model.
+
+## 3. First run without a model
+
+```bash
+req2test run examples/requirements.md --provider fake --out runs
+```
+
+You should see `Done. Artifacts in runs/<timestamp>`. Open the folder:
+
+| File | What it is |
+|---|---|
+| `requirements.md` | the input after masking and numbering (`R-1`, `R-2`, ...) |
+| `review.md` | findings (`F-n`, severity, which requirement), open questions (`Q-n`), verdict |
+| `tasks.md` | tracker tasks for the findings and questions |
+| `test-model.md` | test model and cases (`TC-n`) with a coverage map |
+| `autotests/`, `autotests.md` | pytest skeletons; they are parsed, never run |
+| `autotests-review.md` | a check of the tests against the cases |
+| `report.md` | the summary of the run |
+| `run.json` | status, provider and a SHA-256 of every artifact |
+
+The fake provider returns canned text, so this shows the mechanics, not model quality.
+
+## 4. Connect a real model
+
+Pick one. All of them behave the same from here on.
+
+```bash
+req2test run examples/requirements.md --provider claude     # Claude Code CLI, signed in
+req2test run examples/requirements.md --provider codex      # Codex CLI, signed in
+R2T_OPENAI_BASE_URL=http://localhost:11434/v1 R2T_OPENAI_MODEL=<model> \
+  req2test run examples/requirements.md --provider openai-compatible   # Ollama, LM Studio, vLLM
+```
+
+To keep the settings, create a local file once and fill it in (it is read-only for you and is never committed):
+
+```bash
+req2test init        # .env from .env.example
+req2test doctor
+```
+
+Exit codes: `0` done, `1` error, `2` stopped for a person (the review asked for clarification, found a `[blocker]`, or a gate failed twice).
+Exit code 2 is a normal outcome, not a crash: read `review.md` and fix the requirements.
+
+## 5. Your own requirements
+
+```bash
+req2test run my-requirements.md --provider claude
+req2test run confluence:<page id or URL> --provider claude      # needs the Atlassian settings, see docs/connectors.md
+```
+
+Personal data and secrets are masked before the model sees the text. Text that looks like an instruction to the agent is flagged
+in `injection-report.json` and treated as data.
+
+## 6. Publish to Jira and Qase
+
+Publishing is a dry run until you say `--apply`.
+
+```bash
+req2test publish runs/<timestamp>                                # lists what would be created, sends nothing
+req2test publish runs/<timestamp> --apply                        # creates Jira tasks, then Qase cases
+req2test run my-requirements.md --publish --apply                # the same in one command, after a clean run
+```
+
+Use a test Jira project and a test Qase project first. The result of each target is kept in `published.json` in the run folder;
+a second `--apply` on the same run is refused unless you add `--again`. Setup of the two systems: [connectors.md](connectors.md).
+
+## 7. Measure the agents
+
+```bash
+req2test eval --provider fake                                    # the machinery, offline
+req2test eval --provider claude --repeats 5 --judge claude --gate --out evals/results
+```
+
+The report has a pass rate with a confidence interval per category and the failures with the evidence. [evals.md](evals.md).
+
+## 8. Other ways to use it
+
+- Inside Claude Code: `req2test export --out my-project` writes the agents and skills as subagents ([runtimes.md](runtimes.md)).
+- From a phone or a chat: `req2test bot` ([telegram-bot.md](telegram-bot.md)).
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `error: claude ...` or a timeout | the CLI is not signed in or not on `PATH`; run `claude` once by hand, then `req2test doctor` |
+| exit code 2 on every run | the model keeps breaking the output format; try a stronger model or look at the last gate message in the run folder |
+| `publish` says the run was changed | an artifact differs from `run.json`; run the pipeline again instead of editing files |
+| `already published ... use --again` | the receipt in `published.json` says it finished; use `--again` only if you want duplicates |
+| Qase or Jira step fails half-way | the message lists what was created; fix the cause and run `publish` again, the finished target is not repeated |
