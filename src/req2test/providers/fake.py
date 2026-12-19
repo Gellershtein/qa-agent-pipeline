@@ -1,9 +1,15 @@
+"""Offline, deterministic backend for tests, demos and CI.
+
+It returns canned markdown that follows each agent's output format, so the whole flow (review -> tasks -> test
+model -> autotests -> report) runs without a network or a model. Never used for real work."""
+
 from __future__ import annotations
 
 import re
 
 from .base import LLMProvider, LLMResponse
 
+# agent id (from the `agent_id:` line of the system prompt) -> the canned answer for that step.
 _CANNED = {
     "review": (
         "## Summary\nRequirements are mostly clear.\n\n"
@@ -60,6 +66,7 @@ class FakeProvider(LLMProvider):
         self.calls: list[tuple[str, str]] = []
 
     def complete(self, system: str, prompt: str, *, max_tokens: int = 4096) -> LLMResponse:
+        """Record the call in `self.calls` (for assertions) and return the canned answer for the agent id found in `system`."""
         self.calls.append((system, prompt))
         m = re.search(r"agent_id:\s*(\S+)", system)
         agent_id = m.group(1) if m else ""

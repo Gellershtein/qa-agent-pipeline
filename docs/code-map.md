@@ -1,0 +1,88 @@
+# Code map
+
+Who does what. Read this first when you open the source; each module also starts with a docstring that says the same in more detail.
+
+## The flow and its owners
+
+```
+requirements (file or Confluence)
+   │  connectors/confluence.py, cli.py            read the source
+   ▼
+pii.py            mask personal data and secrets          (before any model call)
+injection.py      normalise, scan for injection, limits    (before any model call)
+   ▼
+pipeline.py       orchestrator: runs the agents in order, owns run.json and the run folder
+   │  agents.py + defs.py + skills/ + agent_defs/    what each agent is and how its prompt is built
+   │  providers/                                      the model call (Claude, Codex, OpenAI-compatible, fake)
+   │  gates.py + contracts.py + md.py + autotests.py  deterministic checks of every answer
+   ▼
+review → tasks → test model → autotests → autotests review → report
+   ▼
+publish.py        guard (status, blocker, hashes), order Jira → Qase, receipt published.json
+   │  connectors/jira*.py, connectors/qase*.py, connectors/agent.py
+   ▼
+Jira tasks, Qase cases
+```
+
+## Modules
+
+| Module | Role | Called by |
+|---|---|---|
+| `cli.py` | the `req2test` command: `run`, `publish`, `eval`, `export`, `bot`, `doctor`, `init`, `providers`; maps errors to exit codes 0 / 1 / 2 | the user |
+| `pipeline.py` | the orchestrator: masking, scan, the agents in order, gates, escalation, artifacts, `run.json` | `cli.py`, `telegram_bot.py`, `evals/runner.py` |
+| `agents.py` | the list of agents (`AgentSpec`): id, artifact, required sections, formats, validator; builds each system prompt | `pipeline.py` |
+| `defs.py` | reads `agent_defs/*.md` and `skills/*/SKILL.md` and composes the prompt | `agents.py`, `export.py` |
+| `contracts.py` | validators of every agent's output: ids `R-n` `F-n` `Q-n` `TC-n`, severities, coverage, verdict rule | `agents.py`, `gates.py` |
+| `gates.py` | runs the checks after an agent, retries once with feedback, then escalates to a person; decides whether the review blocks | `pipeline.py` |
+| `md.py` | tiny Markdown section parser used by the validators (ignores fenced code, flags duplicate headings) | `contracts.py`, `gates.py` |
+| `autotests.py` | extracts generated pytest files and checks them statically (allowed imports, denied names, dunder access); never runs them | `agents.py` |
+| `pii.py` | masks personal data and secrets; heuristic, reports counts only | `pipeline.py` |
+| `injection.py` | Unicode normalisation, injection tripwire, size limits, system-prompt canary and leak check | `pipeline.py`, `agents.py` |
+| `publish.py` | publish guard, Jira then Qase, dry run by default, receipt with history | `cli.py` |
+| `export.py` | writes the agents and skills as Claude Code subagents and skills | `cli.py` |
+| `doctor.py` | `doctor` and `init`: environment check and `.env` creation | `cli.py` |
+| `config.py` | settings from the environment and a local `.env` | `providers/`, `cli.py` |
+| `telegram_bot.py` | long-polling Telegram interface with an allow-list | `cli.py` |
+
+### `providers/`
+
+`base.py` defines `LLMProvider` and `ProviderError`. `claude.py` (CLI or API), `codex.py`, `openai_compat.py` and `fake.py` implement it;
+`_cli.py` runs a model CLI with a clean environment and the prompt on stdin. Nothing outside this package knows how a model is called.
+
+### `connectors/`
+
+| Module | Role |
+|---|---|
+| `base.py` | the interfaces `RequirementsSource`, `TaskTracker`, `TestManagement` and the plain `FileSource` |
+| `errors.py` | `ApiError`, `ConfigError`, `PartialFailure` (what was already created) |
+| `http.py` | JSON client with timeouts, retries, redaction of secrets in errors, no redirects, https only |
+| `confluence.py` | read a page by id or URL and turn it into plain requirements text |
+| `parse.py` | turn `tasks.md` and `test-model.md` into task and case items |
+| `jira.py`, `qase.py` | REST writers (dedupe, partial failure, suite per run) |
+| `jira_mcp.py`, `qase_mcp.py`, `agent.py` | writers that run a confined agent with only create tools, and parse its answer |
+
+### `evals/`
+
+How a case becomes a verdict: `model.py` loads the case → `runner.py` runs the pipeline on it → `checks.py` runs deterministic checks →
+`judge.py` asks a model judge for evidence-backed verdicts → `gate.py` applies the quality gate → `report.py` writes Markdown and JSON.
+`fixtures.py` runs the deterministic checks on stored good and bad answers so the checks themselves are tested.
+
+## Data that is not code
+
+| Folder | What |
+|---|---|
+| `src/req2test/skills/<name>/SKILL.md` | the task of an agent: when to use it, input, algorithm, output contract, limits, injection defence, done criteria |
+| `src/req2test/agent_defs/<id>.md` | the role of an agent and the skill it uses |
+| `evals/cases/*.json` | the golden dataset: input, expected and forbidden behaviour, checks |
+| `evals/fixtures/` | a good and a bad answer for the cases that need proof that their checks work |
+| `examples/` | sample requirements and a sample run |
+
+## Where to change what
+
+| I want to … | Change |
+|---|---|
+| change what an agent does | its `skills/<name>/SKILL.md` and, if the format changes, `contracts.py` and `agents.py` (a test keeps them in step) |
+| add an agent | `agent_defs/`, `skills/`, `agents.py`, `pipeline.py` order, the orchestration skill |
+| support another model backend | a new class in `providers/`, register it in `providers/__init__.py` |
+| add an issue tracker or a test-management system | a writer in `connectors/`, wire it in `publish.py` |
+| add an eval case | `evals/cases/<id>.json`, and a good and a bad fixture if it is critical or blocking |

@@ -1,3 +1,10 @@
+"""Publishing a finished run to Jira (tasks) and Qase (test cases).
+
+Role: the only place where the flow writes to external systems, and only after `check_publishable` proves the run
+finished, was not blocked by its review and its files are the ones the run hashed. Defaults to a dry run. Keeps a
+receipt in `published.json` to avoid duplicates. Called by `cli` (`publish` and `run --publish`).
+"""
+
 from __future__ import annotations
 
 import hashlib
@@ -10,8 +17,11 @@ from .connectors import ConfigError, JiraMcpTracker, JiraTracker, QaseManagement
 from .connectors.errors import PartialFailure
 from .gates import needs_human
 
+# publish targets, in the order they are written (Jira first)
 TARGETS = ("jira", "qase")
+# mcp: an agent with the service's MCP tools; rest: direct API calls
 MODES = ("mcp", "rest")
+# the review spec is reused to re-check that the review did not block the run
 _REVIEW = next(spec for spec in AGENTS if spec.id == "review")
 
 
@@ -55,6 +65,7 @@ def check_publishable(run: Path, files: tuple[str, ...]) -> dict[str, str]:
 
 
 def _journal(run: Path) -> dict:
+    """Contents of the run's `published.json`, or an empty dict when nothing was published yet."""
     path = run / "published.json"
     return json.loads(path.read_text("utf-8")) if path.is_file() else {}
 

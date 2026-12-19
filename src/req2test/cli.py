@@ -1,3 +1,8 @@
+"""Command line entry point (`req2test ...`): parses arguments and calls the pipeline, publish, eval, doctor, export and bot code.
+
+It holds no flow logic of its own. Exit codes: 0 ok, 1 error or usage mistake, 2 the run stopped for a human decision.
+"""
+
 from __future__ import annotations
 
 import argparse
@@ -18,15 +23,18 @@ class _Parser(argparse.ArgumentParser):
     """A usage error exits with 1: exit code 2 is reserved for "stopped for a human decision"."""
 
     def error(self, message: str):  # type: ignore[override]
+        """Print the usage and the message, then exit with 1 instead of argparse's 2."""
         self.print_usage(sys.stderr)
         self.exit(1, f"{self.prog}: error: {message}\n")
 
 
+# expected failures reported as `error: ...` with exit code 1, without a traceback
 _ERRORS = (ProviderError, ApiError, ConfigError, ValueError, OSError)
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = _Parser(prog="req2test", description=__doc__)
+    """Parse `argv`, run the chosen sub-command and return the process exit code (see the note at the top)."""
+    p = _Parser(prog="req2test", description="Requirements to a reviewed test plan with quality gates: review, tasks, test model, autotests, report.")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     run = sub.add_parser("run", help="run the pipeline on a requirements file")
@@ -219,6 +227,7 @@ def _resolve_run_args(args: argparse.Namespace) -> None:
 
 
 def _print_published(done: dict[str, list[str]], applied: bool) -> None:
+    """Print what each target created; remind that nothing was sent when this was a dry run."""
     for target, items in done.items():
         print(f"{target}: {len(items)} item(s)")
         for item in items:
@@ -228,6 +237,7 @@ def _print_published(done: dict[str, list[str]], applied: bool) -> None:
 
 
 def _publish_failed(exc: Exception) -> int:
+    """Report a publish error, list what was already created before it, and return exit code 1."""
     print(f"error: {exc}", file=sys.stderr)
     created = getattr(exc, "created", None)
     if created:

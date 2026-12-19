@@ -1,3 +1,8 @@
+"""Shared runner for model backends that are command-line programs (claude, codex).
+
+Owns the subprocess call and the environment handed to it. It must never pass credentials of other systems to the
+child process. Used by `claude.py`, `codex.py` and by the publishing agents in `connectors/agent.py`."""
+
 from __future__ import annotations
 
 import os
@@ -8,18 +13,26 @@ import subprocess
 from .base import ProviderError
 
 # Variables that carry credentials: the model CLI does not need them, so it does not get them.
+# Matches names that look like credentials: known service prefixes or a _TOKEN/_SECRET/_PASSWORD/_KEY suffix.
 _SECRET_NAME = re.compile(r"^(JIRA_|QASE_|TELEGRAM_|R2T_)|(_TOKEN|_SECRET|_PASSWORD|_KEY)$")
+# Names the model CLI itself needs (its own API key and settings); kept even if they end in _KEY or _TOKEN.
 _KEEP = re.compile(r"^(ANTHROPIC_|CLAUDE_)")
 
 
 def clean_env(environ: dict[str, str] | None = None) -> dict[str, str]:
-    """The environment for a model CLI: everything except credentials of other systems."""
+    """The environment for a model CLI: everything except credentials of other systems.
+
+    Why: a prompt-injected model with shell-like reach could read Jira, Qase or Telegram secrets from its environment.
+    The name filter is a heuristic; a secret stored under an unusual name would pass it."""
     source = os.environ if environ is None else environ
     return {k: v for k, v in source.items() if _KEEP.match(k) or not _SECRET_NAME.search(k)}
 
 
 def run_cli(argv: list[str], stdin_text: str, timeout: int = 600, env: dict[str, str] | None = None) -> str:
-    """Run a CLI agent with the prompt on stdin and return stdout. `env` replaces the inherited environment."""
+    """Run a CLI agent with the prompt on stdin and return stripped stdout. `env` replaces the inherited environment.
+
+    The prompt goes on stdin, not argv, so it does not show up in the process list.
+    Raises ProviderError if the binary is missing, the call times out, the exit code is non-zero or the output is empty."""
     if shutil.which(argv[0]) is None:
         raise ProviderError(f"binary not found on PATH: {argv[0]}")
     try:

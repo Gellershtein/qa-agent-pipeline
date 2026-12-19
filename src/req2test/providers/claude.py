@@ -1,3 +1,8 @@
+"""Claude backend: the Anthropic SDK ("api" mode) or the Claude Code CLI ("cli" mode).
+
+Chosen by `get_provider("claude")`. In CLI mode the call is hermetic (no user settings, no tools) so results do not
+depend on the machine; the child process gets a credential-free environment from `_cli.clean_env`."""
+
 from __future__ import annotations
 
 import os
@@ -20,6 +25,10 @@ class ClaudeProvider(LLMProvider):
         self.model = model
 
     def complete(self, system: str, prompt: str, *, max_tokens: int = 4096) -> LLMResponse:
+        """Send one prompt to Claude and return its text.
+
+        `max_tokens` applies to the API mode only; the CLI decides its own limit.
+        Raises ProviderError on a missing SDK or binary, a failed call or empty output."""
         if self.mode == "cli":
             # Hermetic call: no CLAUDE.md, memory, skills, hooks or MCP servers from the user's setup, and no tools,
             # so the same input gives the same kind of answer on any machine. The agent prompt is the system prompt.

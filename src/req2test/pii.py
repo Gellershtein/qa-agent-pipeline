@@ -1,3 +1,9 @@
+"""Heuristic masking of personal data and secrets in requirements before any model sees them.
+
+Runs at the start of the flow (called by the pipeline) and returns the masked text plus a count per kind, never the
+masked values. It reduces leakage only: patterns and checksums can miss unusual shapes, so it is not a guarantee.
+It must not change the meaning of ordinary words, hence the extra checks for ambiguous names and numbers."""
+
 from __future__ import annotations
 
 import re
@@ -8,6 +14,7 @@ from .injection import normalize_text
 # Heuristic masking of personal data and secrets before text is sent to a model.
 # It reduces leakage; it does not guarantee that nothing sensitive remains.
 
+# Query-string parameter names whose values are masked in URLs.
 _SECRET_PARAMS = r"(?:access_token|token|api[_-]?key|apikey|key|secret|password|passwd|pass|pwd|session|sig|signature|auth)"
 # Names that are secrets almost every time they are followed by a value, and names that are often ordinary words.
 _STRONG_NAME = (
@@ -16,6 +23,7 @@ _STRONG_NAME = (
 )
 _WEAK_NAME = r"(?:token|key|session|sig|signature|auth)"
 
+# Ordered (kind, regex) pairs applied one by one; order matters because earlier matches are replaced first.
 _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     # secrets first, so later patterns do not cut them up
     ("SECRET", re.compile(r"\b(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{20,}\b")),
@@ -36,17 +44,24 @@ _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("INN", re.compile(r"(?<![\d-])(?:\d{12}|\d{10})(?![\d-])")),  # validated below, only with the word ИНН nearby
     ("IP", re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")),
 ]
+# `?token=...` style secret in a URL query.
 _URL_SECRET = re.compile(rf"(?i)([?&]{_SECRET_PARAMS}=)[^&\s#\"')>]+")
+# `name: value` or `name=value` where the name suggests a secret; the value is then judged by `_looks_secret`.
 _ASSIGNED = re.compile(
     rf"(?i)(?<![A-Za-z0-9])(?P<name>{_STRONG_NAME}|{_WEAK_NAME})(?P<sep>[\"']?\s*(?P<op>[:=])\s*[\"']?)"
     r"(?!\*\*\*|\[)(?P<value>[^\s,;\"'<>]{3,})"
 )
+# True when a whole name is a strong (almost always secret) name.
 _STRONG_FULL = re.compile(rf"(?i){_STRONG_NAME}")
+# Prose form: "the password is hunter22".
 _SPOKEN = re.compile(
     r"(?i)\b(?P<name>password|passwd|pwd|pass(?:word)?\s*phrase|passcode|secret)\s+(?:is|was|=)\s+(?P<value>[^\s,;\"'<>]{4,})"
 )
+# `Authorization: Bearer/Basic/Token <value>`.
 _AUTH_HEADER = re.compile(r"(?i)(\bauthorization\s*[:=]\s*)(?:basic|bearer|token)\s+[A-Za-z0-9._~+/=-]{6,}")
+# A bare `Basic <base64>` credential.
 _BASIC = re.compile(r"\bBasic\s+(?P<value>[A-Za-z0-9+/]{12,}={0,2})(?![A-Za-z0-9+/=])")
+# Punctuation that makes a value look like a generated secret rather than a word.
 _SYMBOLS = re.compile(r"[!@#$%^&*+/=~|\\?]")
 
 
@@ -66,6 +81,7 @@ def _looks_secret(value: str, strong: bool) -> bool:
 
 
 def _luhn(digits: str) -> bool:
+    """Luhn checksum used by payment card numbers; filters out ordinary long numbers."""
     total, flip = 0, False
     for ch in reversed(digits):
         d = int(ch)
@@ -77,6 +93,7 @@ def _luhn(digits: str) -> bool:
 
 
 def _valid_snils(digits: str) -> bool:
+    """Checksum test for an 11-digit national insurance number (SNILS)."""
     if len(digits) != 11:
         return False
     total = sum(int(d) * w for d, w in zip(digits[:9], range(9, 0, -1)))
@@ -85,6 +102,7 @@ def _valid_snils(digits: str) -> bool:
 
 
 def _valid_inn(digits: str) -> bool:
+    """Checksum test for a 10- or 12-digit tax number (INN)."""
     def check(nums: str, weights: list[int]) -> int:
         return sum(int(n) * w for n, w in zip(nums, weights)) % 11 % 10
 
@@ -99,23 +117,31 @@ def _valid_inn(digits: str) -> bool:
 
 
 def _valid_ip(text: str) -> bool:
+    """True when every dotted part is in 0..255 (so version strings such as 1.2.3.999 are left alone)."""
     return all(0 <= int(p) <= 255 for p in text.split("."))
 
 
 @dataclass
 class PiiReport:
+    """How many items of each kind were masked (`counts`); holds no masked values."""
+
     counts: dict[str, int] = field(default_factory=dict)
 
     def add(self, kind: str) -> None:
+        """Count one more masked item of `kind`."""
         self.counts[kind] = self.counts.get(kind, 0) + 1
 
     @property
     def total(self) -> int:
+        """Total number of masked items."""
         return sum(self.counts.values())
 
 
 def mask_pii(text: str) -> tuple[str, PiiReport]:
-    """Replace emails, phones, bank cards, IBANs, IPs and secrets with `[KIND]` placeholders."""
+    """Replace emails, phones, bank cards, IBANs, IPs, national ids and secrets with `[KIND]` placeholders.
+
+    The text is normalised first (invisible characters removed) so hidden characters cannot split a value.
+    Secrets assigned to a name become `name: ***`. Returns (masked text, report)."""
     report = PiiReport()
     text = normalize_text(text)
 

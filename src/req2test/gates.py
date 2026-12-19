@@ -1,3 +1,10 @@
+"""Deterministic quality gate and the stop-for-a-person rules.
+
+Role in the flow: runs after every agent. `check_gate` decides whether an answer may move on (or be retried once),
+`needs_human` decides whether the run must halt for a decision. It never calls a model and never trusts the model's
+own verdict blindly. Called by `pipeline` and `publish`.
+"""
+
 from __future__ import annotations
 
 import re
@@ -9,7 +16,7 @@ from .md import sections as _sections
 
 
 class HumanEscalation(Exception):
-    """The pipeline must stop and hand the decision to a person."""
+    """The pipeline must stop and hand the decision to a person. `step` is the agent id, `reason` the explanation."""
 
     def __init__(self, step: str, reason: str) -> None:
         super().__init__(f"[{step}] {reason}")
@@ -19,12 +26,16 @@ class HumanEscalation(Exception):
 
 @dataclass
 class GateResult:
+    """`passed` is True when there are no `issues`; issues are written for the model to fix on the retry."""
+
     passed: bool
     issues: list[str] = field(default_factory=list)
 
 
 def check_gate(spec: AgentSpec, output: str) -> GateResult:
-    """Deterministic quality gate: every required section exists and is not empty."""
+    """Deterministic quality gate: every required section exists, is unique, is not empty and matches its format.
+
+    The agent-specific `validator` then adds its own checks. Used for both the retry prompt and the final escalation."""
     sections = _sections(output)
     issues = []
     repeated = set(duplicate_headings(output))
@@ -44,6 +55,7 @@ def check_gate(spec: AgentSpec, output: str) -> GateResult:
     return GateResult(not issues, issues)
 
 
+# an open blocker finding, in any letter case
 _BLOCKER = re.compile(r"\[blocker\]", re.IGNORECASE)
 
 

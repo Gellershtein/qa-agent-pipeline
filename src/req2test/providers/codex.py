@@ -1,3 +1,8 @@
+"""Codex CLI backend: runs `codex exec -` and reads the answer from stdout.
+
+Chosen by `get_provider("codex")`. It has no separate system channel, so the system prompt is placed before the user
+prompt in one stdin text."""
+
 from __future__ import annotations
 
 from ._cli import run_cli
@@ -13,5 +18,6 @@ class CodexProvider(LLMProvider):
         self.binary = binary
 
     def complete(self, system: str, prompt: str, *, max_tokens: int = 4096) -> LLMResponse:
+        """Run the CLI with `system` and `prompt` joined on stdin. `max_tokens` is ignored: the CLI sets its own limit."""
         text = run_cli([self.binary, "exec", "-"], f"{system}\n\n{prompt}")
         return LLMResponse(text, self.name)

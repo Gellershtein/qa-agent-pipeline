@@ -1,3 +1,9 @@
+"""Settings read from the environment and an optional `.env` file.
+
+Role: one place for the `R2T_*` provider settings. Holds no secrets of its own and never writes files.
+Used by `cli` (loads `.env` first), `providers` and `doctor`.
+"""
+
 from __future__ import annotations
 
 import os
@@ -20,6 +26,8 @@ def load_dotenv(path: str | Path = ".env") -> None:
 
 @dataclass(frozen=True)
 class Settings:
+    """Provider choice and endpoints. Every field has an `R2T_*` environment variable (see `from_env`)."""
+
     provider: str = "claude"
     claude_mode: str = "cli"
     claude_model: str = "claude-sonnet-5-5"
@@ -30,6 +38,7 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
+        """Build settings from `R2T_*` variables; unset ones keep the defaults above."""
         e = os.environ.get
         return cls(
             provider=e("R2T_PROVIDER", cls.provider),

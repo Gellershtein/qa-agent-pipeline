@@ -1,3 +1,8 @@
+"""Turns the markdown answers of the planner and test-design agents into typed items for publishing.
+
+Sits between the agent output (`tasks.md`, `test-model.md`) and the connectors (Jira, Qase). Everything parsed here is
+model output built on untrusted requirements, so titles and texts are sanitised and the item count is capped."""
+
 from __future__ import annotations
 
 import re
@@ -9,6 +14,8 @@ from ..md import sections
 
 @dataclass(frozen=True)
 class TaskItem:
+    """One task to create in a tracker: a one-line title, a description and the requirement ids (R-n) it traces to."""
+
     title: str
     description: str
     requirement_ids: tuple[str, ...] = ()
@@ -16,6 +23,8 @@ class TaskItem:
 
 @dataclass(frozen=True)
 class TestCaseItem:
+    """One test case: `TC-n` id, title, preconditions, ordered steps, expected result and the requirements it covers."""
+
     __test__ = False  # not a pytest class
 
     id: str
@@ -26,11 +35,15 @@ class TestCaseItem:
     covers: tuple[str, ...] = field(default_factory=tuple)
 
 
+# A requirement id such as `R-12`.
 _REQ = re.compile(r"\bR-\d+\b")
 
 
 def parse_tasks(markdown: str) -> list[TaskItem]:
-    """Parse the `## Tasks` section: a numbered list, each item `Title - context (R-n)`."""
+    """Parse the `## Tasks` section: a numbered list, each item `Title - context (R-n)`.
+
+    Continuation lines join the item above. A section that is missing or starts with "none" gives an empty list.
+    Titles and descriptions are sanitised. Raises ConfigError when there are more items than the limit allows."""
     body = sections(markdown).get("tasks", "")
     if not body or body.strip().lower().startswith("none"):
         return []
@@ -54,7 +67,10 @@ def parse_tasks(markdown: str) -> list[TaskItem]:
 
 
 def parse_test_cases(markdown: str) -> list[TestCaseItem]:
-    """Parse `## Test cases`: blocks `### TC-n: title` with Preconditions / Steps / Expected / Covers bullets."""
+    """Parse `## Test cases`: blocks `### TC-n: title` with Preconditions / Steps / Expected / Covers bullets.
+
+    Blocks without a `TC-n:` heading are skipped. Step numbering and bullet marks are stripped, texts are sanitised,
+    and ids in Covers are de-duplicated in order. Raises ConfigError when there are more cases than the limit allows."""
     body = sections(markdown).get("test cases", "")
     cases = []
     for block in re.split(r"^###\s+", body, flags=re.MULTILINE)[1:]:

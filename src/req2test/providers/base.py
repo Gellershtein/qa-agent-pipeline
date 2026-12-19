@@ -1,3 +1,8 @@
+"""The contract between the pipeline and any model backend.
+
+The pipeline depends only on `LLMProvider.complete` and `LLMResponse`; concrete backends live in sibling modules.
+A backend must raise `ProviderError` on failure and must not read or write pipeline artifacts."""
+
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
@@ -10,6 +15,8 @@ class ProviderError(RuntimeError):
 
 @dataclass(frozen=True)
 class LLMResponse:
+    """One model answer: the text, the provider name and the model id (empty when the backend does not report one)."""
+
     text: str
     provider: str
     model: str = ""
