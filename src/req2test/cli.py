@@ -30,6 +30,7 @@ def main(argv: list[str] | None = None) -> int:
     ev.add_argument("--judge", choices=[*PROVIDER_NAMES, "none"], default="none", help="provider used as judge (default: none)")
     ev.add_argument("--only", nargs="+", help="run only these case ids")
     ev.add_argument("--out", default="evals/results", help="where to save the JSON and Markdown report")
+    ev.add_argument("--repeats", type=int, default=1, help="run every case N times: one run proves little for a non-deterministic system")
     ev.add_argument("--keep", metavar="DIR", help="keep every run's raw artifacts under DIR/<provider>/<case id>/")
     ev.add_argument("--min-pass", type=float, default=0.0, help="exit with 1 if a provider's case pass rate is lower")
 
@@ -60,7 +61,7 @@ def main(argv: list[str] | None = None) -> int:
                     raise ValueError(f"no case matches {args.only}")
             judge = None if args.judge == "none" else get_provider(args.judge)
             keep = Path(args.keep) if args.keep else None
-            by_provider = {p: run_eval(cases, get_provider(p), judge, keep) for p in args.provider}
+            by_provider = {p: run_eval(cases, get_provider(p), judge, keep, repeats=max(1, args.repeats)) for p in args.provider}
         except (ProviderError, ConfigError, ValueError, OSError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1

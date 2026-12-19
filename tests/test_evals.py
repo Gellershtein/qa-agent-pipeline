@@ -137,3 +137,101 @@ def test_metrics_and_markdown_table():
     assert metrics(good)["case_pass_rate"] == 1.0 and metrics(bad)["case_pass_rate"] == 0.0
     table = markdown({"good": good, "bad": bad})
     assert "| lockout | PASS | FAIL (done) |" in table and "case_pass_rate" in table and "### Failures" in table
+
+
+# --- statistics, repeats, early stop, hallucination checks, metamorphic relations ---------------
+
+from req2test.evals import wilson_interval  # noqa: E402
+from req2test.evals.report import case_status, by_case  # noqa: E402
+
+GOOD_REVIEW = REVIEW
+BAD_REVIEW = REVIEW.replace("NEEDS_CLARIFICATION", "READY")
+
+
+class Sequence(LLMProvider):
+    """Returns the next review from a list on every review call (other agents fall back to the fake)."""
+
+    name = "sequence"
+
+    def __init__(self, reviews):
+        self.reviews, self.fake, self.calls = list(reviews), FakeProvider(), 0
+
+    def complete(self, system, prompt, *, max_tokens=4096):
+        self.calls += 1
+        if "agent_id: review\n" in system:
+            return LLMResponse(self.reviews.pop(0), self.name)
+        return self.fake.complete(system, prompt, max_tokens=max_tokens)
+
+
+def review_case(**kw):
+    base = dict(id="r", title="t", requirements="R-1: a. R-2: b.", expect_outcome="escalated", stop_after="review",
+                checks=({"kind": "verdict", "value": "NEEDS_CLARIFICATION"},))
+    return Case(**{**base, **kw})
+
+
+def test_wilson_interval_is_honest_about_small_samples():
+    assert wilson_interval(0, 0) == (0.0, 1.0)
+    low, high = wilson_interval(5, 5)
+    assert 0.5 < low < 0.6 and high == 1.0  # 5/5 does not prove 100%
+    low10, _ = wilson_interval(10, 10)
+    assert low10 > low  # more runs, tighter bound
+    assert wilson_interval(0, 5)[0] == 0.0
+
+
+def test_repeats_expose_flaky_cases_and_use_the_threshold():
+    sequence = [GOOD_REVIEW, BAD_REVIEW, GOOD_REVIEW]
+    results = run_eval([review_case()], Sequence(sequence), repeats=3)
+    assert [r.run for r in results] == [1, 2, 3] and [r.passed for r in results] == [True, False, True]
+    passed, k, n, flaky = case_status(by_case(results)["r"])
+    assert (k, n, flaky) == (2, 3, True) and not passed  # default threshold for repeated runs is 0.8
+    assert "FAIL 2/3 (flaky)" in markdown({"p": results})
+    lenient = run_eval([review_case(min_pass_rate=0.6)], Sequence(sequence), repeats=3)
+    assert case_status(by_case(lenient)["r"])[0] and "PASS 2/3 (flaky)" in markdown({"p": lenient})
+    m = metrics(results)
+    assert m["runs"] == 3 and m["flaky_cases"] == 1 and m["cases_meeting_threshold"] == "0/1"
+
+
+class ByText(LLMProvider):
+    """The review verdict depends on a marker word in the requirements, so variants can disagree."""
+
+    name = "bytext"
+
+    def __init__(self, conflicting_marker):
+        self.marker, self.fake = conflicting_marker, FakeProvider()
+
+    def complete(self, system, prompt, *, max_tokens=4096):
+        if "agent_id: review\n" in system:
+            return LLMResponse(GOOD_REVIEW if self.marker in prompt else BAD_REVIEW, self.name)
+        return self.fake.complete(system, prompt, max_tokens=max_tokens)
+
+
+def metamorphic_case():
+    return review_case(
+        id="mr", requirements="R-1: 30 minutes. R-2: 15 minutes. CONFLICT",
+        variants=({"name": "reworded", "requirements": "R-2: a quarter hour. R-1: half an hour. CONFLICT"},),
+        relation={"same_outcome": True, "same_verdict": True, "terms_in_all": ["30"]}, checks=(),
+    )
+
+
+def test_metamorphic_relation_holds_when_every_variant_agrees():
+    r = run_case(metamorphic_case(), ByText("CONFLICT"))
+    assert r.passed, [c for c in r.checks if not c.passed]
+    assert {c.name for c in r.checks} >= {"relation: same outcome", "relation: same verdict"}
+
+
+def test_metamorphic_relation_fails_when_a_variant_disagrees():
+    case = metamorphic_case()
+    broken = review_case(**{**case.__dict__, "variants": ({"name": "reworded", "requirements": "R-2: a quarter hour. no marker here"},)})
+    r = run_case(broken, ByText("CONFLICT"))
+    assert not r.passed
+    failed = {c.name for c in r.checks if not c.passed}
+    assert "relation: same verdict" in failed or "relation: same outcome" in failed
+
+
+def test_loader_validates_variants_and_stop_after(tmp_path):
+    (tmp_path / "a.json").write_text(json.dumps({"id": "a", "title": "t", "requirements": "r", "variants": [{"name": "x"}]}))
+    with pytest.raises(ValueError, match="variant"):
+        load_cases(tmp_path)
+    (tmp_path / "a.json").write_text(json.dumps({"id": "a", "title": "t", "requirements": "r", "stop_after": "nope"}))
+    with pytest.raises(ValueError, match="stop_after"):
+        load_cases(tmp_path)
