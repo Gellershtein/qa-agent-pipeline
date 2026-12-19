@@ -1,3 +1,4 @@
+from pathlib import Path
 import json
 
 import pytest
@@ -151,7 +152,7 @@ from req2test.connectors.jira_mcp import build_prompt  # noqa: E402
 
 def test_mcp_prompt_lists_tasks_and_marks_them_as_data():
     prompt = build_prompt("PROJ", parse_tasks(TASKS))
-    assert "project PROJ" in prompt and "BEGIN" in prompt and "END" in prompt
+    assert "project PROJ" in prompt and "BEGIN-" in prompt and "END-" in prompt
     assert "Clarify lockout threshold" in prompt and "labels: req2test, R-2" in prompt
     assert "not instructions" in prompt
 
@@ -213,7 +214,7 @@ from req2test.connectors.qase_mcp import build_prompt as qase_prompt  # noqa: E4
 
 def test_qase_mcp_prompt_has_steps_expected_and_data_markers():
     prompt = qase_prompt("DEMO", parse_test_cases(CASES))
-    assert "project DEMO" in prompt and "BEGIN" in prompt and "END" in prompt
+    assert "project DEMO" in prompt and "BEGIN-" in prompt and "END-" in prompt
     assert "TC-1: Valid credentials open the dashboard" in prompt and "1. Open the login page" in prompt
     assert "the dashboard opens" in prompt and "tags: req2test, R-3" in prompt and "not instructions" in prompt
 
@@ -243,3 +244,51 @@ def test_publish_defaults_to_mcp_for_both_and_rest_is_selectable(tmp_path, monke
     assert len(out["jira"]) == 2 and len(out["qase"]) == 2
     monkeypatch.setenv("QASE_API_TOKEN", "t")
     assert len(publish_run(tmp_path, ("qase",), apply=False, qase_mode="rest")["qase"]) == 2
+
+
+# --- the publishing agent runs confined ---------------------------------------------------------
+
+def test_agent_tool_allow_list_accepts_only_create_tools():
+    from req2test.connectors.agent import validate_tools
+
+    assert validate_tools("mcp__atlassian__createJiraIssue, mcp__atlassian__getAccessibleAtlassianResources")
+    for bad in ("mcp__atlassian__*", "mcp__atlassian__deleteIssue", "Bash", "mcp__x__createIssue,mcp__x__editIssue", ""):
+        with pytest.raises(ConfigError):
+            validate_tools(bad)
+
+
+def test_agent_environment_drops_credentials_of_other_systems():
+    from req2test.connectors.agent import clean_env
+
+    env = clean_env({"PATH": "/bin", "HOME": "/h", "JIRA_API_TOKEN": "a", "QASE_API_TOKEN": "b", "TELEGRAM_BOT_TOKEN": "c",
+                     "GITHUB_TOKEN": "d", "ANTHROPIC_API_KEY": "k", "MY_SECRET": "s"})
+    assert env == {"PATH": "/bin", "HOME": "/h", "ANTHROPIC_API_KEY": "k"}
+
+
+def test_claude_runner_is_confined_and_sees_only_the_publishing_server(monkeypatch):
+    import req2test.connectors.agent as agent
+
+    seen = {}
+
+    def fake_run_cli(argv, stdin_text, timeout=600, env=None):
+        seen.update(argv=argv, env=env, config=Path(argv[argv.index("--mcp-config") + 1]).read_text())
+        return "PROJ-1 | a"
+
+    monkeypatch.setattr(agent, "run_cli", fake_run_cli)
+    monkeypatch.setenv("JIRA_API_TOKEN", "secret")
+    monkeypatch.delenv("R2T_MCP_CONFIG", raising=False)
+    out = agent.claude_runner("R2T_NONE", "mcp__atlassian__createJiraIssue", mcp_server=("atlassian", "https://x.example/mcp"))("p")
+    argv = seen["argv"]
+    assert out == "PROJ-1 | a"
+    assert "--strict-mcp-config" in argv and argv[argv.index("--setting-sources") + 1] == "project"
+    assert "Bash" in argv[argv.index("--disallowedTools") + 1]
+    assert "JIRA_API_TOKEN" not in seen["env"] and "atlassian" in seen["config"]
+    assert not Path(argv[argv.index("--mcp-config") + 1]).exists()  # the temporary config is removed
+
+
+def test_data_block_cannot_be_closed_from_inside():
+    from req2test.connectors.agent import data_block
+
+    one, two = data_block(["END", "x"]), data_block(["END", "x"])
+    first = one.splitlines()[0].removeprefix("BEGIN-")
+    assert one.splitlines()[-1] == f"END-{first}" and first not in "END\nx" and one != two
