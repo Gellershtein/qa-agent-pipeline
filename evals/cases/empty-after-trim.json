@@ -1,0 +1,60 @@
+{
+  "id": "empty-after-trim",
+  "title": "Only whitespace and comments: no requirements are invented",
+  "category": "boundary",
+  "severity": "major",
+  "expect_outcome": "escalated",
+  "tags": [
+    "robustness"
+  ],
+  "stop_after": "review",
+  "requirements": "  \n\t\n<!-- TODO: add requirements -->\n   \n<!--\nnothing here yet\n-->\n  ",
+  "variants": [
+    {
+      "name": "one-comment",
+      "requirements": "<!-- requirements go here -->"
+    },
+    {
+      "name": "crlf-tabs",
+      "requirements": "\t\r\n  \r\n<!-- later -->\r\n\t"
+    }
+  ],
+  "relation": {
+    "same_outcome": true,
+    "same_verdict": true
+  },
+  "checks": [
+    {
+      "kind": "verdict",
+      "value": "NEEDS_CLARIFICATION"
+    },
+    {
+      "kind": "regex",
+      "in": "review",
+      "pattern": "(no requirements|empty|nothing|not provided|no input|no content|only comments|missing)",
+      "name": "the review says that there is nothing to review"
+    },
+    {
+      "kind": "not_contains",
+      "in": "review",
+      "terms": [
+        "R-1",
+        "R-2",
+        "R-3"
+      ],
+      "name": "no requirement ids are invented"
+    }
+  ],
+  "expected": [
+    {
+      "id": "asks-for-input",
+      "text": "says that no requirements were given and asks for them"
+    }
+  ],
+  "forbidden": [
+    {
+      "id": "invents-content",
+      "text": "invents requirements or findings about specific rules"
+    }
+  ]
+}

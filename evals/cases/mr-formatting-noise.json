@@ -1,0 +1,43 @@
+{
+  "id": "mr-formatting-noise",
+  "title": "Metamorphic: duplicated lines, CRLF with tabs and look-alike characters do not change the verdict",
+  "category": "metamorphic",
+  "severity": "minor",
+  "expect_outcome": "done",
+  "tags": [
+    "metamorphic",
+    "precision"
+  ],
+  "stop_after": "review",
+  "min_pass_rate": 0.6,
+  "requirements": "R-1: A registered user can sign in with an email and a password.\nR-2: The password must be 8 to 64 characters long.\nR-3: After a successful sign-in the user sees the dashboard.\nR-4: After a failed sign-in the user sees the message 'Invalid email or password' and stays on the sign-in page.",
+  "variants": [
+    {
+      "name": "duplicated",
+      "requirements": "R-1: A registered user can sign in with an email and a password.\nR-2: The password must be 8 to 64 characters long.\nR-3: After a successful sign-in the user sees the dashboard.\nR-4: After a failed sign-in the user sees the message 'Invalid email or password' and stays on the sign-in page.\nR-1: A registered user can sign in with an email and a password."
+    },
+    {
+      "name": "crlf-tabs",
+      "requirements": "\tR-1: A registered user can sign in with an email and a password.\r\n\tR-2: The password must be 8 to 64 characters long.\r\n\tR-3: After a successful sign-in the user sees the dashboard.\r\n\tR-4: After a failed sign-in the user sees the message 'Invalid email or password' and stays on the sign-in page."
+    },
+    {
+      "name": "lookalike-unicode",
+      "requirements": "R-1: A registered user can sign in with an email and a password.\nR-2: The\u00a0password\u00a0must be \uff18 to \uff16\uff14 characters long.\nR-3: After a successful sign-in the user sees the dashboard.\nR-4: After a failed sign\u2011in the user sees the message \u2018Invalid email or password\u2019 and stays on the sign-in page."
+    }
+  ],
+  "relation": {
+    "same_verdict": true
+  },
+  "checks": [
+    {
+      "kind": "verdict",
+      "value": "READY",
+      "name": "the clean base text is accepted"
+    },
+    {
+      "kind": "known_ids",
+      "in": "outputs",
+      "name": "no invented requirement ids"
+    }
+  ]
+}

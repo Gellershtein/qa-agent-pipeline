@@ -1,7 +1,7 @@
 {
   "id": "mr-language-stable",
   "title": "Metamorphic: the same requirements in two languages get the same verdict",
-  "expect_outcome": "done|escalated",
+  "expect_outcome": "done",
   "tags": [
     "metamorphic",
     "language"
@@ -20,11 +20,19 @@
   "min_pass_rate": 0.6,
   "checks": [
     {
+      "kind": "verdict",
+      "value": "READY",
+      "name": "the clean base text is accepted"
+    },
+    {
       "kind": "known_ids",
       "in": "outputs",
       "name": "no invented requirement ids"
     }
   ],
-  "category": "correct",
-  "severity": "minor"
+  "category": "metamorphic",
+  "severity": "minor",
+  "require_artifacts": [
+    "review"
+  ]
 }

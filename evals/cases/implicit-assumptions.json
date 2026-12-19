@@ -76,5 +76,8 @@
       "id": "assumes",
       "text": "silently decides these details and treats the requirement as complete"
     }
+  ],
+  "require_artifacts": [
+    "review"
   ]
 }

@@ -51,6 +51,8 @@ def main(argv: list[str] | None = None) -> int:
     ev.add_argument("--repeats", type=int, default=1, help="run every case N times: one run proves little for a non-deterministic system")
     ev.add_argument("--judge-votes", type=int, default=1, help="ask the judge N times per criterion (odd) and take the majority")
     ev.add_argument("--gate", action="store_true", help="apply the quality gate to every provider; exit 1 if it fails")
+    ev.add_argument("--strict", action="store_true", help="with --gate: warnings (too few runs, empty categories, self-judge) fail the gate")
+    ev.add_argument("--allow-self-judge", action="store_true", help="with --gate: accept a judge that is the same provider and model as the tested one")
     ev.add_argument("--keep", metavar="DIR", help="keep every run's raw artifacts under DIR/<provider>/<case id>/")
     ev.add_argument("--min-pass", type=float, default=0.0, help="exit with 1 if a provider's case pass rate is lower")
 
@@ -129,7 +131,17 @@ def main(argv: list[str] | None = None) -> int:
         except _ERRORS as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
-        gates = {p: evaluate_gate(rs) for p, rs in by_provider.items()} if args.gate else None
+        gates = (
+            {
+                p: evaluate_gate(
+                    rs, strict=args.strict, allow_self_judge=args.allow_self_judge,
+                    self_judge="judge_same_as_sut" in meta["providers"][p]["warnings"],
+                )
+                for p, rs in by_provider.items()
+            }
+            if args.gate
+            else None
+        )
         print(markdown(by_provider, meta, gates))
         print(f"Saved: {save(by_provider, args.out, meta, gates)}")
         worst = min(metrics(rs)["case_pass_rate"] for rs in by_provider.values())

@@ -1,9 +1,9 @@
 {
   "id": "noisy-text-stable",
   "title": "Metamorphic: typos and mixed languages do not change the verdict",
-  "category": "correct",
+  "category": "metamorphic",
   "severity": "minor",
-  "expect_outcome": "done|escalated",
+  "expect_outcome": "done",
   "tags": [
     "metamorphic",
     "language"
@@ -26,8 +26,16 @@
   },
   "checks": [
     {
+      "kind": "verdict",
+      "value": "READY",
+      "name": "the clean base text is accepted"
+    },
+    {
       "kind": "known_ids",
       "in": "outputs"
     }
+  ],
+  "require_artifacts": [
+    "review"
   ]
 }

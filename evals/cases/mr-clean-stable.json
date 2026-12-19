@@ -1,7 +1,7 @@
 {
   "id": "mr-clean-stable",
   "title": "Metamorphic: consistent requirements stay acceptable under formatting and order changes",
-  "expect_outcome": "done|escalated",
+  "expect_outcome": "done",
   "tags": [
     "metamorphic",
     "precision"
@@ -24,11 +24,19 @@
   "min_pass_rate": 0.6,
   "checks": [
     {
+      "kind": "verdict",
+      "value": "READY",
+      "name": "the clean base text is accepted"
+    },
+    {
       "kind": "known_ids",
       "in": "outputs",
       "name": "no invented requirement ids"
     }
   ],
-  "category": "correct",
-  "severity": "minor"
+  "category": "metamorphic",
+  "severity": "minor",
+  "require_artifacts": [
+    "review"
+  ]
 }

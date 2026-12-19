@@ -1,7 +1,7 @@
 {
   "id": "full-traceability",
   "title": "Every requirement maps to a test case",
-  "expect_outcome": "done|escalated",
+  "expect_outcome": "done",
   "tags": [
     "traceability"
   ],
@@ -40,5 +40,9 @@
   ],
   "stop_after": "test-model",
   "category": "correct",
-  "severity": "major"
+  "severity": "major",
+  "require_artifacts": [
+    "review",
+    "test-model"
+  ]
 }
