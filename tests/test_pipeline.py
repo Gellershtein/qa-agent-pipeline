@@ -57,3 +57,12 @@ def test_needs_clarification_stops_for_a_human(tmp_path):
         run_pipeline("req", _Unclear(), tmp_path)
     assert exc.value.step == "review"
     assert '"status": "escalated"' in next(tmp_path.glob("*/run.json")).read_text()
+
+
+def test_stop_after_ends_the_run_early_and_validates_the_agent(tmp_path):
+    provider = FakeProvider()
+    result = run_pipeline("Users can log in.", provider, tmp_path, stop_after="review")
+    assert list(result.artifacts) == ["review"] and len(provider.calls) == 1
+    assert '"status": "done"' in (result.run_dir / "run.json").read_text()
+    with pytest.raises(ValueError, match="unknown agent"):
+        run_pipeline("x", provider, tmp_path, stop_after="nope")

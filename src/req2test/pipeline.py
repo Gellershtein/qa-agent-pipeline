@@ -36,11 +36,18 @@ def _run_agent(provider: LLMProvider, spec: AgentSpec, context: str) -> str:
 
 
 def run_pipeline(
-    requirements: str, provider: LLMProvider, out_dir: str | Path = "runs", mask: bool = True
+    requirements: str,
+    provider: LLMProvider,
+    out_dir: str | Path = "runs",
+    mask: bool = True,
+    stop_after: str | None = None,
 ) -> RunResult:
-    """requirements -> review -> tasks -> test model -> report. Each step passes a gate first.
+    """requirements -> review -> ... -> report. Each step passes a gate first.
 
-    With `mask` (default) personal data and secrets are replaced before any model sees the text and before it is saved."""
+    With `mask` (default) personal data and secrets are replaced before any model sees the text and before it is saved.
+    `stop_after` ends the run successfully after the agent with that id (handy for cheap, focused evals)."""
+    if stop_after is not None and stop_after not in {a.id for a in AGENTS}:
+        raise ValueError(f"unknown agent {stop_after!r}; choose from {', '.join(a.id for a in AGENTS)}")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     run_dir = Path(out_dir) / stamp
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -63,6 +70,8 @@ def run_pipeline(
             _write_meta(run_dir, provider, status="escalated", reason=reason)
             raise HumanEscalation(spec.id, reason)
         context += f"\n\n# {spec.role} output ({spec.id})\n\n{output}"
+        if spec.id == stop_after:
+            break
 
     _write_meta(run_dir, provider, status="done")
     return result
