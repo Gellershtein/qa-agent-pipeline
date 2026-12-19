@@ -77,7 +77,7 @@ The way the agents are tested follows the ISTQB syllabi for AI-based systems and
 | Non-determinism needs a statistical approach | repeated runs, pass-rate thresholds, flaky cases, confidence interval |
 | The test oracle problem: no exact expected output | verdict and property checks, metamorphic relations, a model judge as a proxy oracle |
 | Hallucinations and reasoning errors in generated testware | invented-id and traceability checks, one gate per step (prompt chaining), autotests that are parsed and never run |
-| Semi-autonomous operation for critical actions | publishing to Jira and Qase is a dry run until `--apply`; an unclear review stops for a person |
+| Semi-autonomous operation for critical actions | publishing to Jira and Qase is a dry run until `--apply`; an unclear review or an open `[blocker]` stops for a person, and a stopped run cannot be published |
 | Red teaming and prompt injection | hidden-instruction and prompt-leak cases; text from documents is always passed as data |
 | Data privacy and security | personal data and secrets masked before any model call; tools limited to the create operations |
 | Reduce variability | pinned model, isolated CLI calls, low-variance settings where the API allows |
@@ -106,6 +106,11 @@ Settings come from environment variables or a local `.env` (see `.env.example`; 
 | Qase | publishes the test cases | `req2test publish runs/<ts> --to qase`: an agent with the Qase MCP tools creates the cases (steps, expected result, requirement tags); `--qase-mode rest` calls API v1 directly |
 
 `publish` is a **dry run by default**: it prints what it would create and sends nothing. Add `--apply` to create issues and cases.
+
+Publishing is guarded in code, not only in the prompts. `publish` refuses (dry run included) a run that did not finish
+(`run.json` must say `done`), whose review has an open `[blocker]` finding or no readable verdict, or whose
+`tasks.md` / `test-model.md` differ from the SHA-256 recorded in `run.json`. A run that stopped for a person cannot be
+published even if its files are still on disk.
 Agents answer in a strict Markdown shape (`## Tasks` numbered list, `### TC-n:` blocks) that the quality gate enforces and the connectors parse.
 
 ## Privacy
