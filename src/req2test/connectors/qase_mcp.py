@@ -4,7 +4,7 @@ import os
 
 from ..injection import check_item_count
 from ..providers.base import ProviderError
-from .agent import AgentRunner, claude_runner, created_ids, data_block
+from .agent import AgentRunner, claude_runner, data_block, read_report
 from .base import TestManagement
 from .errors import ApiError
 from .http import env
@@ -67,7 +67,4 @@ class QaseMcpManagement(TestManagement):
             answer = self.runner(self.last_prompt)
         except ProviderError as exc:
             raise ApiError(f"Qase MCP agent failed: {exc}") from exc
-        ids = created_ids(answer)
-        if len(ids) != len(cases):
-            raise ApiError(f"expected {len(cases)} created cases, the agent reported {len(ids)}:\n{answer[:500]}")
-        return ids
+        return read_report(answer, self.project_code, [c.id for c in cases], "cases")

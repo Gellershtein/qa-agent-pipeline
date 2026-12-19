@@ -9,7 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..providers._cli import clean_env, run_cli
-from .errors import ConfigError
+from .errors import ApiError, ConfigError, PartialFailure
 
 # prompt -> the agent's text answer
 AgentRunner = Callable[[str], str]
@@ -89,6 +89,42 @@ def data_block(lines: list[str]) -> str:
     return f"BEGIN-{mark}\n" + "\n".join(lines) + f"\nEND-{mark}"
 
 
-def created_ids(answer: str) -> list[str]:
-    """Pull `KEY-123 | title` lines out of an agent's answer."""
-    return re.findall(r"^\s*([A-Z][A-Z0-9]*-\d+)\s*\|", answer, re.MULTILINE)
+_KEY_LINE = re.compile(r"^\s*([A-Z][A-Z0-9]*-\d+)\s*\|")
+_FAILED_LINE = re.compile(r"^\s*FAILED\s*\|\s*([^|]*?)\s*(?:\|.*)?$")
+
+
+def read_report(answer: str, project_key: str, titles: list[str], noun: str) -> list[str]:
+    """Check an agent's answer line by line and return the created keys, one per item.
+
+    The answer is untrusted text: only `KEY-n | title` and `FAILED | title | reason` lines count, every key must belong
+    to `project_key`, none may repeat, and there must be exactly one per item. Anything else raises: a `PartialFailure`
+    carrying the valid keys when some exist (so they are recorded), otherwise an `ApiError`."""
+    keys: list[str] = []
+    problems: list[str] = []
+    failed: list[str] = []
+    for line in answer.splitlines():
+        found = _KEY_LINE.match(line)
+        if found:
+            key = found.group(1)
+            if key.rsplit("-", 1)[0] != project_key:
+                problems.append(f"key {key} is outside project {project_key}")
+            elif key in keys:
+                problems.append(f"key {key} is repeated")
+            else:
+                keys.append(key)
+            continue
+        miss = _FAILED_LINE.match(line)
+        if miss:
+            failed.append(miss.group(1))
+    if len(keys) > len(titles):
+        problems.append(f"more keys than {noun}")
+    if not failed and not problems and len(keys) == len(titles):
+        return keys
+    message = f"expected {len(titles)} created {noun}, the agent reported {len(keys)} valid"
+    if problems:
+        message += f" ({'; '.join(problems[:3])})"
+    message += f":\n{answer[:500]}"
+    if keys:
+        at = failed[0] if failed else (titles[len(keys)] if len(keys) < len(titles) else "")
+        raise PartialFailure(f"{message}\nAlready created: {', '.join(keys)}", keys, at)
+    raise ApiError(message)

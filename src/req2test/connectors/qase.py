@@ -4,7 +4,7 @@ import os
 
 from .base import TestManagement
 from .errors import ApiError, PartialFailure
-from .http import JsonClient, Transport, env, urllib_transport
+from .http import JsonClient, Transport, env, require_https, urllib_transport
 from .parse import TestCaseItem, parse_test_cases
 
 TAG = "req2test"
@@ -23,7 +23,7 @@ class QaseManagement(TestManagement):
         suite_title: str | None = None,
     ) -> None:
         self.project_code, self.dry_run, self.suite_title = project_code, dry_run, suite_title
-        self.client = JsonClient(base_url, {"Token": token}, transport)
+        self.client = JsonClient(require_https(base_url, "the Qase base URL"), {"Token": token}, transport)
         self.payloads: list[dict] = []
 
     @classmethod
@@ -46,12 +46,12 @@ class QaseManagement(TestManagement):
             payload["description"] = f"Expected: {case.expected}"
         return payload
 
-    def _page(self, path: str, search: str) -> list[dict]:
+    def _page(self, path: str, search: str, **extra: object) -> list[dict]:
         """All entities of a paginated Qase list (limit/offset, 100 per page)."""
         found: list[dict] = []
         offset = 0
         while True:
-            data = self.client.request("GET", path, params={"search": search, "limit": 100, "offset": offset})
+            data = self.client.request("GET", path, params={"search": search, "limit": 100, "offset": offset, **extra})
             result = data.get("result", {})
             entities = result.get("entities", [])
             found += entities
@@ -59,10 +59,19 @@ class QaseManagement(TestManagement):
             if len(entities) < 100 or offset >= result.get("filtered", result.get("total", 0)):
                 return found
 
-    def find_existing(self, case: TestCaseItem) -> str | None:
-        for entity in self._page(f"/v1/case/{self.project_code}", case.id):
-            if str(entity.get("title", "")).startswith(f"{case.id}:"):
-                return f"{self.project_code}-{entity['id']}"
+    def find_existing(self, case: TestCaseItem, suite_id: int | None = None) -> str | None:
+        """Key of a case that is the same as `case`: same title, same steps, in this run's suite when there is one.
+
+        A case with the same id but another title or other steps (from an earlier run) is a different case."""
+        extra = {"suite_id": suite_id} if suite_id is not None else {}
+        wanted = self.payload_for(case)
+        for entity in self._page(f"/v1/case/{self.project_code}", case.id, **extra):
+            if entity.get("title") != wanted["title"]:
+                continue
+            steps = entity.get("steps")
+            if isinstance(steps, list) and [str(x.get("action", "")) for x in steps if isinstance(x, dict)] != list(case.steps):
+                continue
+            return f"{self.project_code}-{entity['id']}"
         return None
 
     def ensure_suite(self) -> int | None:
@@ -70,12 +79,14 @@ class QaseManagement(TestManagement):
             return None
         for entity in self._page(f"/v1/suite/{self.project_code}", self.suite_title):
             if entity.get("title") == self.suite_title:
-                return entity["id"]
-        return self.client.request("POST", f"/v1/suite/{self.project_code}", body={"title": self.suite_title})["result"]["id"]
+                return _entity_id(entity, "suite")
+        answer = self.client.request("POST", f"/v1/suite/{self.project_code}", body={"title": self.suite_title})
+        return _entity_id(answer.get("result"), "suite")
 
     def publish(self, test_model_markdown: str) -> list[str]:
         ids: list[str] = []
         created: list[str] = []
+        existing: list[str] = []
         suite_id: int | None = None
         suite_ready = False
         for case in parse_test_cases(test_model_markdown):
@@ -87,25 +98,36 @@ class QaseManagement(TestManagement):
                 ids.append(f"(dry-run) {case.id}")
                 continue
             try:
-                existing = self.find_existing(case)
-                if existing:
-                    self.payloads.append(payload)
-                    ids.append(f"(exists) {existing}")
-                    continue
                 if not suite_ready:
                     suite_id, suite_ready = self.ensure_suite(), True
+                found = self.find_existing(case, suite_id)
+                if found:
+                    self.payloads.append(payload)
+                    ids.append(f"(exists) {found}")
+                    existing.append(found)
+                    continue
                 if suite_id is not None:
                     payload["suite_id"] = suite_id
                 self.payloads.append(payload)
                 result = self.client.request("POST", f"/v1/case/{self.project_code}", body=payload)
-                new_id = f"{self.project_code}-{result['result']['id']}"
-            except ApiError as exc:
+                new_id = f"{self.project_code}-{_entity_id(result.get('result'), 'case')}"
+            except (ApiError, KeyError, TypeError, ValueError, AttributeError) as exc:
+                cause = exc if isinstance(exc, ApiError) else ApiError(f"Qase answered in an unexpected shape ({type(exc).__name__})")
                 raise PartialFailure(
-                    f"Qase stopped at {case.id}: {exc}. Already created: {', '.join(created) or 'nothing'}",
+                    f"Qase stopped at {case.id}: {cause}. Already created: {', '.join(created) or 'nothing'}",
                     created,
                     case.id,
-                    exc,
+                    cause,
+                    existing,
                 ) from exc
             created.append(new_id)
             ids.append(new_id)
         return ids
+
+
+def _entity_id(entity: object, what: str) -> int:
+    """The numeric id of a created Qase entity; an answer without one is an error, not a success."""
+    value = entity.get("id") if isinstance(entity, dict) else None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ApiError(f"Qase answered without a {what} id")
+    return value

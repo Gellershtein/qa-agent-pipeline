@@ -59,12 +59,22 @@ def _journal(run: Path) -> dict:
     return json.loads(path.read_text("utf-8")) if path.is_file() else {}
 
 
-def _record(run: Path, target: str, items: list[str], complete: bool, mode: str) -> None:
-    """published.json is the run's receipt: what each target created, when, and whether it finished."""
+def _record(
+    run: Path, target: str, items: list[str], complete: bool, mode: str, existing: list[str] | None = None
+) -> None:
+    """published.json is the run's receipt: what each target created, when, and whether it finished.
+
+    An earlier entry of the same target is kept under `history` (oldest first), never overwritten."""
     journal = _journal(run)
-    journal[target] = {
+    entry: dict = {
         "items": items, "complete": complete, "mode": mode, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
+    if existing:
+        entry["existing"] = existing
+    previous = journal.get(target)
+    if isinstance(previous, dict):
+        entry["history"] = [*previous.get("history", []), {k: v for k, v in previous.items() if k != "history"}]
+    journal[target] = entry
     (run / "published.json").write_text(json.dumps(journal, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
@@ -80,8 +90,10 @@ def publish_run(
 
     Jira goes first, then Qase. By default both are written by an agent that has the matching MCP tools; `rest` calls
     the APIs directly (and puts the Qase cases in a suite named after the run). A run that did not finish, whose review is
-    blocking, or whose files were changed is refused (dry run too). With `apply` the result of every target is written to
-    `published.json`, and a target that already finished is refused unless `again` is set.
+    blocking, or whose files were changed is refused (dry run too). Every target's settings are checked before the first
+    write. With `apply` the result of every target is written to `published.json` (earlier entries are kept in `history`);
+    a target that already finished is refused unless `again` is set, and so is an unfinished MCP target, because an agent
+    cannot tell what it already created.
     """
     run = Path(run_dir)
     files = tuple(name for target, name in (("jira", "tasks.md"), ("qase", "test-model.md")) if target in targets)
@@ -93,21 +105,34 @@ def publish_run(
             raise PublishBlocked(
                 f"{', '.join(finished)} already published from this run (see published.json); use --again to repeat it"
             )
-    out: dict[str, list[str]] = {}
+        modes = {"jira": jira_mode, "qase": qase_mode}
+        unfinished = [
+            f"{t} (created: {', '.join(done[t].get('items') or []) or 'nothing'})"
+            for t in targets
+            if t in done and not done[t].get("complete") and "mcp" in (modes[t], done[t].get("mode"))
+        ]
+        if unfinished:
+            raise PublishBlocked(
+                f"{', '.join(unfinished)} stopped half-way through an agent (MCP) write, which cannot skip what already "
+                "exists; check the remote project, then use --again to repeat it"
+            )
+    plan = []  # every connector is built, and so every setting checked, before anything is written
     for target in (t for t in TARGETS if t in targets):  # Jira before Qase
         if target == "jira":
             mode, tracker = jira_mode, (JiraMcpTracker if jira_mode == "mcp" else JiraTracker).from_env(dry_run=not apply)
-            action = lambda: tracker.create_tasks(texts["tasks.md"])  # noqa: E731
+            plan.append((target, mode, lambda tracker=tracker: tracker.create_tasks(texts["tasks.md"])))
         else:
             mode, qase = qase_mode, (QaseMcpManagement if qase_mode == "mcp" else QaseManagement).from_env(dry_run=not apply)
             if isinstance(qase, QaseManagement) and not qase.suite_title:
                 qase.suite_title = f"req2test {run.name}"
-            action = lambda: qase.publish(texts["test-model.md"])  # noqa: E731
+            plan.append((target, mode, lambda qase=qase: qase.publish(texts["test-model.md"])))
+    out: dict[str, list[str]] = {}
+    for target, mode, action in plan:
         try:
             out[target] = action()
         except PartialFailure as exc:
             if apply:
-                _record(run, target, exc.created, False, mode)
+                _record(run, target, exc.created, False, mode, exc.existing)
             raise
         if apply:
             _record(run, target, out[target], True, mode)
