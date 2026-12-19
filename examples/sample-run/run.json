@@ -10,5 +10,9 @@
     "autotests.md": "0a3cb35f703dc66292069c5a5d34775e7a6f3c83f2345f136b95e5f6f502a5a3",
     "autotests-review.md": "0ec53cdb32c412f51e6ff9579181d4e57231d714f9867005b39f8b25822b0b89",
     "report.md": "9645a6d0152dd5ba5f23cecc8f145c996deb525b1395afe1a10d21f988709046"
+  },
+  "injection_flags": {
+    "count": 0,
+    "rules": []
   }
 }

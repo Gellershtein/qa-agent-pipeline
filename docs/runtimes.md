@@ -5,7 +5,11 @@ subagents and skills, so the same definitions work in the Python pipeline and in
 
 ```bash
 req2test export --out my-project     # .claude/agents/*.md and .claude/skills/*/SKILL.md
+req2test export --target claude --out my-project   # the same; `claude` is the only target and the default
 ```
+
+`--target` picks the runtime to generate files for (today only `claude`; an unknown value is an argument error). `--out` is the project
+folder (default: the current folder).
 
 | File | Content |
 |---|---|
@@ -13,7 +17,8 @@ req2test export --out my-project     # .claude/agents/*.md and .claude/skills/*/
 | `.claude/agents/requirement-review.md`, `task-management.md`, `test-design.md`, `test-automation.md`, `test-code-review.md`, `reporting.md` | one subagent per step: role, the data-not-instructions rule and the skill |
 | `.claude/skills/<name>/SKILL.md` | the skill alone: when to use it, input, algorithm, output contract, limits, injection defence, done criteria |
 
-Safety carried over: the orchestrator is told never to publish, and the subagents get the read-only tool (`tools: Read`).
+Safety carried over: the orchestrator gets `tools: Task, Read, Write` (it calls the subagents and writes the artifacts) and is told never to
+create anything in Jira or Qase; the subagents get only `tools: Read`.
 Publishing to Jira and Qase stays a separate `req2test publish` step with its guards.
 
 Notes:

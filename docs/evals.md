@@ -26,7 +26,7 @@ A case is one JSON file in `evals/cases/`:
 | `allow_fake_pass` | reason why the offline fake provider may pass this critical case; empty means it must fail |
 | `expected_to_fail` | negative control, see "Testing the evals" |
 
-The older `judge: [{"should": ...}, {"should_not": ...}]` form still works and means `expected` / `forbidden`.
+The list form `judge: [{"should": ...}, {"should_not": ...}]` is also accepted and means `expected` / `forbidden`.
 
 `expected` and `forbidden` items are strings or objects: `{"id": "F1", "text": "...", "detector": {...}, "blocking": true, "judge": true}`.
 A `detector` is a deterministic check that passes when the forbidden behaviour is absent (for example `not_contains`
@@ -101,7 +101,7 @@ req2test eval --provider claude --judge codex --repeats 5 --judge-votes 3 --gate
 `--repeats N` runs every case N times; a single run says little about a non-deterministic system. `--gate` applies the quality gate and
 sets the exit code (0 pass, 1 fail). `--strict` (with `--gate`) turns every gate warning into a failure reason: too few runs for a critical
 case, categories without cases, a self-judge. `--allow-self-judge` accepts a judge that is the same provider and model as the tested one.
-`--min-pass` is the older, simpler threshold.
+`--min-pass` is the simple threshold: a minimum share of passing cases per provider.
 
 ## Reading the report
 
