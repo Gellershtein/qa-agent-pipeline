@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ..injection import check_item_count
 from ..providers.base import ProviderError
 from .agent import AgentRunner, claude_runner, created_ids, data_block
 from .base import TestManagement
@@ -13,6 +14,7 @@ DEFAULT_TOOLS = "mcp__qase__create_case,mcp__qase__create_suite"
 
 
 def build_prompt(project_code: str, cases: list[TestCaseItem]) -> str:
+    check_item_count(len(cases), "test cases")
     blocks = []
     for i, c in enumerate(cases, 1):
         steps = "; ".join(f"{n}. {s}" for n, s in enumerate(c.steps, 1)) or "(none)"
