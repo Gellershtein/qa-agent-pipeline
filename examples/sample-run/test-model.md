@@ -21,5 +21,6 @@ Feature: login. Partitions: valid, invalid, locked.
 - Covers: R-1
 
 ## Coverage
-R-1 -> TC-2
+R-1: TC-2
+R-3: TC-1
 
