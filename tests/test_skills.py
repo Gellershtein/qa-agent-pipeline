@@ -73,3 +73,16 @@ def test_a_definition_without_frontmatter_is_rejected():
         parse_definition("no frontmatter here")
     with pytest.raises(ValueError):
         parse_definition("---\nnot a pair\n---\nbody")
+
+
+def test_the_test_automation_skill_names_exactly_what_the_validator_enforces():
+    from req2test import autotests
+
+    limits = skill_sections(load_skill("test-automation"))["Limits"]
+    imports_line = next(ln for ln in limits.splitlines() if ln.startswith("- Import only:"))
+    assert set(re.findall(r"[a-z]+", imports_line.split(":", 1)[1])) == set(autotests.ALLOWED_IMPORTS)
+    for name in sorted(autotests.DENIED_NAMES | autotests.DENIED_ATTRIBUTES):
+        assert name in limits, f"the skill does not tell the agent that '{name}' is refused"
+    for dunder in autotests.ALLOWED_DUNDERS:
+        assert dunder in limits
+    assert "not a sandbox" in limits
