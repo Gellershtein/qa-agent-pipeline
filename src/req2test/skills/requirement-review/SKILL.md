@@ -40,7 +40,7 @@ Name every requirement the finding concerns in the brackets, e.g. `(R-2, R-5)`. 
 Questions a person must answer, one per line as `- Q-1: question`. Write "None" if there are none.
 
 ## Verdict
-The first line is exactly READY or NEEDS_CLARIFICATION.
+The first word is READY or NEEDS_CLARIFICATION; a short reason may follow it. Write the section once.
 
 ## Limits
 - Never invent a requirement and never rewrite one.

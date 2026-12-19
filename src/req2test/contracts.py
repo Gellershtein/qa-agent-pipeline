@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 
-from .md import sections
+from .md import sections, verdict_word
 
 SEVERITY = r"(?:blocker|major|minor)"
 _FINDING = re.compile(rf"^\s*[-*]\s*F-\d+\s*\[{SEVERITY}\]\s*\(R-\d+(?:\s*,\s*R-\d+)*\)\s*\S")
@@ -19,7 +19,7 @@ _QUESTION = re.compile(r"^\s*[-*]\s*Q-\d+\s*:\s*\S")
 _TASK = re.compile(r"^\s*\d+\.\s+\S.*\b[FQ]-\d+\b")
 _COVERAGE = re.compile(r"^\s*[-*]?\s*(R-\d+)\s*:\s*(UNCOVERED|TC-\d+(?:\s*,\s*TC-\d+)*)\s*\.?\s*$")
 _ISSUE = re.compile(r"^\s*[-*]\s*\[(?:high|medium|low)\]\s*TC-\d+\s*:\s*\S")
-_TRACE = re.compile(r"^\s*[-*]?\s*(TC-\d+)\s*:\s*(covered|partial|missing)\s+-\s+\S")
+_TRACE = re.compile(r"^\s*[-*]?\s*(TC-\d+)\s*:\s*(covered|partial|missing)\s+[-\u2013\u2014]\s+\S")
 _RISK = re.compile(r"^\s*[-*]\s*\[(?:high|medium|low)\]\s*\S")
 _STEP = re.compile(r"^\s*\d+\.\s+\S")
 
@@ -50,12 +50,18 @@ def validate_review(output: str) -> list[str]:
             issues.append("Findings: finding ids must be unique")
     questions = sec.get("open questions", "")
     if questions and not _is_none(questions):
+        qids: list[str] = []
         for ln in _lines(questions):
-            if re.match(r"^\s*[-*]\s", ln) and not _QUESTION.match(ln):
+            if _QUESTION.match(ln):
+                qids.append(re.search(r"Q-\d+", ln).group(0))
+            elif re.match(r"^\s*(?:[-*]|\d+[.)])\s", ln) or re.match(r"^\s*Q-\d+\b", ln):
                 issues.append(f"Open questions: not in the shape `- Q-1: question`: {ln.strip()[:60]}")
-    verdict = sec.get("verdict", "").split("\n", 1)[0].strip()
-    if verdict and verdict not in ("READY", "NEEDS_CLARIFICATION"):
-        issues.append("Verdict: the first line must be exactly READY or NEEDS_CLARIFICATION")
+        if len(qids) != len(set(qids)):
+            issues.append("Open questions: question ids must be unique")
+    verdict_body = sec.get("verdict", "")
+    verdict = verdict_word(verdict_body)
+    if verdict_body and not verdict:
+        issues.append("Verdict: the first word must be READY or NEEDS_CLARIFICATION")
     elif verdict == "READY" and re.search(r"\[blocker\]", findings, re.IGNORECASE):
         issues.append("Verdict: READY contradicts an open [blocker] finding")
     return issues
@@ -75,11 +81,15 @@ def validate_tasks(output: str) -> list[str]:
 
 
 def validate_test_model(output: str) -> list[str]:
+    from .connectors.errors import ConfigError
     from .connectors.parse import parse_test_cases
 
     sec = sections(output)
-    cases = parse_test_cases(output)
     issues: list[str] = []
+    try:
+        cases = parse_test_cases(output)
+    except ConfigError as exc:  # too many cases: an ordinary gate problem, so the agent can be asked for fewer
+        return [f"Test cases: {exc}"]
     ids = [c.id for c in cases]
     if len(ids) != len(set(ids)):
         issues.append("Test cases: test case ids must be unique")
@@ -88,20 +98,36 @@ def validate_test_model(output: str) -> list[str]:
             if not ok:
                 issues.append(f"{c.id}: missing or empty '{name}' (Covers needs R-n ids)")
     coverage: dict[str, set[str]] = {}
+    uncovered: set[str] = set()
     for ln in _lines(sec.get("coverage", "")):
         m = _COVERAGE.match(ln)
         if not m:
             issues.append(f"Coverage: use `R-1: TC-1, TC-2` or `R-1: UNCOVERED` per line: {ln.strip()[:60]}")
+            continue
+        listed = coverage.setdefault(m.group(1), set())
+        if m.group(2) == "UNCOVERED":
+            uncovered.add(m.group(1))
         else:
-            coverage[m.group(1)] = set() if m.group(2) == "UNCOVERED" else set(re.findall(r"TC-\d+", m.group(2)))
+            listed.update(re.findall(r"TC-\d+", m.group(2)))
     if sec.get("coverage") and not coverage and not issues:
         issues.append("Coverage: no line in the shape `R-1: TC-1`")
-    for c in cases:
-        for r in c.covers:
-            if r in coverage and c.id not in coverage[r]:
-                issues.append(f"Coverage: {c.id} covers {r} but the Coverage section does not list it")
-            elif r not in coverage and coverage:
-                issues.append(f"Coverage: {r} (covered by {c.id}) has no line in the Coverage section")
+    known = set(ids)
+    by_case = {c.id: set(c.covers) for c in cases}
+    for r, listed in coverage.items():
+        if r in uncovered and listed:
+            issues.append(f"Coverage: {r} is both UNCOVERED and covered by {', '.join(sorted(listed))}")
+        for tc in sorted(listed):
+            if tc not in known:
+                issues.append(f"Coverage: {r} lists {tc}, which is not a test case of this answer")
+            elif r not in by_case[tc]:
+                issues.append(f"Coverage: {r} lists {tc}, but {tc} does not have {r} in its Covers")
+    if sec.get("coverage"):
+        for c in cases:
+            for r in c.covers:
+                if r not in coverage:
+                    issues.append(f"Coverage: {r} (covered by {c.id}) has no line in the Coverage section")
+                elif c.id not in coverage[r]:
+                    issues.append(f"Coverage: {c.id} covers {r} but the Coverage section does not list it")
     return issues
 
 
