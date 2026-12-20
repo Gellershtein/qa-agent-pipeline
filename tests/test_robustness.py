@@ -158,7 +158,7 @@ def test_verdict_with_extra_text_is_accepted_and_the_first_word_decides():
     base = canned("review")
     assert not issues("review", base.replace("## Verdict\nREADY", "## Verdict\nREADY - no blockers found"))
     spec = SPEC["review"]
-    unclear = base.replace("## Verdict\nREADY", "## Verdict\nNEEDS_CLARIFICATION, see Q-1")
+    unclear = base.replace("[major]", "[blocker]").replace("## Verdict\nREADY", "## Verdict\nNEEDS_CLARIFICATION, see Q-1")
     assert not issues("review", unclear) and needs_human(spec, unclear)
     assert issues("review", base.replace("## Verdict\nREADY", "## Verdict\nNot READY"))
 

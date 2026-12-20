@@ -69,3 +69,16 @@ def test_autotests_review_and_report_have_checkable_lines():
     assert any("Risks" in i for i in issues("report", report.replace("- [medium]", "- big risk:")))
     assert any("Next steps" in i for i in issues("report", report.replace("1. Close", "Close")))
     assert not issues("report", report.replace("- [medium] The lockout threshold is unknown (Q-1, R-2).", "None"))
+
+
+def test_review_without_blocker_cannot_ask_for_clarification():
+    base = canned("review")
+    assert any("needs at least one [blocker]" in i for i in issues("review", base.replace("READY", "NEEDS_CLARIFICATION")))
+
+
+def test_autotests_review_issue_may_cover_several_cases():
+    base = canned("autotests-review")
+    assert any("Issues" in i for i in issues("autotests-review", base.replace("## Issues", "## Issues\n- [high] steps are commented out")))
+    for ids in ("TC-1, TC-2", "TC-2\u2026TC-10", "TC-2..TC-10", "TC-1, TC-3, TC-5"):
+        text = base.replace("## Issues", f"## Issues\n- [high] {ids}: the steps are commented out -> restore them")
+        assert not [i for i in issues("autotests-review", text) if "Issues" in i], ids
