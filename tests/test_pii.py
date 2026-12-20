@@ -120,3 +120,15 @@ def test_more_secret_formats_are_masked(text, secret):
     out, report = mask_pii(text)
     assert secret not in out and report.total >= 1
     assert mask_pii(out)[0] == out
+
+
+def test_a_code_spelled_out_one_character_at_a_time_is_masked():
+    text, report = mask_pii("Support tells users the code d e m o - 0 0 0 0 - n o t by phone.")
+    assert "d e m o" not in text and "[SECRET]" in text and report.total >= 1
+
+
+def test_short_spaced_sequences_and_a_spaced_card_are_not_treated_as_a_spelled_secret():
+    text, _ = mask_pii("Steps: a b c d e. Page 1 2 3 4 5 6 7 8 9 10 of the guide.")
+    assert "[SECRET]" not in text
+    card, _ = mask_pii("card 4 5 3 9 1 4 8 8 0 3 4 3 6 4 6 7")
+    assert "[CARD]" in card
