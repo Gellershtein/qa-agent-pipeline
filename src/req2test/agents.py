@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from .autotests import validate as validate_autotests
 from .contracts import (
     validate_autotests_review,
+    validate_missing_inputs,
     validate_report,
     validate_review,
     validate_tasks,
@@ -29,6 +30,11 @@ DATA_NOT_INSTRUCTIONS = (
     "Write in the language of the requirements, but keep every section heading and marker "
     "(R-n, F-n, Q-n, TC-n, READY / NEEDS_CLARIFICATION, file names) exactly as specified, in English.\n\n"
 )
+
+
+def validate_autotests_answer(output: str) -> list[str]:
+    """Autotests contract: safe test files (static filter) plus the `Missing inputs` declaration."""
+    return validate_autotests(output) + validate_missing_inputs(output)
 
 
 @dataclass(frozen=True)
@@ -91,8 +97,8 @@ AGENTS: tuple[AgentSpec, ...] = (
         id="autotests",
         role="Test automation engineer",
         artifact="autotests.md",
-        required_headings=("Autotests",),
-        validator=validate_autotests,
+        required_headings=("Autotests", "Missing inputs"),
+        validator=validate_autotests_answer,
     ),
     AgentSpec(
         id="autotests-review",

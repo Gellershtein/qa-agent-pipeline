@@ -32,6 +32,12 @@ _ISSUE = re.compile(r"^\s*[-*]\s*\[(?:high|medium|low)\]\s*TC-\d+\s*:\s*\S")
 _TRACE = re.compile(r"^\s*[-*]?\s*(TC-\d+)\s*:\s*(covered|partial|missing)\s+[-\u2013\u2014]\s+\S")
 # `- [high|medium|low] risk text`
 _RISK = re.compile(r"^\s*[-*]\s*\[(?:high|medium|low)\]\s*\S")
+# `- base URL - used by TC-1, TC-2` (hyphen, en dash or em dash between the need and where it is used)
+_MISSING_SPLIT = re.compile(r"\s+[-\u2013\u2014]\s+")
+# the "used by" part names test cases (TC-n) or says that every test depends on the input
+_MISSING_USERS = re.compile(r"\bTC-\d+\b|\ball\b", re.IGNORECASE)
+# a line that only says `none`, with or without a bullet
+_NONE_LINE = re.compile(r"^\s*(?:[-*]\s+)?none\.?\s*$", re.IGNORECASE)
 # any numbered list line
 _STEP = re.compile(r"^\s*\d+\.\s+\S")
 
@@ -147,6 +153,51 @@ def validate_test_model(output: str) -> list[str]:
                     issues.append(f"Coverage: {r} (covered by {c.id}) has no line in the Coverage section")
                 elif c.id not in coverage[r]:
                     issues.append(f"Coverage: {c.id} covers {r} but the Coverage section does not list it")
+    return issues
+
+
+def _missing_lines(body: str) -> tuple[list[str], list[tuple[str, str]], list[str]]:
+    """Split the `Missing inputs` body into (`none` lines, parsed `(what, where used)` pairs, malformed lines)."""
+    nones, items, bad = [], [], []
+    for ln in _lines(body):
+        if _NONE_LINE.match(ln):
+            nones.append(ln)
+            continue
+        parts = _MISSING_SPLIT.split(re.sub(r"^\s*[-*]\s+", "", ln).strip(), maxsplit=1)
+        if re.match(r"^\s*[-*]\s", ln) and len(parts) == 2 and all(p.strip() for p in parts):
+            items.append((parts[0].strip(), parts[1].strip()))
+        else:
+            bad.append(ln)
+    return nones, items, bad
+
+
+def missing_inputs(output: str) -> list[tuple[str, str]] | None:
+    """The `## Missing inputs` section of the autotests answer as `[(what is needed, where it is used)]`.
+
+    Returns `[]` for an explicit `none`, `None` when the section is absent; malformed lines are left out (the
+    validator reports them)."""
+    body = sections(output).get("missing inputs")
+    return None if body is None else _missing_lines(body)[1]
+
+
+def validate_missing_inputs(output: str) -> list[str]:
+    """Autotests contract, second half: the answer says what the tests lacked, or `none`, and never leaves it out.
+
+    Each line is `- <what is needed> - <where it is used>`; the second part names the test cases (TC-n) that depend
+    on it or says `all`. `none` must stand alone. An absent or empty section is reported by the gate as a missing
+    required heading, so it is not repeated here."""
+    body = sections(output).get("missing inputs")
+    if not body:
+        return []
+    nones, items, bad = _missing_lines(body)
+    issues = [f"Missing inputs: use `- <what is needed> - <where it is used>` or `none`: {ln.strip()[:60]}" for ln in bad]
+    issues += [
+        f"Missing inputs: name the test cases (TC-n) that depend on it, or `all`: {what[:60]}"
+        for what, used in items
+        if not _MISSING_USERS.search(used)
+    ]
+    if nones and (items or bad):
+        issues.append("Missing inputs: `none` cannot be combined with other lines")
     return issues
 
 

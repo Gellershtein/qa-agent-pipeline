@@ -40,6 +40,7 @@ You should see `Done. Artifacts in runs/<timestamp>`. Open the folder:
 | `tasks.md` | tracker tasks for the findings and questions |
 | `test-model.md` | test model and cases (`TC-n`) with a coverage map |
 | `autotests/`, `autotests.md` | pytest skeletons; they are parsed, never run |
+| `autotests/MISSING.md` | what the tests lacked and could not take from the requirements (see below) |
 | `autotests-review.md` | a check of the tests against the cases |
 | `report.md` | the summary of the run |
 | `pii-report.json` | how many items were masked, per kind (counts only) |
@@ -115,3 +116,20 @@ The report has a pass rate with a confidence interval per category and the failu
 | `publish` says the run was changed | an artifact differs from `run.json`; run the pipeline again instead of editing files |
 | `already published ... use --again` | the receipt in `published.json` says it finished; use `--again` only if you want duplicates |
 | Qase or Jira step fails half-way | the message lists what was created; fix the cause and run `publish` again, the finished target is not repeated |
+
+## What `autotests/MISSING.md` means
+
+The requirements rarely contain everything a test needs: the base URL, test users and their passwords, selectors,
+endpoints, test data. The autotests agent is told not to make them up. A test reads such a value with
+`app.setting("<name>")` (you provide `app` and that method in your own `conftest.py`, for example backed by environment
+variables), and skips itself with `missing input: <name>` while the value is empty. Every gap is listed in the
+`## Missing inputs` section of `autotests.md`; the answer is rejected and retried once if that section is absent or
+malformed. The pipeline turns the section into `autotests/MISSING.md`: a table of what to provide and which test cases
+(`TC-n`) depend on it. `report.md` ends with a `## Missing inputs` block that gives the count and points to the file, the
+`req2test run` output prints the same count, and the Telegram bot adds the file to `autotests.zip`.
+
+When nothing is missing the file still exists and says "nothing missing", so the link in the report always works.
+
+An honest caveat: the tests are never executed by this tool and are only skeletons. They become working tests after you
+provide the listed values (or add the missing facts to the requirements and run again), complete the `# TODO:` steps and
+run them yourself in a throwaway environment. A skipped test proves nothing, and a green run says only what the assertions check.

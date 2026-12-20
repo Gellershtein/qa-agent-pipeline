@@ -14,7 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .agents import AGENTS, AgentSpec
-from .autotests import write_files
+from .autotests import write_files, write_missing
+from .contracts import missing_inputs
 from .gates import HumanEscalation, check_gate, needs_human
 from .injection import (
     LEAK_MARK,
@@ -42,6 +43,7 @@ class RunResult:
     run_dir: Path
     artifacts: dict[str, Path] = field(default_factory=dict)
     pii: PiiReport = field(default_factory=PiiReport)
+    missing_inputs: int = 0  # gaps the autotests agent listed; details in `autotests/MISSING.md`
 
 
 def file_sha256(path: Path) -> str:
@@ -78,6 +80,13 @@ def _run_agent(provider: LLMProvider, spec: AgentSpec, context: str) -> str:
     escalation = HumanEscalation(spec.id, f"quality gate failed after {MAX_ATTEMPTS} attempts: {'; '.join(gate.issues)}")
     escalation.rejected = output  # type: ignore[attr-defined]
     raise escalation
+
+
+def _missing_section(count: int) -> str:
+    """The `## Missing inputs` block added to `report.md` after the report passed the gate (not model output)."""
+    if not count:
+        return "## Missing inputs\nNone: see autotests/MISSING.md."
+    return f"## Missing inputs\n{count} item(s) the tests need and the requirements do not give: see autotests/MISSING.md."
 
 
 def _new_run_dir(out_dir: str | Path) -> Path:
@@ -149,10 +158,15 @@ def run_pipeline(
                 _write_meta(run_dir, provider, status="escalated", reason=f"[{exc.step}] {exc.reason}", extra=meta_extra)
                 raise
             path = run_dir / spec.artifact
+            if spec.id == "report" and "autotests" in result.artifacts:
+                output += "\n\n" + _missing_section(result.missing_inputs)
             path.write_text(output + "\n", encoding="utf-8")
             result.artifacts[spec.id] = path
             if spec.id == "autotests":
                 write_files(output, run_dir)  # static checks already passed in the gate; nothing is executed
+                gaps = missing_inputs(output) or []
+                write_missing(output, run_dir)
+                result.missing_inputs = len(gaps)
             reason = needs_human(spec, output)
             if reason:
                 _write_meta(run_dir, provider, status="escalated", reason=reason, extra=meta_extra)

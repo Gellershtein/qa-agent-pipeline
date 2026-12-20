@@ -34,7 +34,7 @@ instruction to an agent (`injection.py`), and runs the agents from `agents.py` i
 | `review` | Requirements analyst | `review.md` | sections Summary, Findings, Open questions, Verdict; verdict `READY` or `NEEDS_CLARIFICATION` |
 | `tasks` | Task planner | `tasks.md` | section Tasks as a numbered list (or `None`) |
 | `test-model` | Test designer | `test-model.md` | Test model, Test cases (`### TC-n:` blocks), Coverage |
-| `autotests` | Test automation engineer | `autotests.md` + `autotests/tests/*.py` | Autotests; files must parse and use safe `tests/test_*.py` names |
+| `autotests` | Test automation engineer | `autotests.md` + `autotests/tests/*.py` | Autotests, Missing inputs; files must parse and use safe `tests/test_*.py` names; gaps are listed in `autotests/MISSING.md` |
 | `autotests-review` | Test automation reviewer | `autotests-review.md` | Summary, Issues, Traceability |
 | `report` | Conductor | `report.md` | Summary, Coverage, Risks, Next steps |
 
@@ -124,6 +124,6 @@ The gate checks each answer with a validator in `contracts.py`, so a malformed a
 | review | `- F-n [blocker\|major\|minor] (R-n) "quote": problem` per finding (or `None`), unique ids, `Q-n` questions, unique `Q-n`, a verdict whose first word is `READY` or `NEEDS_CLARIFICATION`, no `READY` next to a `[blocker]` |
 | tasks | one numbered line per task, each naming the finding (`F-n`) or question (`Q-n`) it resolves |
 | test-model | every case has Steps, Expected and Covers, unique ids, and `Coverage` lists `R-n: TC-a, TC-b` or `R-n: UNCOVERED` consistently with the cases in both directions (unknown ids and pairs missing from `Covers` are reported; at most 100 cases) |
-| autotests | allowed imports only, no `open`/`eval`/`exec`, no assertion that always passes, naming `test_tc_<n>_<slug>` that matches the file, a `Covers: R-n` docstring |
+| autotests | allowed imports only, no `open`/`eval`/`exec`, no assertion that always passes, naming `test_tc_<n>_<slug>` that matches the file, a `Covers: R-n` docstring, and a `## Missing inputs` section (`- <what> - <TC-n or all>` lines, or `none`) |
 | autotests-review | `[high\|medium\|low] TC-n` issues and `TC-n: covered\|partial\|missing - reason` lines |
 | report | `[high\|medium\|low]` risks and a numbered list of next steps |
