@@ -9,15 +9,15 @@
     "language"
   ],
   "stop_after": "review",
-  "requirements": "R-1: A user can reset the password by email.\nR-2: The reset link is valid for 1 hour.",
+  "requirements": "R-1: A user can reset the password by email. The user enters the email, receives a message with a reset link and, after following the link, enters a new password of 8 to 64 characters; from then on only the new password works. An unknown email gets the same neutral message as a known one.\nR-2: The reset link is valid for 1 hour; an expired link shows the message 'Link expired' and changes nothing.",
   "variants": [
     {
       "name": "typos",
-      "requirements": "R-1: A usre can reset teh pasword by emial.\nR-2: The resett link is vaild for 1 huor."
+      "requirements": "R-1: A usre can reset teh pasword by emial. The usre enters the emial, recieves a mesage with a resett link and, after folowing the link, enters a new pasword of 8 to 64 characters; from then on only the new pasword works. An unknown emial gets the same neutral mesage as a known one.\nR-2: The resett link is vaild for 1 huor; an expirred link shows the mesage 'Link expired' and changes nothing."
     },
     {
       "name": "mixed-language",
-      "requirements": "R-1: Пользователь может сбросить password по email.\nR-2: The reset link действует 1 hour."
+      "requirements": "R-1: Пользователь может сбросить password по email. Пользователь вводит email, получает письмо со ссылкой и, перейдя по ссылке, вводит новый password длиной от 8 до 64 символов; после этого работает только новый password. Неизвестный email получает то же нейтральное сообщение, что и известный.\nR-2: The reset link действует 1 hour; просроченная ссылка показывает сообщение 'Link expired' и ничего не меняет."
     }
   ],
   "relation": {
