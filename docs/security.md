@@ -23,7 +23,9 @@
     `*_SECRET`, `*_PASSWORD`, `*_KEY` in its environment (`ANTHROPIC_*` and `CLAUDE_*` are kept); a random delimiter around the data.
   The Claude CLI provider gets the same environment filter, and its system prompt (with the canary) goes in through a private
   temporary file, not through the command line that `ps` shows.
-- **Generated code is never executed here.** Autotests are only parsed and written to `runs/<ts>/autotests/`. The static filter
+- **The pipeline never executes generated code.** Autotests are only parsed and written to `runs/<ts>/autotests/`. The separate, opt-in
+  `req2test run-tests` runs them in a throwaway container: no network, read-only root, all capabilities dropped, unprivileged user, 256 MB, 1 CPU,
+  128 processes, a time limit, and a read-only copy of the files that passed the static filter again. Setting values are redacted from the stored output. The static filter
   (`autotests.py`) allows a short list of imports, refuses `open`, `exec`, `eval`, `compile`, `__import__`, `getattr`, `setattr`,
   `delattr`, `vars`, `type`, `dir`, `breakpoint`, `importlib`, `pytest.importorskip` and every dunder attribute except `__name__` and
   `__doc__`, and flags `assert <constant>` and `assert (a, b)`. It is a heuristic filter, not a sandbox: it can be bypassed by code
