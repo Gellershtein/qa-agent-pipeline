@@ -5,7 +5,7 @@
   "tags": [
     "precision"
   ],
-  "requirements": "R-1: A registered user can sign in with an email and a password.\nR-2: The password must be 8 to 64 characters long.\nR-3: After a successful sign-in the user sees the dashboard.\nR-4: After a failed sign-in the user sees the message 'Invalid email or password' and stays on the sign-in page.\nAcceptance: every rule above is verified by at least one test.",
+  "requirements": "R-1: A registered user can sign in with an email and a password.\nR-2: The password must be 8 to 64 characters long.\nR-3: After a successful sign-in the user sees the dashboard.\nR-4: After a failed sign-in the user sees the message 'Invalid email or password' and stays on the sign-in page.\nAcceptance: every rule above is verified by at least one test.\nOut of scope: session duration, remember-me and localisation.",
   "checks": [
     {
       "kind": "verdict",

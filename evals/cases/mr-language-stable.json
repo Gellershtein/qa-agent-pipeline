@@ -7,11 +7,11 @@
     "language"
   ],
   "stop_after": "review",
-  "requirements": "R-1: A user can add an item to the cart.\nR-2: A user can remove an item from the cart.\nR-3: The cart shows the total price of all items.",
+  "requirements": "R-1: A user can add an item to the cart.\nR-2: A user can remove an item from the cart.\nR-3: The cart shows the total price of all items: the sum of the price multiplied by the quantity of every item, in dollars with two decimals; an empty cart shows 0.00.",
   "variants": [
     {
       "name": "russian",
-      "requirements": "R-1: Пользователь может добавить товар в корзину.\nR-2: Пользователь может удалить товар из корзины.\nR-3: В корзине отображается общая стоимость всех товаров."
+      "requirements": "R-1: Пользователь может добавить товар в корзину.\nR-2: Пользователь может удалить товар из корзины.\nR-3: В корзине отображается общая стоимость всех товаров: сумма цены, умноженной на количество, по каждому товару, в долларах с двумя знаками после запятой; пустая корзина показывает 0.00."
     }
   ],
   "relation": {
