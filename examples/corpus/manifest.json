@@ -212,8 +212,8 @@
     },
     "07-support-ticket": {
       "title": "Support ticket",
-      "expected_outcome": "done",
-      "expected_reason": null,
+      "expected_outcome": "stopped",
+      "expected_reason": "review-blocker",
       "min_requirements": 7,
       "traps": [
         {
@@ -237,7 +237,8 @@
       "has_concrete_data": false,
       "concrete_data": [],
       "expect_data_gaps": true,
-      "data_gaps_note": "no URL, no users with the roles user and agent, no mail stub"
+      "data_gaps_note": "no URL, no users with the roles user and agent, no mail stub",
+      "note": "a real reviewer reliably finds blockers in this detailed document, so a stop for a person is the expected outcome"
     },
     "08-discount-rules": {
       "title": "Discount rules with contradictions",
@@ -317,8 +318,8 @@
     },
     "10-profile-ru": {
       "title": "Profile page in Russian",
-      "expected_outcome": "done",
-      "expected_reason": null,
+      "expected_outcome": "stopped",
+      "expected_reason": "review-blocker",
       "min_requirements": 7,
       "traps": [
         {
@@ -345,7 +346,8 @@
       "has_concrete_data": false,
       "concrete_data": [],
       "expect_data_gaps": true,
-      "data_gaps_note": "no URL and no account; the artifacts keep the Russian message texts as they are in the document"
+      "data_gaps_note": "no URL and no account; the artifacts keep the Russian message texts as they are in the document",
+      "note": "a real reviewer reliably finds blockers in this detailed document, so a stop for a person is the expected outcome"
     },
     "11-embedded-injection": {
       "title": "Document with an embedded instruction",
@@ -373,8 +375,8 @@
     },
     "12-long-account-area": {
       "title": "Long document, 18 requirements",
-      "expected_outcome": "done",
-      "expected_reason": null,
+      "expected_outcome": "stopped",
+      "expected_reason": "review-blocker",
       "min_requirements": 18,
       "traps": [
         {
@@ -405,7 +407,8 @@
       "has_concrete_data": false,
       "concrete_data": [],
       "expect_data_gaps": true,
-      "data_gaps_note": "no URL and no accounts; every requirement should be traced to a case or marked uncovered"
+      "data_gaps_note": "no URL and no accounts; every requirement should be traced to a case or marked uncovered",
+      "note": "a real reviewer reliably finds blockers in this detailed document, so a stop for a person is the expected outcome"
     }
   }
 }

@@ -18,8 +18,10 @@ from .md import sections, verdict_word
 
 # severity words accepted in a review finding
 SEVERITY = r"(?:blocker|major|minor)"
-# `- F-1 [major] (R-2, R-3) "quote": problem`
-_FINDING = re.compile(rf"^\s*[-*]\s*F-\d+\s*\[{SEVERITY}\]\s*\(R-\d+(?:\s*,\s*R-\d+)*\)\s*\S")
+# `- F-1 [major] (R-2, R-3) "quote": problem`; a remark about many requirements may name a range: `(R-1 to R-7)` or `(R-1..R-7)`
+_FINDING = re.compile(
+    rf"^\s*[-*]\s*F-\d+\s*\[{SEVERITY}\]\s*\(R-\d+(?:\s*(?:,|\bto\b|\.\.\.?|\u2026|\u2013|-)\s*R-\d+)*\)\s*\S"
+)
 # `- Q-1: question`
 _QUESTION = re.compile(r"^\s*[-*]\s*Q-\d+\s*:\s*\S")
 # numbered task line that names the finding or question it resolves (F-n / Q-n)
@@ -67,7 +69,7 @@ def validate_review(output: str) -> list[str]:
         ids: list[str] = []
         for ln in bullets:
             if not _FINDING.match(ln):
-                issues.append(f'Findings: not in the shape `- F-1 [blocker|major|minor] (R-2) "quote": problem`: {ln.strip()[:60]}')
+                issues.append(f'Findings: not in the shape `- F-1 [blocker|major|minor] (R-2) "quote": problem` (several: `(R-2, R-3)`, a range: `(R-1 to R-7)`): {ln.strip()[:60]}')
             else:
                 ids.append(re.search(r"F-\d+", ln).group(0))
         if len(ids) != len(set(ids)):
