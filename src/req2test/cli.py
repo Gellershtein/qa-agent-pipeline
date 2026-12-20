@@ -1,4 +1,4 @@
-"""Command line entry point (`req2test ...`): parses arguments and calls the pipeline, publish, eval, doctor, export and bot code.
+"""Command line entry point (`req2test ...`): parses arguments and calls the pipeline, publish, eval, corpus, doctor, export and bot code.
 
 It holds no flow logic of its own. Exit codes: 0 ok, 1 error or usage mistake, 2 the run stopped for a human decision.
 """
@@ -6,6 +6,7 @@ It holds no flow logic of its own. Exit codes: 0 ok, 1 error or usage mistake, 2
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -65,6 +66,14 @@ def main(argv: list[str] | None = None) -> int:
     ev.add_argument("--allow-self-judge", action="store_true", help="with --gate: accept a judge that is the same provider and model as the tested one")
     ev.add_argument("--keep", metavar="DIR", help="keep every run's raw artifacts under DIR/<provider>/<case id>/")
     ev.add_argument("--min-pass", type=float, default=0.0, help="exit with 1 if a provider's case pass rate is lower")
+
+    co = sub.add_parser("corpus", help="run the requirements corpus (examples/corpus) and compare each outcome with its manifest")
+    co.add_argument("--dir", default="examples/corpus", help="corpus folder with the documents and manifest.json")
+    co.add_argument("--provider", choices=PROVIDER_NAMES, default="fake", help="default: fake (offline, mechanics only)")
+    co.add_argument("--out", default="corpus-run", help="where the runs and corpus-report.md / corpus-report.json go (default: corpus-run)")
+    co.add_argument("--only", nargs="+", help="run only these document slugs, for example 04-catalog-api")
+    co.add_argument("--gate", action=argparse.BooleanOptionalAction, default=None,
+                    help="exit 1 when an outcome differs from the manifest (default: on for a real model, off for fake)")
 
     bot = sub.add_parser("bot", help="run the Telegram bot (requirements in, artifacts out)")
     bot.add_argument("--provider", choices=PROVIDER_NAMES, help="default: R2T_PROVIDER or claude")
@@ -159,6 +168,20 @@ def main(argv: list[str] | None = None) -> int:
         worst = min(metrics(rs)["case_pass_rate"] for rs in by_provider.values())
         gate_failed = gates is not None and not all(g.passed for g in gates.values())
         return 1 if worst < args.min_pass or gate_failed else 0
+
+    if args.cmd == "corpus":
+        from .corpus import exit_code, run_corpus
+
+        try:
+            data = run_corpus(Path(args.dir), args.provider, Path(args.out), args.only)
+        except (*_ERRORS, json.JSONDecodeError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print((Path(args.out) / "corpus-report.md").read_text(encoding="utf-8"))
+        if data["canned"]:
+            print("NOTE: the fake provider is canned; outcomes check the mechanics, not model quality.", file=sys.stderr)
+        print(f"Saved: {Path(args.out) / 'corpus-report.md'}, {Path(args.out) / 'corpus-report.json'}")
+        return exit_code(data, args.gate)
 
     if args.cmd == "bot":
         from .telegram_bot import Bot

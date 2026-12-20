@@ -50,6 +50,7 @@ A finished example is in [examples/sample-run](examples/sample-run).
 | `req2test run <file or confluence:page>` | run the pipeline; add `--publish [jira qase] [--apply]` (before or after the file) to publish after a clean run; `--on-injection stop` ends the run before any agent when the scan finds a high or critical injection (default `flag`, or `R2T_ON_INJECTION`) |
 | `req2test publish <run dir>` | publish a finished run to Jira and Qase; dry run unless `--apply`; `--again` repeats a finished target |
 | `req2test eval` | score the agents on the golden cases: `--repeats`, `--judge`, `--judge-votes`, `--gate`, `--min-pass` |
+| `req2test corpus` | run the 12 documents of `examples/corpus/` and compare each outcome with its manifest: `--provider`, `--out`, `--only`, `--gate` |
 | `req2test export` | write the agents and skills as Claude Code subagents and skills |
 | `req2test bot` | Telegram interface: requirements in, artifacts out |
 | `req2test providers` | list model backends |
@@ -151,6 +152,7 @@ Who does what, module by module: [docs/code-map.md](docs/code-map.md).
 | `src/req2test/providers/` | `LLMProvider` interface and backends |
 | `src/req2test/connectors/`, `publish.py` | Confluence, Jira, Qase; the publish guard and receipt |
 | `src/req2test/evals/`, `evals/cases/` | eval runner, checks, judge, report, golden cases |
+| `src/req2test/corpus.py`, `examples/corpus/` | the requirements corpus and its runner |
 | `src/req2test/export.py`, `doctor.py`, `telegram_bot.py` | export to Claude Code, setup check, Telegram interface |
 | `docs/`, `examples/`, `tests/` | documentation, sample requirements and run, offline test suite (`pytest -q`) |
 
