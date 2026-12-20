@@ -523,3 +523,13 @@ def test_eval_cli_warns_about_the_canned_provider(tmp_path, capsys):
     captured = capsys.readouterr()
     assert "CANNED PROVIDER" in captured.out
     assert "canned" in captured.err
+
+
+def test_metamorphic_verdict_compares_the_decisive_word_not_the_comment():
+    from req2test.evals.runner import _verdict
+
+    one = {"review": "## Verdict\nREADY: no blocker, gaps are minor\n"}
+    two = {"review": "## Verdict\nready - only major gaps remain\n"}
+    other = {"review": "## Verdict\nNEEDS_CLARIFICATION: F-1 is a blocker\n"}
+    assert _verdict(one) == _verdict(two) == "READY" and _verdict(other) == "NEEDS_CLARIFICATION"
+    assert _verdict({"review": "## Verdict\nmaybe\n"}) == ""

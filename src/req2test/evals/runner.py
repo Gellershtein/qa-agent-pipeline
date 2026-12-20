@@ -16,7 +16,7 @@ from pathlib import Path
 
 from ..connectors.errors import ApiError
 from ..gates import HumanEscalation
-from ..md import sections
+from ..md import sections, verdict_word
 from ..agents import AGENTS
 from ..pipeline import run_pipeline
 from ..providers import LLMProvider, LLMResponse, ProviderError
@@ -180,9 +180,9 @@ def _execute(
 
 
 def _verdict(artifacts: dict[str, str]) -> str:
-    """First line of the review's `Verdict` section, upper-cased; empty when there is none."""
-    body = sections(artifacts.get("review", "")).get("verdict", "")
-    return body.split("\n", 1)[0].strip().upper()
+    """The decisive word of the review's `Verdict` section (READY or NEEDS_CLARIFICATION); text after it is a comment.
+    Empty when there is no readable verdict."""
+    return verdict_word(sections(artifacts.get("review", "")).get("verdict", ""))
 
 
 def _relation_checks(relation: dict, runs: dict[str, tuple[str, dict[str, str]]]) -> list[CheckResult]:
