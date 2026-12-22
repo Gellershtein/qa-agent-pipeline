@@ -23,15 +23,22 @@ from urllib.parse import urlparse
 from .cleanup import keys_to_delete, read_receipt
 from .connectors.errors import ConfigError
 from .connectors.http import env, require_https
+from .connectors.qase import TAG
 from .publish import TARGETS
 
 FOLDER = "evidence"
 INDEX = "evidence.json"
 QASE_APP = "https://app.qase.io"
-PAGE_TIMEOUT = 30_000  # milliseconds to wait until the page shows the key of the item
+PAGE_TIMEOUT = 30_000  # milliseconds to wait until the page shows the item
 SETTLE = 1_500  # milliseconds for the rest of the page to appear after the key did
+# The page is that of the item: its key stands in the tab title or in the text as a whole word (PROJ-1 is not PROJ-10), and
+# the text has the mark that every published item carries. A sign-in page, a list or a deleted item has not both.
+SHOWS_ITEM = """([key, tag]) => {
+  const text = document.body ? document.body.innerText : "";
+  return new RegExp("(^|[^A-Za-z0-9-])" + key + "(?![0-9])").test(document.title + "\\n" + text) && text.includes(tag);
+}"""
 
-# Opens one address and writes a picture of it; `key` must be visible on the page. Returns the address the browser ended at.
+# Opens one address and writes a picture of it; the page must be that of `key`. Returns the address the browser ended at.
 Shot = Callable[[str, str, Path], str]
 
 
@@ -72,7 +79,7 @@ def _browser() -> Iterator:
     with sync_playwright() as pw:
         try:
             context = pw.chromium.launch_persistent_context(
-                str(profile), channel="chrome", headless=True, viewport={"width": 1440, "height": 1000}, accept_downloads=False,
+                str(profile), channel="chrome", headless=True, viewport={"width": 1440, "height": 1500}, accept_downloads=False,
                 ignore_default_args=["--use-mock-keychain", "--password-store=basic"],  # read the session Chrome saved at the sign-in
             )
         except Error as exc:
@@ -116,7 +123,7 @@ def browser_shots() -> Iterator[Shot]:
         def shot(url: str, key: str, path: Path) -> str:
             try:
                 page.goto(url, wait_until="domcontentloaded", timeout=PAGE_TIMEOUT)
-                page.get_by_text(key, exact=False).first.wait_for(state="visible", timeout=PAGE_TIMEOUT)
+                page.wait_for_function(SHOWS_ITEM, arg=[key, TAG], timeout=PAGE_TIMEOUT)
                 page.wait_for_timeout(SETTLE)
                 page.screenshot(path=str(path), full_page=True)
             except Error as exc:
