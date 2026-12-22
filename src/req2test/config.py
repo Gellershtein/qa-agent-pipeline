@@ -35,6 +35,8 @@ class Settings:
     openai_base_url: str = "http://localhost:11434/v1"
     openai_model: str = ""
     openai_api_key: str = ""
+    judge: str = ""
+    judge_model: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -48,4 +50,6 @@ class Settings:
             openai_base_url=e("R2T_OPENAI_BASE_URL", cls.openai_base_url),
             openai_model=e("R2T_OPENAI_MODEL", cls.openai_model),
             openai_api_key=e("R2T_OPENAI_API_KEY", cls.openai_api_key),
+            judge=e("R2T_JUDGE", cls.judge),
+            judge_model=e("R2T_JUDGE_MODEL", cls.judge_model),
         )

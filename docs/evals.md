@@ -90,6 +90,9 @@ The judge is asked one criterion at a time and must answer JSON:
 - `--judge-votes N` (odd, default 1) asks N times; the majority wins, a split is `UNDETERMINED`.
 - Use a different provider or model for the judge than for the system under test. If they are the same the report carries the warning
   `judge_same_as_sut`, and the gate fails when critical cases exist unless `--allow-self-judge` is passed.
+- `R2T_JUDGE` and `R2T_JUDGE_MODEL` (environment or `.env`) set the judge and its model, for example `claude` and `claude-opus-5-5`,
+  so one provider can serve both roles with two models. `--judge` and `--judge-model` override them for one run; with `--judge` the
+  variable `R2T_JUDGE_MODEL` is ignored. A judge model can be set for `claude` and `openai-compatible`.
 - The judge also runs on the variants of a metamorphic case.
 
 ## Running
