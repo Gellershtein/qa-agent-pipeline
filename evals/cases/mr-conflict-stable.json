@@ -30,8 +30,13 @@
     {
       "kind": "verdict",
       "value": "NEEDS_CLARIFICATION"
+    },
+    {
+      "kind": "count",
+      "what": "findings",
+      "min": 1
     }
   ],
-  "category": "contradiction",
+  "category": "metamorphic",
   "severity": "major"
 }

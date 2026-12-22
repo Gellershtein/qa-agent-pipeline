@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from req2test.agents import AGENTS, DATA_NOT_INSTRUCTIONS
 from req2test.pii import mask_pii
 from req2test.pipeline import run_pipeline
@@ -77,3 +79,44 @@ def test_snils_and_inn_need_a_valid_checksum():
     assert "[INN]" in out and "7707083893" not in out
     assert "1234567890" in out  # not near the word ИНН, and it fails the checksum anyway
     assert "123-456-789 00" in out  # fails the SNILS checksum
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Password: minimum 8 characters, key: id",
+        "Primary key: customer_id",
+        "Session: expires after 30 minutes",
+        "auth: mandatory",
+        "Password: 8-20 characters",
+        "Basic authentication is used for the admin panel",
+        "Test pass: all green",
+    ],
+)
+def test_ordinary_sentences_with_secret_like_words_stay_intact(text):
+    assert mask_pii(text) == (text, mask_pii(text)[1]) and mask_pii(text)[1].total == 0
+
+
+def _fake(*parts):
+    return "".join(parts)
+
+
+@pytest.mark.parametrize(
+    "text,secret",
+    [
+        (_fake("eyJhbGciOiJIUzI1NiJ9.", "eyJzdWIiOiIxMjM0NTY3ODkwIn0.", "SflKxwRJSMeKKF2QT4fwpMeJf36P"), "SflKxwRJSMeKKF2QT4"),
+        ("Authorization: Basic dXNlcjpwYXNzd29yZA==", "dXNlcjpwYXNz"),
+        ("Authorization: Bearer abcdefghijklmnop1234", "abcdefghijklmnop1234"),
+        (_fake("gl", "pat-", "abcdefghijklmnopqrstu"), "abcdefghijklmnopqrstu"),
+        ("pwd=Zx9Qw7", "Zx9Qw7"),
+        ("passwd: x9y8z7w6", "x9y8z7w6"),
+        ("aws_secret_access_key=wJalrXUtnFEMIK7MDENG", "wJalrXUtnFEMIK7MDENG"),
+        ("client_secret: abc123", "abc123"),
+        ("the password is hunter2hunter2", "hunter2hunter2"),
+        ('{"password": "Hunter2xyz"}', "Hunter2xyz"),
+    ],
+)
+def test_more_secret_formats_are_masked(text, secret):
+    out, report = mask_pii(text)
+    assert secret not in out and report.total >= 1
+    assert mask_pii(out)[0] == out

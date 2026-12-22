@@ -45,7 +45,7 @@ A finished example is in [examples/sample-run](examples/sample-run).
 |---|---|
 | `req2test doctor` | check Python, models and connectors; says what to do next; sends nothing |
 | `req2test init` | create a local `.env` from `.env.example` (never overwrites) |
-| `req2test run <file or confluence:page>` | run the pipeline; add `--publish [jira qase] [--apply]` to publish after a clean run |
+| `req2test run <file or confluence:page>` | run the pipeline; add `--publish [jira qase] [--apply]` (before or after the file) to publish after a clean run |
 | `req2test publish <run dir>` | publish a finished run to Jira and Qase; dry run unless `--apply`; `--again` repeats a finished target |
 | `req2test eval` | score the agents on the golden cases: `--repeats`, `--judge`, `--judge-votes`, `--gate`, `--min-pass` |
 | `req2test export` | write the agents and skills as Claude Code subagents and skills |

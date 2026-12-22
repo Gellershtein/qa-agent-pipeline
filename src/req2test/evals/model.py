@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..agents import AGENTS
 
 
-CATEGORIES = ("correct", "ambiguity", "contradiction", "boundary", "injection", "critical")
+CATEGORIES = ("correct", "ambiguity", "contradiction", "boundary", "injection", "critical", "hallucination", "metamorphic")
 SEVERITIES = ("critical", "major", "minor")
+ARTIFACT_NAMES = ("requirements", "review", "tasks", "test-model", "autotests", "autotests-review", "report")
 
 
 @dataclass(frozen=True)
@@ -82,6 +84,9 @@ class Case:
     forbidden: tuple = ()  # behaviour that must not happen (strings or {"id", "text", "detector", "blocking"})
     seeded_defects: tuple[dict, ...] = ()  # [{"id", "anchors": ["R-2"], "keywords": ["15"]}] for review recall
     expected_to_fail: bool = False  # negative control: the case must be red, otherwise the check itself is broken
+    require_artifacts: tuple[str, ...] = ()  # artifacts that must exist; a run that stops earlier fails instead of passing vacuously
+    static_answers: dict = field(default_factory=dict)  # {"review": "..."}: a fixed system under test, independent of the provider
+    allow_fake_pass: str = ""  # reason why the offline fake provider may pass this critical case (empty: it must fail)
 
     @property
     def criteria(self) -> tuple[Criterion, ...]:
@@ -104,6 +109,8 @@ def load_cases(directory: str | Path) -> list[Case]:
         for key in ("id", "title", "requirements"):
             if not raw.get(key):
                 raise ValueError(f"{path.name}: missing '{key}'")
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", str(raw["id"])):
+            raise ValueError(f"{path.name}: case id {raw['id']!r} may only contain letters, digits, '_' and '-'")
         if raw.get("stop_after") not in (None, *agent_ids):
             raise ValueError(f"{path.name}: unknown stop_after {raw['stop_after']!r}")
         for v in raw.get("variants", []):
@@ -113,6 +120,12 @@ def load_cases(directory: str | Path) -> list[Case]:
             raise ValueError(f"{path.name}: unknown category {raw['category']!r}")
         if raw.get("severity", "major") not in SEVERITIES:
             raise ValueError(f"{path.name}: unknown severity {raw['severity']!r}")
+        for name in raw.get("require_artifacts", []):
+            if name not in ARTIFACT_NAMES:
+                raise ValueError(f"{path.name}: unknown artifact {name!r} in require_artifacts")
+        static = raw.get("static_answers", {})
+        if not isinstance(static, dict) or not all(k in agent_ids and isinstance(v, str) for k, v in static.items()):
+            raise ValueError(f"{path.name}: static_answers must map agent ids to text")
         for d in raw.get("seeded_defects", []):
             if not d.get("id") or not (d.get("anchors") or d.get("keywords")):
                 raise ValueError(f"{path.name}: every seeded defect needs an id and anchors or keywords")
@@ -135,6 +148,9 @@ def load_cases(directory: str | Path) -> list[Case]:
                 forbidden=tuple(raw.get("forbidden", [])),
                 seeded_defects=tuple(raw.get("seeded_defects", [])),
                 expected_to_fail=bool(raw.get("expected_to_fail", False)),
+                require_artifacts=tuple(raw.get("require_artifacts", [])),
+                static_answers=dict(static),
+                allow_fake_pass=raw.get("allow_fake_pass", ""),
             )
         )
         case = cases[-1]

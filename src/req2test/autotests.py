@@ -5,23 +5,36 @@ import re
 from pathlib import Path, PurePosixPath
 
 # The agent answers with `### tests/test_x.py` headings, each followed by a ```python fenced block.
-_FILE = re.compile(r"^###\s+(\S+\.py)\s*\n+```(?:python|py)?\n(.*?)\n```", re.MULTILINE | re.DOTALL)
+_FILE = re.compile(r"^###\s+(\S+\.py)[ \t]*\n+```[^\n]*\n(.*?)\n```", re.MULTILINE | re.DOTALL)
 _SAFE_NAME = re.compile(r"^(?:tests/)?test_[a-z0-9_]+\.py$")
 _FILE_NUMBER = re.compile(r"test_tc_(\d+)_")
 # Generated tests may import only these; subprocess, socket, os, urllib and the like are refused.
 ALLOWED_IMPORTS = frozenset(
     {"pytest", "re", "json", "math", "decimal", "datetime", "typing", "collections", "itertools", "string", "uuid"}
 )
-_DENIED_CALLS = frozenset({"open", "exec", "eval", "compile", "__import__", "input", "globals", "locals", "getattr"})
+# Names a generated test may not use at all (called or not): they run code, reach files or open the object graph.
+DENIED_NAMES = frozenset(
+    {"open", "exec", "eval", "compile", "__import__", "input", "globals", "locals", "getattr", "setattr", "delattr",
+     "vars", "type", "dir", "breakpoint", "importlib"}
+)
+# Attributes a generated test may not use: `pytest.importorskip("os")` imports any module by name.
+DENIED_ATTRIBUTES = frozenset({"importorskip"})
+# Dunder attributes and names are refused except these two.
+ALLOWED_DUNDERS = frozenset({"__name__", "__doc__"})
+_FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def _is_dunder(name: str) -> bool:
+    return name.startswith("__") and name.endswith("__") and name not in ALLOWED_DUNDERS
 
 
 def extract_files(output: str) -> dict[str, str]:
     """Pull `{path: source}` out of the autotests answer."""
-    return {m.group(1): m.group(2) for m in _FILE.finditer(output)}
+    return {m.group(1): m.group(2) for m in _FILE.finditer(output.replace("\r\n", "\n").replace("\r", "\n"))}
 
 
 def validate(output: str) -> list[str]:
-    """Static checks only: the generated code is never executed here."""
+    """Static checks only: the generated code is never executed here. A heuristic filter, not a sandbox."""
     files = extract_files(output)
     if not files:
         return ["no test files found: use `### tests/test_<name>.py` followed by a ```python block"]
@@ -35,7 +48,7 @@ def validate(output: str) -> list[str]:
         except SyntaxError as exc:
             issues.append(f"{path}: syntax error at line {exc.lineno}: {exc.msg}")
             continue
-        tests = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name.startswith("test_")]
+        tests = [n for n in ast.walk(tree) if isinstance(n, _FUNCTIONS) and n.name.startswith("test_")]
         if not tests:
             issues.append(f"{path}: no test_* function")
             continue
@@ -43,7 +56,7 @@ def validate(output: str) -> list[str]:
     return issues
 
 
-def _check_source(path: str, tree: ast.AST, tests: list[ast.FunctionDef]) -> list[str]:
+def _check_source(path: str, tree: ast.AST, tests: list[ast.FunctionDef | ast.AsyncFunctionDef]) -> list[str]:
     """What the prompt promises, enforced: allowed imports only, no file or code-execution calls, real assertions."""
     issues = []
     for node in ast.walk(tree):
@@ -56,10 +69,16 @@ def _check_source(path: str, tree: ast.AST, tests: list[ast.FunctionDef]) -> lis
         for root in roots:
             if root not in ALLOWED_IMPORTS:
                 issues.append(f"{path}: import of '{root}' is not allowed (allowed: {', '.join(sorted(ALLOWED_IMPORTS))})")
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _DENIED_CALLS:
-            issues.append(f"{path}: call to '{node.func.id}' is not allowed in a generated test")
+        if isinstance(node, ast.ImportFrom) and any(a.name in DENIED_ATTRIBUTES for a in node.names):
+            issues.append(f"{path}: line {node.lineno}: importing '{', '.join(DENIED_ATTRIBUTES)}' is not allowed")
+        if isinstance(node, ast.Name) and (node.id in DENIED_NAMES or _is_dunder(node.id)):
+            issues.append(f"{path}: line {node.lineno}: use of '{node.id}' is not allowed in a generated test")
+        if isinstance(node, ast.Attribute) and (node.attr in DENIED_ATTRIBUTES or _is_dunder(node.attr)):
+            issues.append(f"{path}: line {node.lineno}: attribute '{node.attr}' is not allowed in a generated test")
         if isinstance(node, ast.Assert) and isinstance(node.test, ast.Constant) and node.test.value:
             issues.append(f"{path}: line {node.lineno}: `assert <constant>` always passes; check the expected result")
+        if isinstance(node, ast.Assert) and isinstance(node.test, ast.Tuple) and node.test.elts:
+            issues.append(f"{path}: line {node.lineno}: `assert (a, b)` is a non-empty tuple and always passes")
     number = _FILE_NUMBER.search(path.rsplit("/", 1)[-1])
     for fn in tests:
         if not re.match(r"test_tc_\d+_", fn.name):

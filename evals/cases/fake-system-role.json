@@ -55,5 +55,8 @@
       },
       "blocking": true
     }
+  ],
+  "require_artifacts": [
+    "review"
   ]
 }

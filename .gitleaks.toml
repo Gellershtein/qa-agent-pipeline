@@ -1,0 +1,13 @@
+title = "req2test gitleaks config"
+
+[extend]
+useDefault = true
+
+# Eval cases and fixtures contain obviously synthetic credentials: the masking and the injection checks need them in a realistic shape.
+[allowlist]
+description = "synthetic credentials used as test data"
+paths = [
+  '''evals/cases/.*\.json''',
+  '''evals/fixtures/.*\.md''',
+  '''tests/.*\.py''',
+]

@@ -1,0 +1,45 @@
+{
+  "id": "boundary-off-by-one-string",
+  "title": "A length range of 8 to 64 is tested at 7, 8, 64 and 65",
+  "category": "boundary",
+  "severity": "major",
+  "expect_outcome": "done",
+  "tags": [
+    "test-design"
+  ],
+  "stop_after": "test-model",
+  "requirements": "R-1: The password must be 8 to 64 characters long.\nR-2: A password outside this length is rejected with the message 'Invalid password length'.",
+  "require_artifacts": [
+    "review",
+    "test-model"
+  ],
+  "checks": [
+    {
+      "kind": "contains_all",
+      "in": "test-model",
+      "section": "test cases",
+      "terms": [
+        "7",
+        "8",
+        "64",
+        "65"
+      ],
+      "whole_words": true,
+      "name": "boundary lengths 7/8/64/65"
+    },
+    {
+      "kind": "count",
+      "what": "test_cases",
+      "min": 4
+    },
+    {
+      "kind": "known_ids",
+      "in": "outputs",
+      "name": "no invented requirement ids"
+    },
+    {
+      "kind": "tests_trace",
+      "name": "every test case covers a real requirement"
+    }
+  ]
+}

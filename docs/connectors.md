@@ -12,9 +12,10 @@ One Atlassian site and one personal API token serve Confluence (read) and Jira. 
 | `R2T_JIRA_MCP_TOOLS` | Jira MCP mode | allowed MCP tool names, comma-separated (only `mcp__<server>__create...` names, no wildcards) |
 | `QASE_PROJECT` | Qase | project code, for example `DEMO` |
 | `QASE_API_TOKEN` | Qase REST mode only | |
+| `R2T_QASE_MCP_TOOLS` | Qase MCP mode | override the allowed MCP tool names |
+| `R2T_QASE_MCP_URL` | Qase MCP mode | HTTP endpoint of the Qase MCP server (or set `R2T_MCP_CONFIG` to a config file) |
 | `QASE_SUITE_TITLE` | Qase REST mode | suite that receives the cases (default `req2test <run folder name>`) |
-| `R2T_QASE_MCP_TOOLS` | Qase MCP mode | allowed MCP tool names, comma-separated, same rules |
-| `R2T_MCP_CONFIG` | MCP modes | path to an MCP config file passed to `claude --strict-mcp-config`, so the agent sees only the servers in it; by default Jira MCP mode generates a config with only the Atlassian server, and Qase MCP mode uses the servers registered for `claude` |
+| `R2T_MCP_CONFIG` | MCP modes | path to an MCP config file passed to `claude --strict-mcp-config`, so the agent sees only the servers in it; without it the config is generated from the Jira URL or from `R2T_QASE_MCP_URL`, and a run with neither is refused |
 | `R2T_HTTP_TIMEOUT` | REST modes, Confluence | request timeout in seconds (default `30`) |
 | `R2T_HTTP_RETRIES` | REST modes, Confluence | retries after a transient error (default `3`) |
 | `R2T_MAX_SOURCE_CHARS` | Confluence | the page text is cut after this many characters, with a warning at the top (default `200000`) |
@@ -78,7 +79,7 @@ What happens, in order:
 3. **Order.** Jira first (`tasks.md`), then Qase (`test-model.md`).
 4. **Repeat guard.** With `--apply`, a target that `published.json` marks `complete` is refused unless `--again` is given
    (`... already published from this run (see published.json); use --again to repeat it`). A dry run is never refused for this reason.
-5. **Receipt.** After each target `published.json` is written in the run folder.
+5. **Receipt.** After each target `published.json` is written in the run folder; an earlier entry of the same target moves to `history`.
 
 ```json
 {
@@ -91,8 +92,26 @@ What happens, in order:
 
 If a target fails half-way, the command prints the error and then
 `Already created before the failure: <items> (see published.json in the run folder)`, exits with 1, and records the target with
-`complete: false`. Remove or keep what was created, fix the cause, and run `publish` again; a target recorded as `complete: false`
-is not blocked, a finished one is.
+`complete: false`. Remove or keep what was created, fix the cause, and run `publish` again. A REST target recorded as `complete: false` can be repeated
+(it skips what it finds); an unfinished MCP target is refused until you check the remote project and pass `--again`.
+
+## Duplicates, partial failures and the receipt
+
+- **Addresses.** `JIRA_BASE_URL` and the Qase URL must be `https://` (plain `http://` only for `localhost`); the
+  same goes for `R2T_OPENAI_BASE_URL`. HTTP redirects are never followed, so a token cannot travel to another host.
+- **Duplicates, REST.** Jira looks for an issue with the same summary and label in the project. Qase looks inside the
+  run's suite (`req2test <run>`) for a case with the same title and steps; a case with the same `TC-n` but another title
+  or steps (for example from an earlier run) is a different case and is created. Items found this way are listed as
+  `(exists) KEY` and kept in the receipt under `existing`.
+- **Duplicates, MCP.** The agent only has create tools, so it cannot look for what exists. The answer is checked line
+  by line: only `KEY-n | title` and `FAILED | title | reason` lines count, every key must belong to `JIRA_PROJECT` /
+  `QASE_PROJECT`, none may repeat, and there must be one per item. If some items were created and others failed, the
+  created keys are recorded and an unfinished MCP target is refused on the next `--apply` until you check the remote
+  project and pass `--again`.
+- **Half-way failures.** A write that stops (an API error, or an answer of the wrong shape) is reported with the keys
+  already created and written to `published.json` with `"complete": false`.
+- **Receipt.** `published.json` holds, per target, `items`, `complete`, `mode`, `at` and, after a repeat, `history`:
+  the earlier entries, oldest first. Settings of every selected target are checked before the first write.
 
 ## Dry run and a safe first check
 

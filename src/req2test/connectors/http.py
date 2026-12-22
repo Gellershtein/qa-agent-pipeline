@@ -58,6 +58,7 @@ def http_retries() -> int:
 _AUTH_HEADER = re.compile(r"(?i)(authorization['\"]?\s*[:=]\s*['\"]?)(?:(?:basic|bearer|token)\s+)?[A-Za-z0-9+/=._~-]{6,}")
 _SCHEME = re.compile(r"(?i)\b(basic|bearer)\s+[A-Za-z0-9+/=._~-]{6,}")
 _KEYED = re.compile(r"(?i)(['\"]?(?:token|api[_-]?key|password|secret)['\"]?\s*[:=]\s*['\"]?)[^\s'\",;&}]{4,}")
+_BOT_URL = re.compile(r"(?i)(/(?:file/)?bot)\d{5,}:[A-Za-z0-9_-]{8,}")
 _QUERY = re.compile(r"(?i)([?&](?:token|api[_-]?key|access_token)=)[^&\s]+")
 
 
@@ -66,6 +67,7 @@ def redact(text: str, secrets: tuple[str, ...] = ()) -> str:
     for secret in secrets:
         if secret and len(secret) >= 4:
             text = text.replace(secret, "***")
+    text = _BOT_URL.sub(lambda m: m.group(1) + "***", text)
     text = _AUTH_HEADER.sub(lambda m: m.group(1) + "***", text)
     text = _SCHEME.sub(lambda m: m.group(1) + " ***", text)
     text = _KEYED.sub(lambda m: m.group(1) + "***", text)
@@ -81,10 +83,39 @@ def _ssl_context() -> ssl.SSLContext:
         return ssl.create_default_context()
 
 
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: urllib would resend the Authorization header to the new host and turn a POST into a GET."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        raise ApiError(
+            f"the server redirected to {_host_of(newurl) or 'another address'} (HTTP {code}); redirects are not followed",
+            code,
+            "Check the base URL: use the exact address of the service",
+        )
+
+
+def _host_of(url: str) -> str:
+    return (urllib.parse.urlsplit(url).hostname or "").lower()
+
+
+_LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def require_https(url: str, what: str) -> str:
+    """The URL without a trailing slash; it must be https (plain http only for a loopback host) and have a host."""
+    url = url.strip().rstrip("/")
+    parts = urllib.parse.urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if not host or not (parts.scheme == "https" or (parts.scheme == "http" and host in _LOOPBACK)):
+        raise ConfigError(f"{what} must start with https:// (http:// is allowed only for localhost)")
+    return url
+
+
 def urllib_transport(method: str, url: str, headers: dict[str, str], body: bytes | None) -> tuple:
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    opener = urllib.request.build_opener(_RefuseRedirects, urllib.request.HTTPSHandler(context=_ssl_context()))
     try:
-        with urllib.request.urlopen(req, timeout=http_timeout(), context=_ssl_context()) as resp:
+        with opener.open(req, timeout=http_timeout()) as resp:
             return resp.status, resp.read(), dict(resp.headers.items())
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read(), dict(exc.headers.items()) if exc.headers else {}

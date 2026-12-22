@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from ..injection import check_item_count
 from ..providers.base import ProviderError
-from .agent import AgentRunner, claude_runner, created_ids, data_block
+from .agent import AgentRunner, claude_runner, data_block, read_report
 from .base import TaskTracker
 from .errors import ApiError
 from .http import env
@@ -57,7 +57,4 @@ class JiraMcpTracker(TaskTracker):
             answer = self.runner(self.last_prompt)
         except ProviderError as exc:
             raise ApiError(f"Jira MCP agent failed: {exc}") from exc
-        keys = created_ids(answer)
-        if len(keys) != len(tasks):
-            raise ApiError(f"expected {len(tasks)} created issues, the agent reported {len(keys)}:\n{answer[:500]}")
-        return keys
+        return read_report(answer, self.project_key, [t.title for t in tasks], "issues")
