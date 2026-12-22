@@ -12,6 +12,7 @@ Settings come from the environment or a local `.env` (see `.env.example`); real 
 | `openai-compatible` | a server with `/v1/chat/completions` | `R2T_OPENAI_BASE_URL`, `R2T_OPENAI_MODEL` (required), `R2T_OPENAI_API_KEY` |
 
 `R2T_CLAUDE_MODEL` also selects the model of the publishing agents in MCP mode (default `claude-sonnet-5-5`).
+`R2T_JUDGE` and `R2T_JUDGE_MODEL` choose the judge of `req2test eval`, see [evals](evals.md).
 
 Check what is set up with `req2test doctor`: it lists Python, the providers and connectors it can find, says what to do next, and sends
 nothing. `req2test init` creates a local `.env` from `.env.example` (read-only for you, never overwrites). Both are described in
