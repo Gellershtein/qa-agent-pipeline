@@ -60,13 +60,32 @@ Exit codes: `0` done, `1` error, `2` stopped for a person. Exit code 2 is a norm
 
 - **Gates, not trust.** The structure of every answer is checked (sections, id shapes, severities, coverage of requirements by cases);
   a failure is retried once with feedback, then escalated.
-- **Safe by default.** Personal data and secrets are masked before any model call; text in documents is data, never instructions, and an
-  injection scan flags what looks like a command; generated tests are never executed; publishing is a dry run until `--apply`.
+- **Defensive by default.** Personal data and secrets are masked before any model call (heuristically, not guaranteed). Text in documents is
+  treated as data: the prompts say so, and an injection scan flags what looks like a command, writes the flags to `injection-report.json`
+  and `run.json`, and adds a note to every agent's context. The scan is a tripwire: it does not remove text and does not stop a run by itself.
+  Generated tests are never executed; publishing is a dry run until `--apply`. Details and limits: [docs/security.md](docs/security.md).
 - **Publish guard.** `run.json` records the status and a SHA-256 of every artifact. `publish` refuses a run that did not finish, whose review
   has a blocker, or whose files were changed afterwards. Each target leaves a receipt in `published.json`.
 - **Measured.** `req2test eval` runs the agents on cases with known problems and reports pass rate with a confidence interval, with an
   optional LLM-as-a-Judge that must quote its evidence.
 - **Provider-agnostic.** Claude (CLI or API), Codex, any OpenAI-compatible server (Ollama, LM Studio, vLLM). No runtime dependencies in the core.
+  See also [runtime neutrality](#runtime-neutrality).
+
+## Skills and the orchestrator
+
+- **Skills** are Markdown files in `src/req2test/skills/<name>/SKILL.md`. They are not a plugin system and nothing loads them on demand:
+  `defs.py` appends the skill body to the agent's role text, and the result is sent as the system prompt of that agent's model call.
+- **The orchestrator is deterministic code**, not a model: `pipeline.py` fixes the order of the steps, applies the gates, stops for a person,
+  and writes the artifacts and the hashes in `run.json`. The `orchestration` skill describes this behaviour; it is not sent to a model.
+- **In the Claude Code export** the orchestrator is different: `req2test export` generates an LLM orchestrator subagent that follows the same
+  flow by reading the contracts. The strict gates of the Python pipeline do not run there ([docs/runtimes.md](docs/runtimes.md)).
+
+## Runtime neutrality
+
+The core is not tied to one agent runtime. It talks to models through the `LLMProvider` interface; the backends in the code are Claude (CLI or API),
+Codex, any OpenAI-compatible server (this covers Ollama, LM Studio and vLLM) and the offline `fake` provider. For Claude Code there is a
+generated export. For any other agent runtime there is no exporter: the role files and skills are plain Markdown and can be copied and adapted
+by hand. See [docs/runtimes.md](docs/runtimes.md).
 
 ## Real models and connectors
 
@@ -90,7 +109,7 @@ The golden dataset in `evals/cases/` covers correct requirements, ambiguity, con
 hallucinated ids, critical severity and metamorphic rewrites. Each case lists the behaviour that is expected and the behaviour that is forbidden.
 
 ```bash
-req2test eval --provider fake                                      # offline, shows the machinery
+req2test eval --provider fake                                      # offline, shows the machinery (not a quality result)
 req2test eval --provider claude codex --repeats 5 --judge claude --gate --min-pass 0.8
 ```
 

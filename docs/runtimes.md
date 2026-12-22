@@ -26,3 +26,18 @@ Notes:
   Change the definitions in the project and export again; do not edit the exported files.
 - Inside Claude Code the gates of the Python pipeline do not run: the orchestrator checks the contracts by reading them.
   For the strict checks (formats, validators, hashes in `run.json`) use `req2test run`.
+
+## Runtime neutrality
+
+The Python core does not depend on one agent runtime. Models are reached through the `LLMProvider` interface (`src/req2test/providers/`):
+Claude (CLI or API), Codex, any OpenAI-compatible server such as Ollama, LM Studio or vLLM, and the offline `fake` provider (see
+[providers](providers.md)). The only exporter is the one for Claude Code. For any other agent runtime the role files in `agent_defs/` and the
+skills in `skills/` are plain Markdown with a small frontmatter: copy them and adapt the frontmatter and the tool permissions by hand.
+
+## Who orchestrates
+
+- In `req2test run` the orchestrator is code (`pipeline.py`): fixed order, deterministic gates, stops, hashes in `run.json`. Skills are appended
+  to the agent's role text and sent as its system prompt; the `orchestration` skill documents the behaviour and is not sent to a model.
+- In the Claude Code export the orchestrator is a model: an `orchestrator` subagent that calls the other subagents and checks their answers
+  against the contracts by reading them.
+- The injection scan flags suspicious text and records it in `run.json`; by itself it does not stop a run. See [security](security.md).

@@ -502,3 +502,24 @@ def test_undetermined_share_counts_errors_and_undetermined_answers():
     err_only = result("c")
     err_only.judged = [JudgeResult("c", "FAIL", error=True)]  # an error counts even when the verdict field says FAIL
     assert undetermined_share([err_only]) == (1, 1)
+
+
+def test_canned_provider_report_has_a_banner(tmp_path):
+    """A report on the fake provider says it is not a quality result; a report on another provider does not."""
+    cases = [CASES["login-clear-ready"]] if "login-clear-ready" in CASES else list(CASES.values())[:1]
+    from req2test.evals import run_suite
+
+    by_provider, meta = run_suite(cases, {"fake": FakeProvider()}, FakeProvider(), None, 1, 1, "")
+    text = markdown(by_provider, meta)
+    assert text.startswith("> **CANNED PROVIDER: NOT A QUALITY RESULT.**")
+    assert "judge is the canned provider" in text
+    by_provider, meta = run_suite(cases, {"sut": Sut()}, None, None, 1, 1, "")
+    assert "CANNED PROVIDER" not in markdown(by_provider, meta)
+
+
+def test_eval_cli_warns_about_the_canned_provider(tmp_path, capsys):
+    """`req2test eval --provider fake` prints the banner and a note on stderr."""
+    main(["eval", "--provider", "fake", "--only", next(iter(CASES)), "--out", str(tmp_path)])
+    captured = capsys.readouterr()
+    assert "CANNED PROVIDER" in captured.out
+    assert "canned" in captured.err
