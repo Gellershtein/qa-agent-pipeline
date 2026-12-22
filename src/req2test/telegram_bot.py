@@ -3,6 +3,7 @@
 It adds no analysis of its own; it calls `run_pipeline` in a background thread and follows it through a `RunControl`.
 Only chats on the allow-list are served, so a stranger cannot spend the owner's model quota, and masking happens inside
 the pipeline before any model call. A button can repeat a step or cancel a run, never skip a gate or a blocker.
+With TELEGRAM_PUBLISH=on a button also publishes the tasks to Jira and the cases to Qase as soon as their step is done.
 Started from the CLI; the HTTP transport is injectable for tests. The texts for people are in Russian."""
 
 from __future__ import annotations
@@ -23,12 +24,14 @@ from .agents import AGENTS, AgentSpec
 from .connectors.errors import ApiError, ConfigError
 from .connectors.http import Transport, env, http_timeout, redact, urllib_transport
 from .contracts import missing_inputs
+from .evidence import capture, capture_list, signed_in
 from .gates import HumanEscalation
 from .injection import LEAK_MARK, policy_from_env
 from .md import sections
 from .pii import mask_pii
 from .pipeline import InjectionStop, NotRequirements, RunCancelled, RunControl, RunResult, run_pipeline
 from .providers import LLMProvider, ProviderError
+from .publish import publish_run
 from .telegram_api import TelegramApi
 
 MAX_UPLOAD = 200_000  # bytes of requirements text we accept, checked on the reported size and on the downloaded bytes
@@ -47,16 +50,38 @@ COMMANDS = (
     ("cancel", "Отменить прогон"),
     ("help", "Как пользоваться"),
 )
+# Shown by Telegram in an empty chat (at most 512 characters) and in the profile of the bot (at most 120).
+ABOUT = (
+    "Помощник тестировщика: из требований к сайту, приложению или API делает готовый набор для тестирования.\n\n"
+    "Проверит требования и найдёт пробелы, составит задачи, тест-кейсы и автотесты, в конце пришлёт отчёт.\n\n"
+    "Нажмите «Старт», чтобы начать."
+)
+ABOUT_SHORT = "Из требований к программе: ревью, задачи, тест-кейсы, автотесты и отчёт."
+WELCOME = (
+    "👋 Привет! Я помощник тестировщика: превращаю требования в готовый набор для тестирования.\n\n"
+    "Зачем это нужно: пробелы и противоречия в требованиях видны до разработки, а тест-кейсы не приходится писать с нуля.\n\n"
+    "Что вы получите:\n"
+    "🔍 ревью требований с вопросами\n"
+    "📋 задачи по найденным замечаниям\n"
+    "🧪 тест-кейсы со связью с требованиями\n"
+    "🤖 заготовки автотестов на pytest и их ревью\n"
+    "📊 отчёт о покрытии\n\n"
+    "{publish}\n\n"
+    "📤 Чтобы начать, пришлите требования сообщением или файлом .md / .txt. Нет своих под рукой? Возьмите пример.\n\n"
+    "Подробнее: /help"
+)
 HELP = (
     "Пришлите требования сообщением или файлом .md / .txt (до 200 КБ). Можно частями: файл, пояснение, адрес сайта. "
     "Я соберу их в один документ.\n\n"
     "Я проверю их, составлю задачи, тест-модель с тест-кейсами, автотесты и отчёт. Файлы присылаю после каждого шага.\n"
     "Если в требованиях есть блокер, остановлюсь и задам вопросы.\n\n"
     "Сайт я не открываю: его адрес попадёт в тест-кейсы и автотесты.\n"
-    "Персональные данные и секреты маскируются до обращения к модели. Автотесты не запускаются, "
-    "в Jira и Qase ничего не публикуется.\n\n"
+    "Персональные данные и секреты маскируются до обращения к модели. Автотесты не запускаются.\n"
+    "{publish}\n\n"
     "/example - пример требований\n/status - как идёт прогон\n/cancel - отменить прогон"
 )
+PUBLISH_OFF = "В Jira и Qase ничего не публикуется."
+PUBLISH_ON = "В Jira и Qase задачи и кейсы попадают только по вашей кнопке, снимок списка пришлю сразу."
 SEND_GUIDE = "Пришлите требования текстом (от 20 символов) или файлом .md / .txt до 200 КБ."
 REFUSAL = (
     "Не принято. Я работаю только с требованиями к программам: сайту, приложению, API. "
@@ -78,6 +103,11 @@ STEP_NAMES = {
     "autotests": "Автотесты",
     "autotests-review": "Ревью автотестов",
     "report": "Отчёт",
+}
+# Step after which something can be published: (target, name in the list of steps, button, caption of the picture).
+PUBLISH_STEPS = {
+    "tasks": ("jira", "Задачи в Jira", "📌 Завести задачи в Jira", "Задачи в Jira"),
+    "test-model": ("qase", "Кейсы в Qase", "📌 Завести кейсы в Qase", "Кейсы в Qase"),
 }
 _URL = re.compile(r"https?://\S+")
 MARKS = {"wait": "▫️", "run": "⏳", "done": "✅", "failed": "⚠️"}
@@ -111,6 +141,7 @@ class Session:
     menu_id: int | None = None  # the message with the start buttons; there is only one at a time
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
     by_step: bool = False  # wait for a button after every step
+    publish: bool = False  # create the tasks and cases without asking at each of them
     thread: threading.Thread | None = None  # set when the run has started
     cancelled: threading.Event = field(default_factory=threading.Event)
     waiting: str = ""  # token of the question that is open now; a button with another token is out of date
@@ -129,7 +160,13 @@ class Session:
 
     def progress(self) -> str:
         """The list of steps with their state."""
-        return "Прогон\n\n" + "\n".join(f"{MARKS[self.marks[a.id]]} {step_name(a)}" for a in AGENTS)
+        lines = []
+        for a in AGENTS:
+            lines.append(f"{MARKS[self.marks[a.id]]} {step_name(a)}")
+            target, name, *_ = PUBLISH_STEPS.get(a.id, ("", ""))
+            if target and (self.publish or target in self.marks):
+                lines.append(f"{MARKS[self.marks.get(target, 'wait')]} {name}")
+        return "Прогон\n\n" + "\n".join(lines)
 
 
 class RateLimit:
@@ -166,6 +203,14 @@ def _limit_from_env() -> int:
         raise ConfigError("TELEGRAM_MAX_PER_MINUTE must be a whole number, 1 or more") from None
 
 
+def _publish_from_env() -> bool:
+    """TELEGRAM_PUBLISH: `on` or `off` (default). Raises ConfigError for anything else."""
+    value = os.environ.get("TELEGRAM_PUBLISH", "").strip().lower() or "off"
+    if value not in ("on", "off"):
+        raise ConfigError("TELEGRAM_PUBLISH must be on or off")
+    return value == "on"
+
+
 class ChatControl(RunControl):
     """Connects a pipeline run with its chat: progress, files after each step, and the buttons. Runs in the run's thread."""
 
@@ -190,12 +235,20 @@ class ChatControl(RunControl):
         self.bot.send_step(self.session.chat_id, spec, path)
         self._check_cancelled(spec)
         following = AGENTS[AGENTS.index(spec) + 1:]
-        if not self.session.by_step or not following:
-            return False
-        return self._ask(
-            spec, f"Готово: {step_name(spec)}. Дальше: {step_name(following[0])}.",
-            [("▶️ Дальше", "next"), ("⏩ Всё до конца", "rest"), ("🔁 Повторить шаг", "retry")],
-        ) == "retry"
+        can_publish = self.bot.publish and spec.id in PUBLISH_STEPS
+        decision = ""
+        if self.session.by_step and following:
+            choices = [("▶️ Дальше", "next"), ("⏩ Всё до конца", "rest"), ("🔁 Повторить шаг", "retry")]
+            if can_publish:
+                choices.insert(0, (PUBLISH_STEPS[spec.id][2], "publish"))
+            decision = self._ask(spec, f"Готово: {step_name(spec)}. Дальше: {step_name(following[0])}.", choices)
+            if decision == "retry":
+                return True
+        if can_publish and (self.session.publish or decision == "publish"):
+            self.bot.publish_step(self.session, spec, path.parent)
+        if spec.id == list(PUBLISH_STEPS)[-1]:  # both lists are done: the single items can wait for nobody
+            self.bot.start_details(self.session, path.parent)
+        return False
 
     def step_failed(self, spec: AgentSpec, error: Exception) -> bool:
         """Offer to repeat a step after a model failure or an answer that the gate refused twice."""
@@ -230,20 +283,22 @@ class Bot:
     """Long-polling bot. The polling thread answers commands and buttons, one background thread runs the pipeline."""
 
     def __init__(self, api: TelegramApi, provider: LLMProvider, allowed_chats: set[int], out_dir: str | Path = "runs",
-                 per_minute: int = MAX_PER_MINUTE) -> None:
+                 per_minute: int = MAX_PER_MINUTE, publish: bool = False) -> None:
         if not allowed_chats:
             raise ConfigError("TELEGRAM_ALLOWED_CHATS is empty: refusing to serve everyone with your model")
         self.api, self.provider, self.allowed, self.out_dir = api, provider, allowed_chats, Path(out_dir)
         self.sessions: dict[int, Session] = {}  # chat id -> its current document
         self.lock = threading.Lock()  # guards `sessions` and `Session.waiting`
         self.limit = RateLimit(per_minute)
+        self.publish = publish  # the owner allows the chats to create items in Jira and Qase
         self.decision_timeout: float = DECISION_TIMEOUT
 
     @classmethod
     def from_env(cls, provider: LLMProvider, transport: Transport = urllib_transport) -> "Bot":
         """Build a bot from TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_CHATS (comma-separated chat ids)."""
         allowed = {int(x) for x in env("TELEGRAM_ALLOWED_CHATS").replace(" ", "").split(",") if x}
-        return cls(TelegramApi(env("TELEGRAM_BOT_TOKEN"), transport), provider, allowed, per_minute=_limit_from_env())
+        return cls(TelegramApi(env("TELEGRAM_BOT_TOKEN"), transport), provider, allowed, per_minute=_limit_from_env(),
+                   publish=_publish_from_env())
 
     # --- messages to the chat ---
 
@@ -296,6 +351,47 @@ class Bot:
         except ApiError as exc:
             print(f"sending {spec.artifact} failed: {exc}", flush=True)
             self._say_quietly(chat_id, f"Не удалось отправить файл шага «{step_name(spec)}». Он сохранён в папке прогона.")
+
+    def publish_step(self, session: Session, spec: AgentSpec, run_dir: Path) -> None:
+        """Create the items of a finished step and send one picture of the list. A failure is reported and the run goes on."""
+        target, name, _, caption = PUBLISH_STEPS[spec.id]
+        session.marks[target] = "run"
+        self.show_progress(session)
+        try:
+            keys = publish_run(run_dir, (target,), apply=True, running=True)[target]
+        except (ApiError, ConfigError, ProviderError, OSError, ValueError) as exc:
+            session.marks[target] = "failed"
+            self.show_progress(session)
+            self._say_quietly(session.chat_id, f"{name}: не получилось. {redact(str(exc))}\nПрогон продолжается.")
+            return
+        session.marks[target] = "done"
+        self.show_progress(session)
+        text = f"{caption}: {len(keys)}" + (f", {keys[0]} … {keys[-1]}" if len(keys) > 1 else f", {keys[0]}" if keys else "")
+        if not keys or not signed_in():
+            self._say_quietly(session.chat_id, text + ("\nСнимка нет: владелец бота ещё не вошёл в браузере." if keys else ""))
+            return
+        try:
+            self.api.send_photo(session.chat_id, f"{target}.png", capture_list(run_dir, target).read_bytes(), text)
+        except (ApiError, ConfigError, OSError) as exc:
+            print(f"picture of {target} failed: {redact(str(exc))}", flush=True)
+            self._say_quietly(session.chat_id, text + "\nСнимок списка сделать не удалось.")
+
+    def start_details(self, session: Session, run_dir: Path) -> None:
+        """Take the pictures of the single items in the background, once per run, while the next steps go on."""
+        if not (run_dir / "published.json").is_file() or not signed_in():
+            return
+        threading.Thread(target=self._details, args=(session.chat_id, run_dir), daemon=True).start()
+
+    def _details(self, chat_id: int, run_dir: Path) -> None:
+        """Body of the background thread of `start_details`. Never raises."""
+        try:
+            taken = sum(len(keys) for keys in capture(run_dir).values())
+        except Exception as exc:  # the pictures can be taken again with `req2test evidence`
+            print(f"screenshots failed: {type(exc).__name__}: {redact(str(exc))}", flush=True)
+            self._say_quietly(chat_id, "Подробные снимки карточек сделаны не все. Их можно доснять командой evidence.")
+            return
+        if taken:
+            self._say_quietly(chat_id, f"Подробные снимки карточек сохранены в папке прогона: {taken}.")
 
     def _say_quietly(self, chat_id: int, text: str, buttons: list[list[tuple[str, str]]] | None = None) -> None:
         """`say` for a background thread: a Telegram failure is logged instead of raised."""
@@ -353,7 +449,8 @@ class Bot:
     def _on_command(self, chat_id: int, command: str) -> None:
         """Answer a command of the menu."""
         if command in ("/start", "/help"):
-            self.say(chat_id, HELP, [[("📄 Показать пример", "example")]])
+            text = WELCOME if command == "/start" else HELP
+            self.say(chat_id, text.format(publish=PUBLISH_ON if self.publish else PUBLISH_OFF), [[("📄 Показать пример", "example")]])
         elif command == "/example":
             self._offer_example(chat_id)
         elif command == "/status":
@@ -400,6 +497,8 @@ class Bot:
                 self._drop_buttons(chat_id, old.menu_id)  # too old to delete
         cancel = [("✖️ Отменить", f"cancel:{session.id}")]
         start = [[("▶️ Запустить всё", f"all:{session.id}")], [("👣 По шагам", f"steps:{session.id}")]]
+        if self.publish:
+            start.insert(1, [("📌 Запустить и завести в Jira и Qase", f"pub:{session.id}")])
         names = ", ".join(name for name, _ in parts)
         if is_example:
             session.menu_id = self.say(chat_id, "Можно запустить этот пример или прислать свои требования.", [*start, cancel])
@@ -433,8 +532,8 @@ class Bot:
             session = self.sessions.get(chat_id)
             if not session or session.id != session_id:
                 note = "Эта кнопка уже не действует"
-            elif action in ("all", "steps"):
-                if not self._start(session, by_step=action == "steps"):
+            elif action in ("all", "steps") or (action == "pub" and self.publish):
+                if not self._start(session, by_step=action == "steps", publish=action == "pub"):
                     note = "Сейчас идёт другой прогон. Попробуйте, когда он закончится"
             elif action == "cancel":
                 self._cancel(chat_id)
@@ -457,7 +556,7 @@ class Bot:
     def _decide(self, session: Session, token: str, action: str) -> bool:
         """Hand a decision to the waiting run. Returns False when the question is not open any more (a second press)."""
         with self.lock:
-            if not token or session.waiting != token or action not in ("next", "rest", "retry"):
+            if not token or session.waiting != token or action not in ("next", "rest", "retry", "publish"):
                 return False
             session.waiting = ""
         session.decisions.put(action)
@@ -481,13 +580,13 @@ class Bot:
         else:
             self.say(chat_id, "Останавливаю: текущий шаг закончится, следующий не начнётся.")
 
-    def _start(self, session: Session, by_step: bool) -> bool:
+    def _start(self, session: Session, by_step: bool, publish: bool = False) -> bool:
         """Start the run in a background thread. Returns False while any run is active: the bot serves one at a time,
         because parallel runs would only slow each other down on a local model."""
         with self.lock:
             if any(s.thread for s in self.sessions.values()):
                 return False
-            session.by_step = by_step
+            session.by_step, session.publish = by_step, publish
             session.thread = threading.Thread(target=self._work, args=(session,), daemon=True)
         session.thread.start()
         return True
@@ -544,13 +643,15 @@ class Bot:
     # --- polling ---
 
     def prepare(self) -> str:
-        """Check the token and publish the command menu; returns the bot's user name.
+        """Check the token, publish the command menu and the description of the bot; returns the bot's user name.
 
         Raises ConfigError when Telegram rejects the token. Any other failure is left to the polling loop, which retries."""
         name = ""
         try:
             name = self.api.call("getMe").get("username", "")
             self.api.call("setMyCommands", {"commands": [{"command": c, "description": d} for c, d in COMMANDS]})
+            self.api.call("setMyDescription", {"description": ABOUT})
+            self.api.call("setMyShortDescription", {"short_description": ABOUT_SHORT})
         except ApiError as exc:
             if exc.status in (401, 404):
                 raise ConfigError("Telegram rejected TELEGRAM_BOT_TOKEN: check it with @BotFather") from None

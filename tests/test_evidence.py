@@ -142,3 +142,32 @@ def test_a_dry_run_takes_no_screenshots(run, capsys):
 
     cli._capture_published(run, ("jira",), applied=False)
     assert capsys.readouterr().out == "" and not (run / "evidence").exists()
+
+
+def test_one_picture_shows_the_whole_list(run):
+    seen = []
+
+    def shot(url, keys, suite, path):
+        seen.append((url, keys, suite))
+        path.write_bytes(b"png")
+        return url
+
+    assert evidence.capture_list(run, "jira", shot) == run / "evidence" / "jira-list.png"
+    assert evidence.capture_list(run, "qase", shot).is_file()
+    assert seen[0] == ("https://x.atlassian.net/issues/?jql=key%20in%20%28PROJ-1%2CPROJ-2%29%20ORDER%20BY%20key%20ASC", ["PROJ-1", "PROJ-2"], "")
+    assert seen[1] == ("https://app.qase.io/project/DEMO", ["DEMO-1"], f"req2test {run.name}")
+
+
+def test_the_list_uses_the_suite_of_the_receipt(run):
+    (run / "published.json").write_text(json.dumps({"qase": {"items": ["DEMO-1"], "suite": "Regression"}}))
+    evidence.capture_list(run, "qase", lambda url, keys, suite, path: path.write_text(suite) and url)
+    assert (run / "evidence" / "qase-list.png").read_text() == "Regression"
+
+
+def test_a_list_from_a_sign_in_page_is_refused(run):
+    with pytest.raises(ConfigError, match="id.example.com, sign in"):
+        evidence.capture_list(run, "jira", lambda url, keys, suite, path: path.write_bytes(b"x") and "https://id.example.com/")
+    assert not (run / "evidence" / "jira-list.png").exists()
+    (run / "published.json").write_text("{\"jira\": {\"items\": []}}")
+    with pytest.raises(ConfigError, match="nothing was published"):
+        evidence.capture_list(run, "jira", lambda *a: "")

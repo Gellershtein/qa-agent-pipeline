@@ -240,6 +240,8 @@ def run_pipeline(
                 if reason:
                     _write_meta(run_dir, provider, status="escalated", reason=reason, extra=meta_extra)
                     raise HumanEscalation(spec.id, reason)
+                # the hashes so far: a control may publish a finished step (`publish_run(..., running=True)`)
+                _write_meta(run_dir, provider, status="running", extra=meta_extra)
                 again = control.after_step(spec, result.artifacts[spec.id])
             context += f"\n\n# {spec.role} output ({spec.id})\n\n{outputs[spec.id]}"
             if spec.id == stop_after:

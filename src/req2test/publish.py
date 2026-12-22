@@ -29,12 +29,13 @@ class PublishBlocked(ConfigError):
     """A run may not be published: it is unfinished, blocked by its review, or its files changed after the run."""
 
 
-def check_publishable(run: Path, files: tuple[str, ...]) -> dict[str, str]:
+def check_publishable(run: Path, files: tuple[str, ...], running: bool = False) -> dict[str, str]:
     """Refuse to publish unless the run finished cleanly and the files are the ones it produced.
 
     Checked in code, not in a prompt: a run that stopped for a person (or never finished) must not reach Jira or
     Qase even when its task and test files are lying on disk. Returns the text of each file, read once: the text
-    that was hashed is the text that gets published."""
+    that was hashed is the text that gets published. `running` also accepts a run that is still under way: its finished
+    steps passed their gates, and the review and the hashes are checked in the same way."""
     meta_path = run / "run.json"
     if not meta_path.is_file():
         raise PublishBlocked(f"{run} has no run.json: only a finished `req2test run` can be published")
@@ -42,7 +43,7 @@ def check_publishable(run: Path, files: tuple[str, ...]) -> dict[str, str]:
         meta = json.loads(meta_path.read_text("utf-8"))
     except ValueError as exc:
         raise PublishBlocked(f"{meta_path} is not valid JSON: {exc}") from exc
-    if meta.get("status") != "done":
+    if meta.get("status") not in (("done", "running") if running else ("done",)):
         reason = f": {meta['reason']}" if meta.get("reason") else ""
         raise PublishBlocked(f"the run is {meta.get('status', 'unfinished')!s}, not done{reason}")
     review = run / _REVIEW.artifact
@@ -71,7 +72,8 @@ def _journal(run: Path) -> dict:
 
 
 def _record(
-    run: Path, target: str, items: list[str], complete: bool, mode: str, existing: list[str] | None = None
+    run: Path, target: str, items: list[str], complete: bool, mode: str, existing: list[str] | None = None,
+    suite: str = "",
 ) -> None:
     """published.json is the run's receipt: what each target created, when, and whether it finished.
 
@@ -82,6 +84,8 @@ def _record(
     }
     if existing:
         entry["existing"] = existing
+    if suite:
+        entry["suite"] = suite  # the Qase suite of the run, which `evidence` opens to show all the cases
     previous = journal.get(target)
     if isinstance(previous, dict):
         entry["history"] = [*previous.get("history", []), {k: v for k, v in previous.items() if k != "history"}]
@@ -96,6 +100,7 @@ def publish_run(
     jira_mode: str = "mcp",
     qase_mode: str = "mcp",
     again: bool = False,
+    running: bool = False,
 ) -> dict[str, list[str]]:
     """Publish a finished run's tasks.md / test-model.md. Without `apply` it is a dry run: nothing is sent.
 
@@ -104,11 +109,12 @@ def publish_run(
     blocking, or whose files were changed is refused (dry run too). Every target's settings are checked before the first
     write. With `apply` the result of every target is written to `published.json` (earlier entries are kept in `history`);
     a target that already finished is refused unless `again` is set, and so is an unfinished MCP target, because an agent
-    cannot tell what it already created.
+    cannot tell what it already created. `running` is for a front end that publishes the finished steps of a run which is
+    still under way; the command line never sets it.
     """
     run = Path(run_dir)
     files = tuple(name for target, name in (("jira", "tasks.md"), ("qase", "test-model.md")) if target in targets)
-    texts = check_publishable(run, files)
+    texts = check_publishable(run, files, running)
     done = _journal(run)
     if apply and not again:
         finished = [t for t in targets if done.get(t, {}).get("complete")]
@@ -127,6 +133,7 @@ def publish_run(
                 f"{', '.join(unfinished)} stopped half-way through an agent (MCP) write, which cannot skip what already "
                 "exists; check the remote project, then use --again to repeat it"
             )
+    suites = {}
     plan = []  # every connector is built, and so every setting checked, before anything is written
     for target in (t for t in TARGETS if t in targets):  # Jira before Qase
         if target == "jira":
@@ -136,6 +143,7 @@ def publish_run(
             mode, qase = qase_mode, (QaseMcpManagement if qase_mode == "mcp" else QaseManagement).from_env(dry_run=not apply)
             if not qase.suite_title:
                 qase.suite_title = f"req2test {run.name}"
+            suites[target] = qase.suite_title
             plan.append((target, mode, lambda qase=qase: qase.publish(texts["test-model.md"])))
     out: dict[str, list[str]] = {}
     for target, mode, action in plan:
@@ -143,8 +151,8 @@ def publish_run(
             out[target] = action()
         except PartialFailure as exc:
             if apply:
-                _record(run, target, exc.created, False, mode, exc.existing)
+                _record(run, target, exc.created, False, mode, exc.existing, suites.get(target, ""))
             raise
         if apply:
-            _record(run, target, out[target], True, mode)
+            _record(run, target, out[target], True, mode, suite=suites.get(target, ""))
     return out
