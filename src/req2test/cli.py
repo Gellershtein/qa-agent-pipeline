@@ -120,6 +120,13 @@ def main(argv: list[str] | None = None) -> int:
     clean.add_argument("--from", dest="targets", nargs="+", choices=TARGETS, default=list(TARGETS))
     clean.add_argument("--apply", action="store_true", help="really delete (cannot be undone); without it the items are only listed")
 
+    clean.add_argument("--without-evidence", action="store_true", help="delete even though there are no screenshots of the items")
+
+    evi = sub.add_parser("evidence", help="save screenshots of the Jira issues and Qase cases that a run published")
+    evi.add_argument("run_dir", nargs="?", help="a runs/<timestamp> folder with published.json")
+    evi.add_argument("--of", dest="targets", nargs="+", choices=TARGETS, default=list(TARGETS))
+    evi.add_argument("--sign-in", action="store_true", help="open a browser window to sign in once; close it when you are done")
+
     sub.add_parser("doctor", help="check the setup (python, models, connectors) and say what to do next; sends nothing")
     sub.add_parser("init", help="create a local .env from .env.example (never overwrites)")
 
@@ -261,9 +268,29 @@ def main(argv: list[str] | None = None) -> int:
         _print_published(done, args.apply)
         return 0
 
+    if args.cmd == "evidence":
+        from .evidence import FOLDER, capture, sign_in
+
+        if not args.sign_in and not args.run_dir:
+            print("error: name a run folder, or use --sign-in", file=sys.stderr)
+            return 1
+        try:
+            if args.sign_in:
+                print("Sign in in the browser window and close it. The session stays in the browser profile on this computer.", flush=True)
+                sign_in(tuple(args.targets))
+            taken = capture(args.run_dir, tuple(args.targets)) if args.run_dir else {}
+        except _ERRORS as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        for target, keys in taken.items():
+            print(f"{target}: {len(keys)} screenshot(s): {', '.join(keys)}")
+        if args.run_dir:
+            print(f"Saved in {Path(args.run_dir) / FOLDER}" if taken else "Nothing new to capture.")
+        return 0
+
     if args.cmd == "cleanup":
         try:
-            found = cleanup_run(args.run_dir, tuple(args.targets), apply=args.apply)
+            found = cleanup_run(args.run_dir, tuple(args.targets), apply=args.apply, need_evidence=not args.without_evidence)
         except _ERRORS as exc:
             print(f"error: {exc}", file=sys.stderr)
             print("What was deleted before the failure is in published.json; repeat the command to continue.", file=sys.stderr)

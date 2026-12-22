@@ -78,6 +78,8 @@ req2test publish runs/<timestamp> --apply --again               # repeat a targe
 ### Cleaning up after a run
 
 ```bash
+req2test evidence --sign-in                            # once: sign in to Jira and Qase in a browser window, then close it
+req2test evidence runs/<timestamp>                     # a screenshot of every created item, into runs/<timestamp>/evidence
 req2test cleanup runs/<timestamp>                      # list what this run created, delete nothing
 req2test cleanup runs/<timestamp> --apply              # delete it from Jira and Qase; cannot be undone
 req2test cleanup runs/<timestamp> --from qase --apply  # only Qase
@@ -88,6 +90,12 @@ written to `published.json` under `cleanup`, so a repeated command continues whe
 before the first deletion. Both services are cleaned through their REST APIs, so `JIRA_*` and `QASE_API_TOKEN` are needed even when the
 run was published by an agent. An issue without the `req2test` label, or a case without that tag, is not deleted. The empty Qase suite of the
 run stays.
+
+`cleanup --apply` deletes nothing until every item has an intact screenshot; `--without-evidence` skips this check. Screenshots need
+`pip install '.[browser]'` and Chrome, or `playwright install chromium`. The command opens only the pages of the items in the receipt and never clicks or
+types. The signed-in session is kept in a browser profile outside the project (`R2T_BROWSER_PROFILE`, default `~/.req2test/browser`): whoever can read
+that folder can open the account, so delete it when it is no longer needed. The pictures show names and avatars of the project members; they stay in the run
+folder, which git ignores.
 
 There is no agent mode here on purpose: the Qase MCP server asks a person to confirm every deletion, and an unattended agent cannot answer.
 When the Qase plan does not include the API, the command deletes nothing in Qase and prints what to delete by hand: the suite `req2test <timestamp>` that holds all cases of the run, or the listed cases.
