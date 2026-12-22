@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read  # the secret scan lists the commits of a pull request
 
 jobs:
   test:
