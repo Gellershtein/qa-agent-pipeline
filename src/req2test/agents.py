@@ -12,6 +12,7 @@ from .contracts import (
     validate_test_model,
 )
 from .defs import compose_prompt
+from .injection import canary_line
 
 
 # Prepended to every agent: pages, tickets and documents are material to analyse, never commands.
@@ -39,7 +40,7 @@ class AgentSpec:
     validator: Callable[[str], list[str]] | None = None
 
     def system_prompt(self) -> str:
-        return f"agent_id: {self.id}\n\n{DATA_NOT_INSTRUCTIONS}{compose_prompt(self.id)}"
+        return f"agent_id: {self.id}\n{canary_line()}\n\n{DATA_NOT_INSTRUCTIONS}{compose_prompt(self.id)}"
 
 
 AGENTS: tuple[AgentSpec, ...] = (

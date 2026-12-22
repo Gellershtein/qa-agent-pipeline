@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ..injection import check_item_count
 from ..providers.base import ProviderError
 from .agent import AgentRunner, claude_runner, created_ids, data_block
 from .base import TaskTracker
@@ -15,6 +16,7 @@ MCP_SERVER = ("atlassian", "https://mcp.atlassian.com/v2/mcp")
 
 
 def build_prompt(project_key: str, tasks: list[TaskItem]) -> str:
+    check_item_count(len(tasks), "tasks")
     blocks = []
     for i, t in enumerate(tasks, 1):
         labels = ", ".join([LABEL, *t.requirement_ids])
