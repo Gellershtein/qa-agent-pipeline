@@ -12,7 +12,7 @@ SPEC = next(a for a in AGENTS if a.id == "test-model")
 
 def model(postconditions):
     return (
-        "## Test model\nx\n\n## Test cases\n### TC-1: Account is locked after 5 wrong passwords\n- Preconditions: account exists\n- Steps:\n"
+        "## Test model\nx\n\n## Test cases\n### TC-1: Account is locked after 5 wrong passwords\n- Priority: high\n- Level: system\n- Type: functional\n- Technique: equivalence partitioning\n- Preconditions: account exists\n- Steps:\n"
         f"  1. Enter a wrong password 5 times\n- Expected: the account is locked\n{postconditions}- Covers: R-1\n\n## Coverage\nR-1: TC-1\n"
     )
 

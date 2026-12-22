@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 
 from .autotests import extract_files
+from .connectors.parse import CLASSIFICATION
 from .contracts import missing_inputs
 from .md import sections, verdict_word
 
@@ -27,6 +28,12 @@ def _split(found: list[str], names: tuple[str, ...]) -> str:
     return f"{len(found)} ({', '.join(f'{n} {found.count(n)}' for n in names)})"
 
 
+def _by(name: str, cases: str) -> str:
+    """`high 3, low 1`: how many cases have each value of a classification field; values that do not occur are left out."""
+    found = [v.strip().lower().rstrip(".") for v in re.findall(rf"^\s*[-*]\s*{name}\s*:\s*(.+)$", cases, re.MULTILINE | re.IGNORECASE)]
+    return ", ".join(f"{value} {found.count(value)}" for value in CLASSIFICATION[name] if value in found) or "none"
+
+
 def count_rows(outputs: dict[str, str]) -> list[tuple[str, str]]:
     """`(what, value)` rows for the agent answers in `outputs` (agent id -> text); an absent answer is `not produced`."""
     def section(agent: str, heading: str) -> str:
@@ -42,6 +49,7 @@ def count_rows(outputs: dict[str, str]) -> list[tuple[str, str]]:
         ("review", "Open questions", str(len(_QUESTION.findall(section("review", "open questions"))))),
         ("tasks", "Tasks", str(len(_TASK.findall(section("tasks", "tasks"))))),
         ("test-model", "Test cases", str(len(_CASE.findall(section("test-model", "test cases"))))),
+        *(("test-model", f"Test cases by {name}", _by(name, section("test-model", "test cases"))) for name in ("priority", "level", "technique")),
         ("test-model", "Requirements covered", f"{len(coverage) - len(uncovered)} of {len(coverage)}"),
         ("test-model", "Uncovered requirements", ", ".join(uncovered) or "none"),
         ("autotests", "Test files", str(len(extract_files(outputs.get("autotests", ""))))),

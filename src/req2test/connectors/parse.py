@@ -23,8 +23,9 @@ class TaskItem:
 
 @dataclass(frozen=True)
 class TestCaseItem:
-    """One test case: `TC-n` id, title, preconditions, ordered steps, expected result, the requirements it covers and
-    postconditions (what to clean up; `none` when the test leaves nothing behind)."""
+    """One test case: `TC-n` id, title, preconditions, ordered steps, expected result, the requirements it covers,
+    postconditions (what to clean up; `none` when the test leaves nothing behind) and the classification of the case
+    (see `CLASSIFICATION`), in lower case."""
 
     __test__ = False  # not a pytest class
 
@@ -35,12 +36,32 @@ class TestCaseItem:
     expected: str = ""
     covers: tuple[str, ...] = field(default_factory=tuple)
     postconditions: str = ""
+    priority: str = ""
+    level: str = ""
+    type: str = ""
+    technique: str = ""
+
+    @property
+    def labels(self) -> list[str]:
+        """The test level and the design technique, for the tags of a published case."""
+        return [value for value in (self.level, self.technique) if value]
 
     @property
     def cleanup(self) -> str:
         """The postconditions to publish: empty for an explicit `none`."""
         return "" if self.postconditions.strip().lower().rstrip(".") == "none" else self.postconditions
 
+
+# The classification of a test case and its allowed values. Levels, types and techniques follow the ISTQB Foundation Level
+# vocabulary; `use case` stands for a whole user scenario and `error guessing` for the experience-based cases.
+CLASSIFICATION = {
+    "priority": ("high", "medium", "low"),
+    "level": ("component", "integration", "system", "acceptance"),
+    "type": ("functional", "security", "usability", "performance"),
+    "technique": (
+        "equivalence partitioning", "boundary value analysis", "decision table", "state transition", "use case", "error guessing",
+    ),
+}
 
 # A requirement id such as `R-12`.
 _REQ = re.compile(r"\bR-\d+\b")
@@ -74,7 +95,7 @@ def parse_tasks(markdown: str) -> list[TaskItem]:
 
 
 def parse_test_cases(markdown: str) -> list[TestCaseItem]:
-    """Parse `## Test cases`: blocks `### TC-n: title` with Preconditions / Steps / Expected / Postconditions / Covers bullets.
+    """Parse `## Test cases`: blocks `### TC-n: title` with the classification, Preconditions / Steps / Expected / Postconditions / Covers bullets.
 
     Blocks without a `TC-n:` heading are skipped. Step numbering and bullet marks are stripped, texts are sanitised,
     and ids in Covers are de-duplicated in order. Raises ConfigError when there are more cases than the limit allows."""
@@ -88,7 +109,7 @@ def parse_test_cases(markdown: str) -> list[TestCaseItem]:
         fields: dict[str, list[str]] = {}
         current = None
         for line in rest.splitlines():
-            key = re.match(r"^\s*[-*]\s*(Preconditions|Steps|Expected|Postconditions|Covers)\s*:\s*(.*)$", line, re.IGNORECASE)
+            key = re.match(r"^\s*[-*]\s*(Priority|Level|Type|Technique|Preconditions|Steps|Expected|Postconditions|Covers)\s*:\s*(.*)$", line, re.IGNORECASE)
             if key:
                 current = key.group(1).lower()
                 fields[current] = [key.group(2)] if key.group(2).strip() else []
@@ -104,6 +125,7 @@ def parse_test_cases(markdown: str) -> list[TestCaseItem]:
                 expected=sanitize_text(" ".join(fields.get("expected", [])), STEP_MAX),
                 covers=tuple(dict.fromkeys(_REQ.findall(" ".join(fields.get("covers", []))))),
                 postconditions=sanitize_text(" ".join(fields.get("postconditions", [])), STEP_MAX),
+                **{name: sanitize_text(" ".join(fields.get(name, [])), 60).lower().rstrip(".") for name in CLASSIFICATION},
             )
         )
     check_item_count(len(cases), "test cases")

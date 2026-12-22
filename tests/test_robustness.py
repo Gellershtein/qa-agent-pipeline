@@ -84,7 +84,7 @@ def test_the_last_rejected_answer_is_saved_but_not_hashed(tmp_path):
 
 def many_cases(n):
     cases = "\n".join(
-        f"### TC-{i}: case {i}\n- Steps:\n  1. do\n- Expected: ok\n- Postconditions: none\n- Covers: R-1\n" for i in range(1, n + 1)
+        f"### TC-{i}: case {i}\n- Priority: high\n- Level: system\n- Type: functional\n- Technique: equivalence partitioning\n- Steps:\n  1. do\n- Expected: ok\n- Postconditions: none\n- Covers: R-1\n" for i in range(1, n + 1)
     )
     ids = ", ".join(f"TC-{i}" for i in range(1, n + 1))
     return f"## Test model\nx\n\n## Test cases\n{cases}\n## Coverage\nR-1: {ids}\n"
@@ -108,6 +108,10 @@ x
 
 ## Test cases
 ### TC-1: a
+- Priority: high
+- Level: system
+- Type: functional
+- Technique: equivalence partitioning
 - Steps:
   1. do
 - Expected: ok
@@ -115,6 +119,10 @@ x
 - Covers: R-1, R-2
 
 ### TC-2: b
+- Priority: high
+- Level: system
+- Type: functional
+- Technique: equivalence partitioning
 - Steps:
   1. do
 - Expected: ok

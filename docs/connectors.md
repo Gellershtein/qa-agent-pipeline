@@ -53,7 +53,7 @@ req2test publish runs/<timestamp> --to qase --apply            # MCP mode (defau
 req2test publish runs/<timestamp> --to qase --qase-mode rest --apply
 ```
 
-Cases carry preconditions, steps, expected result, postconditions (the cleanup after the test) and requirement tags. MCP mode starts `claude -p` allowed to use only the
+Cases carry preconditions, steps, expected result, postconditions (the cleanup after the test), priority, type and tags: the requirements, the test level and the design technique. MCP mode starts `claude -p` allowed to use only the
 two Qase tools that create a case or a suite; it cannot edit or delete. Connect the server once
 (`claude mcp add --transport http qase https://mcp.qase.io/mcp`, then sign in with `/mcp`). The hosted server signs in with a Qase account and
 needs no API token, but Qase serves it only on paid plans and during a trial. REST mode calls the API with `QASE_API_TOKEN`.
