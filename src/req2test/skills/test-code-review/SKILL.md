@@ -29,6 +29,9 @@ One or two sentences on the overall quality.
 One bullet per problem, in this shape (or `None`):
 - [high|medium|low] TC-n: what is wrong -> what to change
 
+One remark about several cases names them: `TC-1, TC-4:` or `TC-2 to TC-7:`. A remark about every file starts with `all tests:`.
+List only what has to change. An observation that needs no change goes to the summary, not here.
+
 ## Traceability
 One line per test case: `TC-n: covered | partial | missing - short reason`.
 

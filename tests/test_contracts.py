@@ -118,3 +118,36 @@ def test_a_finding_about_text_without_an_id_is_marked():
     assert not problems("(no id)") and not problems("(Acceptance)") and not problems("(Out of scope)") and not problems("(R-1)")
     for bad in ("", "()", "(R2)", "(R-1 and more)", "(1)", "(various)"):
         assert any("Findings" in i for i in problems(bad)), bad
+
+
+def with_issue(line):
+    return canned("autotests-review").replace("## Issues", f"## Issues\n{line}")
+
+
+@pytest.mark.parametrize("who", ["TC-1 to TC-7", "TC-3, TC-4, TC-12 to TC-21, TC-23", "TC-1 and TC-2", "TC-1, TC-2, and TC-3", "TC-1 по TC-3", "all tests", "All test cases"])
+def test_a_reviewer_may_name_a_range_of_cases_or_all_tests(who):
+    assert not issues("autotests-review", with_issue(f"- [high] {who}: the steps are commented out -> restore them"))
+
+
+@pytest.mark.parametrize("who", ["some tests", "file names", "TC-1 to the end", "all", "TC-1 TC-2"])
+def test_a_reviewer_remark_without_a_clear_subject_is_sent_back(who):
+    assert issues("autotests-review", with_issue(f"- [high] {who}: the steps are commented out -> restore them"))
+
+
+def test_a_plain_remark_may_follow_the_risks():
+    report = canned("report")
+    risk = "- [medium] The lockout threshold is unknown (Q-1, R-2)."
+    assert risk in report
+    assert not issues("report", report.replace(risk, risk + "\n\nThe results of the agents do not contradict each other."))
+
+
+@pytest.mark.parametrize("line", ["- the lockout is unknown", "1. the lockout is unknown", "* the lockout", "High: the lockout is unknown", "[high] the lockout"])
+def test_a_risk_in_a_wrong_shape_does_not_pass_as_a_remark(line):
+    report = canned("report")
+    risk = "- [medium] The lockout threshold is unknown (Q-1, R-2)."
+    assert any("Risks" in i for i in issues("report", report.replace(risk, f"{risk}\n{line}")))
+
+
+def test_risks_cannot_be_prose_only():
+    risk = "- [medium] The lockout threshold is unknown (Q-1, R-2)."
+    assert any("Risks" in i for i in issues("report", canned("report").replace(risk, "The lockout threshold is unknown.")))

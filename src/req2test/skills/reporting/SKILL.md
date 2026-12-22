@@ -29,7 +29,7 @@ How many requirements are covered by test cases, which ones are UNCOVERED, and a
 
 ## Risks
 Risks that remain, including unanswered questions, one per line: `- [high|medium|low] risk (R-n or TC-n if it has a source)`.
-Write `None` if there are none.
+Write `None` if there are none. Only risks belong here: a sentence about what is fine goes to the summary.
 
 ## Next steps
 A numbered list of concrete actions for the team, most important first.
