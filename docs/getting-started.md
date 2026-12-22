@@ -10,7 +10,7 @@ A walk from zero to a first real result. Every step says what you should see; if
 ## 1. Install
 
 ```bash
-git clone <this repository> && cd req2test-agents
+git clone <this repository> && cd qa-agent-pipeline
 python -m venv .venv && source .venv/bin/activate
 pip install -e '.[dev]'
 req2test --help
