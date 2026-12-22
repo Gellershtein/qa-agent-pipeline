@@ -28,7 +28,7 @@ Jira tasks, Qase cases
 
 | Module | Role | Called by |
 |---|---|---|
-| `cli.py` | the `req2test` command: `run`, `publish`, `eval`, `export`, `bot`, `doctor`, `init`, `providers`; maps errors to exit codes 0 / 1 / 2 | the user |
+| `cli.py` | the `req2test` command: `run`, `publish`, `eval`, `corpus`, `export`, `bot`, `doctor`, `init`, `providers`; maps errors to exit codes 0 / 1 / 2 | the user |
 | `pipeline.py` | the orchestrator: masking, scan, the agents in order, gates, escalation, artifacts, `run.json` | `cli.py`, `telegram_bot.py`, `evals/runner.py` |
 | `agents.py` | the list of agents (`AgentSpec`): id, artifact, required sections, formats, validator; builds each system prompt | `pipeline.py` |
 | `defs.py` | reads `agent_defs/*.md` and `skills/*/SKILL.md` and composes the prompt | `agents.py`, `export.py` |
@@ -38,6 +38,7 @@ Jira tasks, Qase cases
 | `autotests.py` | extracts generated pytest files and checks them statically (allowed imports, denied names, dunder access); never runs them | `agents.py` |
 | `pii.py` | masks personal data and secrets; heuristic, reports counts only | `pipeline.py` |
 | `injection.py` | Unicode normalisation, injection tripwire, size limits, system-prompt canary and leak check | `pipeline.py`, `agents.py` |
+| `corpus.py` | runs `examples/corpus/` through the pipeline and compares each run with `manifest.json`; see [corpus.md](corpus.md) | `cli.py` |
 | `publish.py` | publish guard, Jira then Qase, dry run by default, receipt with history | `cli.py` |
 | `export.py` | writes the agents and skills as Claude Code subagents and skills | `cli.py` |
 | `doctor.py` | `doctor` and `init`: environment check and `.env` creation | `cli.py` |
