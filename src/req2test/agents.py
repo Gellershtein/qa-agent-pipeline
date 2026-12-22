@@ -58,7 +58,7 @@ AGENTS: tuple[AgentSpec, ...] = (
         role="Task planner",
         artifact="tasks.md",
         required_headings=("Tasks",),
-        section_formats={"Tasks": r"^\s*\d+\.\s+\S|^None\b"},
+        section_formats={"Tasks": r"^\s*\d+\.\s+\S|^(?i:none)\b"},
         validator=validate_tasks,
     ),
     AgentSpec(
