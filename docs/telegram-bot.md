@@ -44,7 +44,8 @@ Documents that have not started yet are kept in memory only and are gone after a
 
 - The bot refuses to start with an empty allow-list and silently ignores every other chat.
 - Requirements go through the same masking, gates and stops as in `req2test run`. No button skips a gate or a blocker.
-- Only requirements are accepted. An intake check refuses orders, questions, guides and other texts before any agent works.
+- Only requirements are accepted. An intake check refuses orders, questions, guides and other texts before any agent works, and
+  requirements with a line that tries to steer the review.
 - Injection policy is `strict` for the bot: findings of medium severity and above end the run before any model call. `TELEGRAM_ON_INJECTION`
   sets `stop` or `flag` instead; `R2T_ON_INJECTION` is for the command line and does not change the bot.
 - Requirements are limited to 200 KB, checked on the reported size and on the downloaded bytes.

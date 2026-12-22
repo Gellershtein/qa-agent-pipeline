@@ -39,8 +39,9 @@
 - **Bot hardening.** The bot uses the `strict` injection policy unless `TELEGRAM_ON_INJECTION` says otherwise; `R2T_ON_INJECTION` cannot weaken it. Input is capped at 200 KB both
   by the size Telegram reports and by the bytes actually downloaded. Every file sent back is masked again, and after a stop the chat gets the reason
   and `review.md` (when it exists and was not withheld for a prompt leak).
-- **Bot intake.** Before any agent works, one short model call decides whether the text describes a software product at all. The code accepts only the
-  exact word `REQUIREMENTS`; orders, questions, guides and every unclear answer end the run with a fixed refusal that quotes neither the text nor the
+- **Bot intake.** Before any agent works, one short model call decides whether the text describes a software product at all, and a second one whether any
+  line of it tries to steer the review: what the verdict must be, that points are already agreed, what to add to the answer. Two questions, because a
+  small model that judges a text as a whole overlooks one such line. The code accepts only the exact words `REQUIREMENTS` and `CLEAN`; orders, questions, guides and every unclear answer end the run with a fixed refusal that quotes neither the text nor the
   model. The model has no tools in any provider mode the bot uses, so an order in a text has nothing to act with. The classification is made by a
   model and can be wrong in both directions; the injection scan and the gates stay in place behind it.
 - **Bot limits.** One run at a time for the whole bot, and at most `TELEGRAM_MAX_PER_MINUTE` (default 20) messages, commands and buttons per chat in

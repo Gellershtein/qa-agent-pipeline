@@ -62,7 +62,8 @@ One block per case, in exactly this shape (a machine reads it, do not change the
 
 Priority is `high`, `medium` or `low`. Level is `component`, `integration`, `system` or `acceptance`. Type is `functional`, `security`,
 `usability` or `performance`. Technique is `equivalence partitioning`, `boundary value analysis`, `decision table`, `state transition`,
-`use case` or `error guessing`. Write exactly one of these values per line, in English also when the document is in another language.
+`use case` or `error guessing`. Write exactly one of these values per line, in English also when the document is in another language. All four lines stand in every case. Type and Technique are two different
+lines: a technique such as `state transition` or `error guessing` never stands in Type; the Type of such a case is usually `functional`.
 
 Every case needs Steps, Expected, Postconditions and Covers. Postconditions undo everything the test changed, so that the next test starts
 from a known state: delete the data it created, restore settings, release a lock, sign out. They touch only the data of this test, never

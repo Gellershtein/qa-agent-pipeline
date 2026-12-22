@@ -145,7 +145,7 @@ def validate_test_model(output: str) -> list[str]:
                 issues.append(f"{c.id}: missing or empty '{name}' (Covers needs R-n ids, Postconditions the cleanup or `none`)")
         for name, allowed in CLASSIFICATION.items():
             if getattr(c, name) not in allowed:
-                issues.append(f"{c.id}: '{name.capitalize()}' must be one of: {', '.join(allowed)}")
+                issues.append(f"{c.id}: the line `- {name.capitalize()}:` is missing or its value is not one of: {', '.join(allowed)}")
     coverage: dict[str, set[str]] = {}
     uncovered: set[str] = set()
     for ln in _lines(sec.get("coverage", "")):
