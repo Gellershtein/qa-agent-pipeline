@@ -103,6 +103,18 @@ sets the exit code (0 pass, 1 fail). `--strict` (with `--gate`) turns every gate
 case, categories without cases, a self-judge. `--allow-self-judge` accepts a judge that is the same provider and model as the tested one.
 `--min-pass` is the simple threshold: a minimum share of passing cases per provider.
 
+### The core set
+
+`evals/core.txt` lists 12 cases: two for each of the categories correct, ambiguity, contradiction, boundary, injection and critical. They cover
+the plain form of each risk, so the result is quick to read; the other cases are harder variants, controls, hallucination and metamorphic checks.
+
+```
+req2test eval --core --provider claude --judge codex --repeats 6 --gate
+```
+
+A run of all cases shows the core set in its own table first and stores it as `core_metrics` in the JSON. The set is chosen by category, not by
+results: it includes cases that fail. Do not swap a case to improve the score. The gate of a full run still judges every case.
+
 ## Reading the report
 
 `evals/results/<time>.md` and `.json` contain:

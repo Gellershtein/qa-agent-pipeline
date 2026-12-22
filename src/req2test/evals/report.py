@@ -156,12 +156,30 @@ def canned_banner(meta: dict | None, providers: list[str]) -> list[str]:
     return [*lines, ""]
 
 
+def core_section(by_provider: dict[str, list[CaseResult]], core: list[str]) -> list[str]:
+    """Short table for the core set, shown before the full one; empty unless every core case was run."""
+    first = by_case(next(iter(by_provider.values())))
+    if not core or any(cid not in first for cid in core):
+        return []
+    providers = list(by_provider)
+    lines = [f"### Core set: {len(core)} cases", "", "| category | case | " + " | ".join(providers) + " |", "|---|---|" + "---|" * len(providers)]
+    for cid in core:
+        lines.append(f"| {first[cid][0].category or '-'} | {cid} | " + " | ".join(_cell(by_case(by_provider[p])[cid]) for p in providers) + " |")
+    lines.append("")
+    for p in providers:
+        m = metrics([r for r in by_provider[p] if r.case_id in core])
+        lines.append(f"- {p}: {m['cases_meeting_threshold']} cases pass, run pass rate {m['case_pass_rate']} (95% interval {m['pass_rate_95ci']})")
+    return [*lines, ""]
+
+
 def markdown(by_provider: dict[str, list[CaseResult]], meta: dict | None = None, gates: dict | None = None) -> str:
     """Render the full Markdown report: matrix, metrics, failures, skipped checks, category/case tables and gates."""
     providers = list(by_provider)
     ids = list(by_case(next(iter(by_provider.values()))))
     lines = canned_banner(meta, providers)
     lines += _header(meta) if meta else []
+    core = core_section(by_provider, (meta or {}).get("core", []))
+    lines += [*core, "### All cases", ""] if core else []
     lines += ["| case | " + " | ".join(providers) + " |", "|---|" + "---|" * len(providers)]
     for case_id in ids:
         lines.append(f"| {case_id} | " + " | ".join(_cell(by_case(by_provider[p])[case_id]) for p in providers) + " |")
@@ -201,7 +219,11 @@ def save(by_provider: dict[str, list[CaseResult]], out_dir: str | Path, meta: di
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    core = (meta or {}).get("core", [])
     payload = {p: {"metrics": metrics(rs), "results": [r.to_dict() for r in rs]} for p, rs in by_provider.items()}
+    if core_section(by_provider, core):
+        for p, rs in by_provider.items():
+            payload[p]["core_metrics"] = metrics([r for r in rs if r.case_id in core])
     for p, g in (gates or {}).items():
         payload[p]["gate"] = g.to_dict()
     if meta:
