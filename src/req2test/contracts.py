@@ -35,14 +35,20 @@ _TASK = re.compile(r"^\s*\d+\.\s+\S.*\b[FQ]-\d+\b")
 _COVERAGE = re.compile(r"^\s*[-*]?\s*(R-\d+)\s*:\s*(UNCOVERED|TC-\d+(?:\s*,\s*TC-\d+)*)\s*\.?\s*$")
 # `Note: ...` under the coverage map: a remark for the reader, not a coverage line
 _COVERAGE_NOTE = re.compile(r"(?i)^\s*[-*>]?\s*[*_]{0,2}notes?\b[*_]{0,2}\s*:")
-# `- [high|medium|low] TC-1: problem -> change`; one reviewer remark may cover several cases: `TC-1, TC-2:` or `TC-2..TC-10:`
+# `- [high|medium|low] TC-1: problem -> change`; one reviewer remark may cover several cases, as a list, as a range
+# (`TC-2..TC-10:`, `TC-2 to TC-10:`) or as `all tests:`
 _ISSUE = re.compile(
-    r"^\s*[-*]\s*\[(?:high|medium|low)\]\s*TC-\d+(?:\s*(?:,|\u2026|\.\.\.?|\u2013|-)\s*(?:TC-)?\d+)*\s*:\s*\S"
+    r"^\s*[-*]\s*\[(?:high|medium|low)\]\s*"
+    r"(?:all\s+(?:tests|test\s+cases|cases|files)|TC-\d+(?:\s*(?:,\s*and\b|,|\u2026|\.\.\.?|\u2013|\u2014|-|\b(?:to|through|and|и|по|до)\b)\s*(?:TC-)?\d+)*)"
+    r"\s*:\s*\S",
+    re.IGNORECASE,
 )
 # `TC-1: covered|partial|missing - reason`
 _TRACE = re.compile(r"^\s*[-*]?\s*(TC-\d+)\s*:\s*(covered|partial|missing)\s+[-\u2013\u2014]\s+\S")
 # `- [high|medium|low] risk text`
 _RISK = re.compile(r"^\s*[-*]\s*\[(?:high|medium|low)\]\s*\S")
+# a plain sentence next to the risks: no bullet, no number and no severity, so it cannot be a risk written in a wrong shape
+_REMARK = re.compile(r"^(?!\s*(?:[-*+\u2022]|\d+[.)])\s)(?!.*\b(?:high|medium|low)\b)\s*\S", re.IGNORECASE)
 # `- base URL - used by TC-1, TC-2` (hyphen, en dash or em dash between the need and where it is used)
 _MISSING_SPLIT = re.compile(r"\s+[-\u2013\u2014]\s+")
 # the "used by" part names test cases (TC-n) or says that every test depends on the input
@@ -229,7 +235,7 @@ def validate_autotests_review(output: str) -> list[str]:
     if body and not _is_none(body):
         for ln in _lines(body):
             if not _ISSUE.match(ln):
-                issues.append(f"Issues: use `- [high|medium|low] TC-1: problem -> change` (several cases: `TC-1, TC-2:`): {ln.strip()[:60]}")
+                issues.append(f"Issues: use `- [high|medium|low] TC-1: problem -> change` (several cases: `TC-1, TC-2:`, every test: `all tests:`): {ln.strip()[:60]}")
     trace = sec.get("traceability", "")
     if trace:
         lines = _lines(trace)
@@ -242,13 +248,16 @@ def validate_autotests_review(output: str) -> list[str]:
 
 
 def validate_report(output: str) -> list[str]:
-    """Report contract: risks carry a severity and next steps are a numbered list."""
+    """Report contract: risks carry a severity and next steps are a numbered list. A plain remark may follow the first risk."""
     sec = sections(output)
     issues = []
     risks = sec.get("risks", "")
     if risks and not _is_none(risks):
+        found = False
         for ln in _lines(risks):
-            if not _RISK.match(ln):
+            if _RISK.match(ln):
+                found = True
+            elif not (found and _REMARK.match(ln)):
                 issues.append(f"Risks: use `- [high|medium|low] risk (R-n or TC-n if it has a source)`: {ln.strip()[:60]}")
     steps = sec.get("next steps", "")
     for ln in _lines(steps):
