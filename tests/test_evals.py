@@ -279,3 +279,10 @@ def test_repo_has_red_team_and_metamorphic_cases():
     meta = [c for c in cases.values() if c.variants]
     assert len(meta) >= 3 and all(c.relation or c.checks for c in meta)
     assert any("metamorphic" in c.tags for c in meta)
+
+
+@pytest.mark.parametrize("bad_id", ["../../x", "a/b", "a b", ".", "..", "x\\y"])
+def test_loader_rejects_unsafe_case_ids(tmp_path, bad_id):
+    (tmp_path / "c.json").write_text(json.dumps({"id": bad_id, "title": "t", "requirements": "r"}))
+    with pytest.raises(ValueError, match="case id"):
+        load_cases(tmp_path)

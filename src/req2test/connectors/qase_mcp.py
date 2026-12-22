@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import os
+
 from ..injection import check_item_count
 from ..providers.base import ProviderError
-from .agent import AgentRunner, claude_runner, created_ids, data_block
+from .agent import AgentRunner, claude_runner, data_block, read_report
 from .base import TestManagement
 from .errors import ApiError
 from .http import env
@@ -11,6 +13,12 @@ from .parse import TestCaseItem, parse_test_cases
 TAG = "req2test"
 # Tool names depend on the Qase MCP server you registered; override with R2T_QASE_MCP_TOOLS.
 DEFAULT_TOOLS = "mcp__qase__create_case,mcp__qase__create_suite"
+
+
+def mcp_server() -> tuple[str, str] | None:
+    """The one MCP server the agent may connect to: the HTTP endpoint in R2T_QASE_MCP_URL (R2T_MCP_CONFIG also works)."""
+    url = os.environ.get("R2T_QASE_MCP_URL", "").strip()
+    return ("qase", url) if url else None
 
 
 def build_prompt(project_code: str, cases: list[TestCaseItem]) -> str:
@@ -41,7 +49,7 @@ class QaseMcpManagement(TestManagement):
 
     def __init__(self, project_code: str, runner: AgentRunner | None = None, dry_run: bool = True) -> None:
         self.project_code, self.dry_run = project_code, dry_run
-        self.runner = runner or claude_runner("R2T_QASE_MCP_TOOLS", DEFAULT_TOOLS)
+        self.runner = runner or claude_runner("R2T_QASE_MCP_TOOLS", DEFAULT_TOOLS, mcp_server=mcp_server())
         self.last_prompt = ""
 
     @classmethod
@@ -59,7 +67,4 @@ class QaseMcpManagement(TestManagement):
             answer = self.runner(self.last_prompt)
         except ProviderError as exc:
             raise ApiError(f"Qase MCP agent failed: {exc}") from exc
-        ids = created_ids(answer)
-        if len(ids) != len(cases):
-            raise ApiError(f"expected {len(cases)} created cases, the agent reported {len(ids)}:\n{answer[:500]}")
-        return ids
+        return read_report(answer, self.project_code, [c.id for c in cases], "cases")

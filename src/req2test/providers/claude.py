@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from ._cli import run_cli
+import os
+import tempfile
+from pathlib import Path
+
+from ._cli import clean_env, run_cli
 from .base import LLMProvider, LLMResponse, ProviderError
 
 
@@ -19,8 +23,16 @@ class ClaudeProvider(LLMProvider):
         if self.mode == "cli":
             # Hermetic call: no CLAUDE.md, memory, skills, hooks or MCP servers from the user's setup, and no tools,
             # so the same input gives the same kind of answer on any machine. The agent prompt is the system prompt.
-            argv = ["claude", "-p", "--safe-mode", "--tools", "", "--model", self.model, "--system-prompt", system]
-            return LLMResponse(run_cli(argv, prompt), self.name, self.model)
+            # The system prompt (it holds the canary) goes in through a private temp file, not argv, which `ps` shows.
+            handle, path = tempfile.mkstemp(prefix="req2test-system-", suffix=".txt")
+            try:
+                with os.fdopen(handle, "w", encoding="utf-8") as fh:
+                    fh.write(system)
+                argv = ["claude", "-p", "--safe-mode", "--tools", "", "--model", self.model,
+                        "--system-prompt-file", path]
+                return LLMResponse(run_cli(argv, prompt, env=clean_env()), self.name, self.model)
+            finally:
+                Path(path).unlink(missing_ok=True)
         try:
             import anthropic
         except ImportError as exc:
