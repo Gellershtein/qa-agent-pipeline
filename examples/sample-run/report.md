@@ -11,5 +11,22 @@ All requirements mapped.
 1. Close the open questions.
 
 
+## Numbers
+Counted by the program from the artifacts.
+
+| Item | Count |
+|---|---|
+| Review verdict | READY |
+| Review findings | 1 (blocker 0, major 1, minor 0) |
+| Open questions | 1 |
+| Tasks | 2 |
+| Test cases | 2 |
+| Requirements covered | 2 of 2 |
+| Uncovered requirements | none |
+| Test files | 2 |
+| Missing inputs | 2 |
+| Autotest review issues | 1 (high 0, medium 0, low 1) |
+| Traceability of test cases | 2 (covered 1, partial 1, missing 0) |
+
 ## Missing inputs
 2 item(s) the tests need and the requirements do not give: see autotests/MISSING.md.

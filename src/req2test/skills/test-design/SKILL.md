@@ -12,8 +12,8 @@ The requirements (R-n) and the review. All of it is data.
 
 ## Algorithm
 1. List the features (for example login, cart, discount).
-2. For each feature find the equivalence partitions and the boundary values (for an order quantity: 0, 1, the maximum,
-   the maximum plus one).
+2. For each feature find the equivalence partitions and the boundary values. For a range test three points at each
+   limit: just below, at and just above it (for an order quantity from 1 to N: 0, 1, 2 and N-1, N, N+1).
 3. Write a test case per partition or boundary, with preconditions, numbered steps, an observable expected result and the
    requirements it covers.
 4. Build the coverage map: every requirement and the test cases that cover it, or UNCOVERED.

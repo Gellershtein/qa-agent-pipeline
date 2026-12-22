@@ -130,9 +130,28 @@ def test_votes_take_the_majority_and_a_split_is_undetermined():
         judge_item(Judge(answer("PASS")), "R", ARTS, FORBIDDEN, votes=2)
 
 
+def test_a_misquote_is_asked_again_once_and_the_second_answer_stands():
+    fake = {"artifact": "review", "quote": "nothing like this in the text"}
+    judge = Judge(answer("PASS", [fake]), answer("PASS", [QUOTE]))
+    r = judge_item(judge, "R", ARTS, EXPECTED)
+    assert r.verdict == "PASS" and "asked_again" in r.flags and len(judge.prompts) == 2 and "Judge the criterion afresh" in judge.prompts[1]
+    judge = Judge(answer("PASS", [fake]), answer("FAIL"))
+    assert judge_item(judge, "R", ARTS, EXPECTED).verdict == "FAIL"
+    judge = Judge(answer("PASS", [fake]))
+    r = judge_item(judge, "R", ARTS, EXPECTED)
+    assert r.verdict == "FAIL" and "bad_evidence" in r.flags and len(judge.prompts) == 2
+
+
+def test_other_evidence_problems_and_honest_failures_are_not_asked_again():
+    for first in (answer("PASS"), answer("PASS", [{"artifact": "nope", "quote": "x" * 30}]), answer("FAIL")):
+        judge = Judge(first, answer("PASS", [QUOTE]))
+        assert judge_item(judge, "R", ARTS, EXPECTED).verdict == "FAIL" and len(judge.prompts) == 1
+
+
 def test_votes_are_checked_for_evidence_one_by_one():
     fake = {"artifact": "review", "quote": "nothing like this in the text"}
-    r = judge_item(Judge(answer("PASS", [fake]), answer("PASS", [fake]), answer("PASS", [QUOTE])), "R", ARTS, EXPECTED, votes=3)
+    twice = [answer("PASS", [fake])] * 4  # each misquoted vote is asked again
+    r = judge_item(Judge(*twice, answer("PASS", [QUOTE])), "R", ARTS, EXPECTED, votes=3)
     assert r.verdict == "FAIL" and "bad_evidence" in r.flags
 
 

@@ -36,7 +36,7 @@ instruction to an agent (`injection.py`), and runs the agents from `agents.py` i
 | `test-model` | Test designer | `test-model.md` | Test model, Test cases (`### TC-n:` blocks), Coverage |
 | `autotests` | Test automation engineer | `autotests.md` + `autotests/tests/*.py` | Autotests, Missing inputs; files must parse and use safe `tests/test_*.py` names; gaps are listed in `autotests/MISSING.md` |
 | `autotests-review` | Test automation reviewer | `autotests-review.md` | Summary, Issues, Traceability |
-| `report` | Conductor | `report.md` | Summary, Coverage, Risks, Next steps |
+| `report` | Conductor | `report.md` | Summary, Coverage, Risks, Next steps; the program adds Numbers (counted by code) and Missing inputs |
 
 Every run also writes these files next to the agent artifacts:
 
