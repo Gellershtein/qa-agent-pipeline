@@ -17,6 +17,7 @@ from pathlib import Path
 from .connectors.errors import ApiError, ConfigError, NetworkError
 from .connectors.http import Transport, env, redact, urllib_transport
 from .gates import HumanEscalation
+from .injection import policy_from_env
 from .pipeline import run_pipeline
 from .providers import LLMProvider, ProviderError
 
@@ -130,7 +131,7 @@ class Bot:
             return
         self.say(chat_id, "Got it, working on it. This can take a few minutes.")
         try:
-            result = run_pipeline(requirements, self.provider, self.out_dir)
+            result = run_pipeline(requirements, self.provider, self.out_dir, on_injection=policy_from_env())
         except HumanEscalation as exc:
             self.say(chat_id, f"Stopped, a person has to decide: {exc}")
             return
