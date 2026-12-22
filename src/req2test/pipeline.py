@@ -1,3 +1,10 @@
+"""Runs the whole flow: requirements -> review -> tasks -> test model -> autotests -> review -> report.
+
+Role: the orchestrator. Prepares the input (size limit, masking, injection scan), calls each agent through the
+provider, applies the gate (one retry, then escalation), writes the artifacts and `run.json` with their hashes.
+It never publishes anything and never executes generated tests. Called by `cli`, the Telegram bot and the evals.
+"""
+
 from __future__ import annotations
 
 import hashlib
@@ -22,17 +29,21 @@ from .injection import (
 from .pii import PiiReport, mask_pii
 from .providers import LLMProvider
 
+# one retry with feedback; a second miss is escalated to a person instead of looping
 MAX_ATTEMPTS = 2
 
 
 @dataclass
 class RunResult:
+    """What a finished run returns: its folder, the artifact paths by agent id and the masking report."""
+
     run_dir: Path
     artifacts: dict[str, Path] = field(default_factory=dict)
     pii: PiiReport = field(default_factory=PiiReport)
 
 
 def file_sha256(path: Path) -> str:
+    """Hex SHA-256 of a file; the value `publish` compares against."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
@@ -41,6 +52,10 @@ class PromptLeak(HumanEscalation):
 
 
 def _run_agent(provider: LLMProvider, spec: AgentSpec, context: str) -> str:
+    """Ask one agent and return an answer that passed the gate.
+
+    On a gate failure the same request is repeated once with the issues listed. Raises `PromptLeak` if the answer
+    echoes the system prompt and `HumanEscalation` (with the last answer in `.rejected`) if the retry fails too."""
     prompt = context
     check_context_size(context, spec.id)
     for attempt in range(1, MAX_ATTEMPTS + 1):
@@ -87,6 +102,7 @@ def run_pipeline(
     if stop_after is not None and stop_after not in {a.id for a in AGENTS}:
         raise ValueError(f"unknown agent {stop_after!r}; choose from {', '.join(a.id for a in AGENTS)}")
     check_input_size(requirements)
+    # order matters: normalise, mask secrets and personal data, then scan; only the cleaned text is saved and sent
     requirements, removed = normalize_stats(requirements)
     run_dir = _new_run_dir(out_dir)
     result = RunResult(run_dir)
@@ -99,8 +115,9 @@ def run_pipeline(
     (run_dir / "requirements.md").write_text(requirements, encoding="utf-8")
     meta_extra = {"injection_flags": {"count": flags["count"], "rules": flags["rules"]}}
 
+    # `context` grows by each agent's output, so later agents see everything earlier ones concluded
     context = f"{scan_notes(findings)}# Requirements\n\n{requirements}"
-    try:
+    try:  # HumanEscalation is an expected stop; anything else is recorded as status=error and re-raised
         for spec in AGENTS:
             try:
                 output = _run_agent(provider, spec, context)

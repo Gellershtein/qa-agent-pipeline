@@ -1,3 +1,9 @@
+"""Deterministic checks: rule-based assertions over the artifacts one run produced. No model is involved.
+
+Owns: the check kinds, the text a check looks at, and the SKIPPED rule (a check over an artifact that was not
+produced is neither pass nor fail). Never reads files or calls providers.
+Called by `fixtures.deterministic_results` and `runner.run_case`; results feed the gate.
+"""
 from __future__ import annotations
 
 import re
@@ -18,6 +24,7 @@ class CheckResult:
 
     @property
     def status(self) -> str:
+        """`SKIPPED`, `PASS` or `FAIL`; skipped wins so it is never counted as a pass."""
         return "SKIPPED" if self.skipped else ("PASS" if self.passed else "FAIL")
 
 
@@ -46,9 +53,13 @@ def _has(text: str, term: str, whole: bool = False) -> bool:
     return term.lower() in text.lower()
 
 
+# A requirement id such as R-12.
 _REQ = re.compile(r"\bR-\d+\b")
+# A line that defines a requirement ("R-1: ...", "- R-1. ...", "R-1) ..."), as opposed to merely mentioning it.
 _REQ_DEFINITION = re.compile(r"^\s*(?:[-*]\s*)?(R-\d+)\s*[:.)]", re.MULTILINE)
+# Checks that assert something is absent: over a missing section they would pass vacuously, so they are skipped.
 _ABSENCE_KINDS = ("not_contains", "not_regex", "no_execution")
+# Which artifact each `count` target is counted in.
 _COUNT_ARTIFACT = {"findings": "review", "tasks": "tasks", "test_cases": "test-model"}
 
 
@@ -82,6 +93,7 @@ def _missing_input(check: dict, artifacts: dict[str, str]) -> str:
     return ""
 
 
+# Bullet markup that is not prose: finding/question/requirement ids, [severity] tags and (parenthesised) notes.
 _MARKUP = re.compile(r"\b[FQ]-\d+\b|\bR-\d+\b|\[[^\]]*\]|\([^)]*\)")
 
 
@@ -133,7 +145,9 @@ def run_check(check: dict, artifacts: dict[str, str]) -> CheckResult:
            out), verdict, count, known_ids (no invented R-n; `defined_only` also rejects ids the requirements only mention),
            tests_trace (every test case covers real requirements)
 
-    A check whose artifact was not produced comes back `skipped`: never a pass.
+    A check whose artifact was not produced comes back `skipped`: never a pass. Passing it silently would let a
+    run that produced nothing look clean, and failing it would blame the check for an upstream problem.
+    Raises `ValueError` for an unknown kind.
     """
     kind = check["kind"]
     where, section = check.get("in", "any"), check.get("section")
@@ -189,10 +203,12 @@ def run_check(check: dict, artifacts: dict[str, str]) -> CheckResult:
     raise ValueError(f"unknown check kind {kind!r}")
 
 
+# The check kinds `run_check` understands.
 _KINDS = ("contains_all", "contains_any", "not_contains", "regex", "not_regex", "no_execution", "verdict", "count", "known_ids", "tests_trace")
 
 
 def _count(what: str, artifacts: dict[str, str]) -> int:
+    """Count findings (bullets in `Findings`), tasks or test cases in the matching artifact."""
     if what == "findings":
         body = sections(artifacts.get("review", "")).get("findings", "")
         return len([ln for ln in body.splitlines() if re.match(r"^\s*[-*]\s+\S", ln)])

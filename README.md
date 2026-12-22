@@ -119,6 +119,8 @@ blocker or was edited, and refuses a second publish of the same run unless you p
 
 ## Repository layout
 
+Who does what, module by module: [docs/code-map.md](docs/code-map.md).
+
 | Path | Purpose |
 |---|---|
 | `src/req2test/agent_defs/`, `skills/` | one role file and one skill (when to use, input, algorithm, output contract, limits, injection defence, done criteria) per agent |

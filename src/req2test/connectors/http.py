@@ -1,3 +1,9 @@
+"""HTTP plumbing shared by the REST connectors (Jira, Qase, Confluence, Telegram).
+
+Owns the JSON client, retries for reads, error mapping, URL checks and secret redaction. It must never follow a
+redirect, send credentials over plain http to a remote host, retry a write, or put a token into an error message.
+The transport is injectable, so tests run without a network."""
+
 from __future__ import annotations
 
 import base64
@@ -25,11 +31,14 @@ from .errors import (
     ValidationFailed,
 )
 
+# A transport performs one request; tests pass a fake with the same shape.
 # (method, url, headers, body) -> (status, response body) or (status, response body, response headers)
 Transport = Callable[[str, str, dict[str, str], bytes | None], tuple]
 
+# Statuses worth repeating for a GET: rate limit and temporary gateway/server trouble.
 RETRY_STATUSES = frozenset({429, 502, 503, 504})
 
+# Short advice appended to the error message for common statuses.
 _HINTS = {
     401: "Check the account email and the API token; the token may be expired or revoked",
     403: "The account has no permission for this action; check the project role and the token scopes",
@@ -41,6 +50,7 @@ _HINTS = {
 
 
 def http_timeout() -> float:
+    """Request timeout in seconds from R2T_HTTP_TIMEOUT; 30 when unset, invalid or not positive."""
     try:
         value = float(os.environ.get("R2T_HTTP_TIMEOUT", "").strip() or 30)
     except ValueError:
@@ -49,12 +59,15 @@ def http_timeout() -> float:
 
 
 def http_retries() -> int:
+    """How many times a GET is repeated after a retryable failure (R2T_HTTP_RETRIES); 3 when unset or invalid."""
     try:
         return max(0, int(os.environ.get("R2T_HTTP_RETRIES", "").strip() or 3))
     except ValueError:
         return 3
 
 
+# The redaction patterns below match, in order: an Authorization header value, a `Basic`/`Bearer` credential,
+# `token=`/`password:`-style pairs, a Telegram bot token inside a URL, and secret query parameters.
 _AUTH_HEADER = re.compile(r"(?i)(authorization['\"]?\s*[:=]\s*['\"]?)(?:(?:basic|bearer|token)\s+)?[A-Za-z0-9+/=._~-]{6,}")
 _SCHEME = re.compile(r"(?i)\b(basic|bearer)\s+[A-Za-z0-9+/=._~-]{6,}")
 _KEYED = re.compile(r"(?i)(['\"]?(?:token|api[_-]?key|password|secret)['\"]?\s*[:=]\s*['\"]?)[^\s'\",;&}]{4,}")
@@ -63,7 +76,10 @@ _QUERY = re.compile(r"(?i)([?&](?:token|api[_-]?key|access_token)=)[^&\s]+")
 
 
 def redact(text: str, secrets: tuple[str, ...] = ()) -> str:
-    """Mask tokens and Authorization values before text goes into an error message."""
+    """Mask tokens and Authorization values before text goes into an error message.
+
+    `secrets` are known values (for example the client's own header values) replaced verbatim first; the patterns then
+    catch the common shapes. It is a heuristic: a secret in an unusual shape would pass through."""
     for secret in secrets:
         if secret and len(secret) >= 4:
             text = text.replace(secret, "***")
@@ -75,6 +91,7 @@ def redact(text: str, secrets: tuple[str, ...] = ()) -> str:
 
 
 def _ssl_context() -> ssl.SSLContext:
+    """A verifying TLS context, using the certifi CA bundle when it is installed."""
     try:  # python.org builds on macOS ship without CA certificates; certifi fixes that
         import certifi
 
@@ -84,9 +101,12 @@ def _ssl_context() -> ssl.SSLContext:
 
 
 class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
-    """Never follow a redirect: urllib would resend the Authorization header to the new host and turn a POST into a GET."""
+    """Never follow a redirect: urllib would resend the Authorization header to the new host and turn a POST into a GET.
+
+    A redirect is reported as an `ApiError` so a wrong base URL is noticed instead of leaking credentials."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        """Refuse every redirect by raising ApiError that names the target host."""
         raise ApiError(
             f"the server redirected to {_host_of(newurl) or 'another address'} (HTTP {code}); redirects are not followed",
             code,
@@ -95,14 +115,18 @@ class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
 
 
 def _host_of(url: str) -> str:
+    """Lower-cased host name of `url`, or an empty string."""
     return (urllib.parse.urlsplit(url).hostname or "").lower()
 
 
+# Hosts where plain http is acceptable (local mocks and servers).
 _LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 def require_https(url: str, what: str) -> str:
-    """The URL without a trailing slash; it must be https (plain http only for a loopback host) and have a host."""
+    """The URL without a trailing slash; it must be https (plain http only for a loopback host) and have a host.
+
+    `what` names the setting in the error. Raises ConfigError otherwise."""
     url = url.strip().rstrip("/")
     parts = urllib.parse.urlsplit(url)
     host = (parts.hostname or "").lower()
@@ -112,6 +136,9 @@ def require_https(url: str, what: str) -> str:
 
 
 def urllib_transport(method: str, url: str, headers: dict[str, str], body: bytes | None) -> tuple:
+    """The real transport. Returns (status, body, headers) for any HTTP status, including 4xx and 5xx.
+
+    Redirects are refused. Connection failures and timeouts raise NetworkError with the URL redacted."""
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
     opener = urllib.request.build_opener(_RefuseRedirects, urllib.request.HTTPSHandler(context=_ssl_context()))
     try:
@@ -126,11 +153,12 @@ def urllib_transport(method: str, url: str, headers: dict[str, str], body: bytes
 
 
 def basic_auth(user: str, token: str) -> str:
+    """The value of an HTTP Basic `Authorization` header for `user` and `token`."""
     return "Basic " + base64.b64encode(f"{user}:{token}".encode()).decode()
 
 
 def env(*names: str) -> str:
-    """First non-empty environment variable among `names` (later names are fallbacks)."""
+    """First non-empty environment variable among `names` (later names are fallbacks). Raises ConfigError if none is set."""
     for name in names:
         value = os.environ.get(name, "").strip()
         if value:
@@ -139,6 +167,7 @@ def env(*names: str) -> str:
 
 
 def _retry_after(headers: dict) -> float | None:
+    """Seconds from a `Retry-After` header (case-insensitive), or None when absent or not a number."""
     for key, value in headers.items():
         if str(key).lower() == "retry-after":
             try:
@@ -163,6 +192,7 @@ def _error_fields(body: object) -> dict:
 
 
 def _error_summary(body: object, raw: bytes) -> str:
+    """A short human text for an error answer: its message fields, else the first 300 characters of the raw body."""
     if isinstance(body, dict):
         parts = [str(body[k]) for k in ("message", "error") if body.get(k)]
         msgs = body.get("errorMessages")
@@ -199,6 +229,7 @@ class JsonClient:
         self.backoff, self.max_delay, self.sleep, self.jitter = backoff, max_delay, sleep, jitter
 
     def _secrets(self) -> tuple[str, ...]:
+        """Header values (and the part after the scheme word) that must be masked in this client's errors."""
         found: list[str] = []
         for value in self.headers.values():
             found.append(value)
@@ -207,11 +238,13 @@ class JsonClient:
         return tuple(found)
 
     def _delay(self, attempt: int, retry_after: float | None) -> float:
+        """Seconds to wait before retry number `attempt`: the server's Retry-After, else exponential backoff with jitter; capped."""
         if retry_after is not None:
             return min(retry_after, self.max_delay)
         return min(self.backoff * (2**attempt) * (1 + self.jitter()), self.max_delay)
 
     def _fail(self, method: str, path: str, status: int, raw: bytes, retry_after: float | None) -> None:
+        """Always raises: map an HTTP error status to the matching `ApiError` subclass, with redacted text and a hint."""
         try:
             body = json.loads(raw) if raw else None
         except ValueError:
@@ -236,6 +269,10 @@ class JsonClient:
         raise ApiError(message, status, "The service had a problem; try again later" if status >= 500 else "")
 
     def request(self, method: str, path: str, *, body: dict | None = None, params: dict | None = None) -> dict:
+        """Send one JSON request and return the decoded JSON object ({} for an empty answer).
+
+        Raises an `ApiError` subclass for HTTP errors and `NetworkError` for connection problems or an answer that
+        is not JSON (usually a login or proxy page). Only GET is retried."""
         url = f"{self.base_url}{path}"
         if params:
             url += "?" + urllib.parse.urlencode(params)

@@ -1,3 +1,9 @@
+"""Requirements source: reads one Confluence Cloud page and returns it as Markdown-like text.
+
+Owns: page id/URL parsing, the REST v2 call, and the storage-format (XHTML + macros) to text conversion.
+Never writes to Confluence and never talks to a host other than the configured one.
+Called by the CLI/pipeline through `ConfluenceSource.load()` when the requirements come from Confluence.
+"""
 from __future__ import annotations
 
 import os
@@ -9,13 +15,18 @@ from .base import RequirementsSource
 from .errors import ConfigError
 from .http import JsonClient, Transport, basic_auth, env, urllib_transport
 
+# Default cap on page text handed to the model; longer pages are cut with a visible warning.
 DEFAULT_MAX_SOURCE_CHARS = 200_000
+# Tags whose content is dropped entirely.
 _SKIP = {"script", "style"}
+# Tags that start/end a new line in the output.
 _BLOCK = {"p", "div", "br", "tr", "table", "hr", "pre", "blockquote", "ac:task-list"}
+# Callout-style macros rendered as Markdown block quotes.
 _QUOTED = {"info", "note", "warning", "tip", "panel"}
 
 
 def max_source_chars() -> int:
+    """Return the page text limit: `R2T_MAX_SOURCE_CHARS` if it is a positive integer, else the default."""
     try:
         value = int(os.environ.get("R2T_MAX_SOURCE_CHARS", "").strip() or DEFAULT_MAX_SOURCE_CHARS)
     except ValueError:
@@ -24,6 +35,7 @@ def max_source_chars() -> int:
 
 
 def _quote(text: str) -> str:
+    """Prefix every line with `> ` (blank lines become a bare `>`) to form a Markdown block quote."""
     return "\n".join("> " + line if line.strip() else ">" for line in text.strip().splitlines())
 
 
@@ -32,6 +44,9 @@ class _StorageToText(HTMLParser):
 
     Hidden content (HTML comments) is kept as `[hidden comment: ...]` so that both the model and the
     injection detector see it. Scripts and styles are dropped.
+
+    The parser keeps stacks (`bufs`, `macros`, `lists`, `tables`, ...) so nested lists, tables and macros
+    close in the right order; `text()` flushes anything left open by malformed input.
     """
 
     def __init__(self) -> None:
@@ -48,13 +63,16 @@ class _StorageToText(HTMLParser):
 
     # -- helpers ---------------------------------------------------------------------------
     def _w(self, text: str) -> None:
+        """Append text to the innermost open buffer."""
         self.bufs[-1].append(text)
 
     def _pop(self) -> str:
+        """Close the innermost buffer and return its text."""
         return "".join(self.bufs.pop())
 
     # -- parser events ---------------------------------------------------------------------
     def handle_starttag(self, tag: str, attrs) -> None:
+        """Open headings, lists, tables, macros, tasks and images; open a buffer where content must be captured."""
         a = dict(attrs)
         if tag in _SKIP:
             self.skip += 1
@@ -109,6 +127,7 @@ class _StorageToText(HTMLParser):
             self._w("\n")
 
     def handle_endtag(self, tag: str) -> None:
+        """Close the construct opened by the matching start tag and write its Markdown form."""
         if tag in _SKIP:
             self.skip = max(0, self.skip - 1)
             return
@@ -158,6 +177,10 @@ class _StorageToText(HTMLParser):
             self._w("\n")
 
     def _close_macro(self) -> None:
+        """Render a finished `ac:structured-macro` (code, callouts, expand, status, jira, ...) by its name.
+
+        Unknown macros keep their body text so no content is silently lost.
+        """
         macro = self.macros.pop()
         while len(self.bufs) > macro["buf"] + 1:  # unclosed children
             self._pop()
@@ -183,18 +206,22 @@ class _StorageToText(HTMLParser):
             self._w(("\n" + body + "\n") if body else (macro["plain"] and "\n" + macro["plain"] + "\n" or ""))
 
     def handle_data(self, data: str) -> None:
+        """Copy text content unless inside a skipped tag."""
         if not self.skip:
             self._w(data)
 
     def handle_comment(self, data: str) -> None:
+        """Keep HTML comments as visible `[hidden comment: ...]` text (hidden instructions must not stay invisible)."""
         if not self.skip and data.strip():
             self._w(f"[hidden comment: {' '.join(data.split())}]")
 
     def unknown_decl(self, data: str) -> None:
+        """Unwrap CDATA sections into plain text."""
         if data.startswith("CDATA[") and not self.skip:
             self._w(data[6:])
 
     def text(self) -> str:
+        """Return the final text: merge unclosed buffers, trim trailing spaces, collapse 3+ blank lines to one."""
         while len(self.bufs) > 1:
             self.bufs[-2].extend(self.bufs.pop())
         joined = "".join(self.bufs[0])
@@ -203,6 +230,7 @@ class _StorageToText(HTMLParser):
 
 
 def storage_to_text(html: str) -> str:
+    """Convert Confluence storage-format markup to readable Markdown text."""
     parser = _StorageToText()
     parser.feed(html)
     parser.close()
@@ -223,11 +251,16 @@ def page_id_from(ref: str) -> str:
 
 
 def _host(url: str) -> str:
+    """Lower-cased host name of a URL, or an empty string."""
     return (urllib.parse.urlsplit(url).hostname or "").lower()
 
 
 class ConfluenceSource(RequirementsSource):
-    """Read one Confluence Cloud page as requirements text (REST API v2)."""
+    """Read one Confluence Cloud page as requirements text (REST API v2). Read-only.
+
+    Raises `ConfigError` for a non-https base URL, a page link on a different host (so credentials are never
+    sent to a foreign host) or an unparsable page reference.
+    """
 
     def __init__(self, base_url: str, email: str, token: str, page: str, transport: Transport = urllib_transport) -> None:
         base_url = base_url.strip().rstrip("/").removesuffix("/wiki")
@@ -242,11 +275,17 @@ class ConfluenceSource(RequirementsSource):
 
     @classmethod
     def from_env(cls, page: str, transport: Transport = urllib_transport) -> "ConfluenceSource":
+        """Build a source from environment variables (`CONFLUENCE_*`, falling back to `JIRA_*`)."""
         # The same Atlassian site and API token serve Jira and Confluence, so JIRA_* is a valid fallback.
         base = env("CONFLUENCE_URL", "JIRA_BASE_URL", "JIRA_URL")
         return cls(base, env("CONFLUENCE_EMAIL", "JIRA_EMAIL"), env("CONFLUENCE_API_TOKEN", "JIRA_API_TOKEN"), page, transport)
 
     def load(self) -> str:
+        """Fetch the page and return `# title`, a version line and the body text, cut to `max_source_chars()`.
+
+        Raises `ConfigError` when the page has no readable text. A truncated page gets a visible WARNING so
+        downstream stages know the requirements are incomplete.
+        """
         data = self.client.request("GET", f"/wiki/api/v2/pages/{self.page_id}", params={"body-format": "storage"})
         text = storage_to_text(data.get("body", {}).get("storage", {}).get("value", ""))
         if not text:

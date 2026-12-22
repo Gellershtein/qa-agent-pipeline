@@ -1,3 +1,9 @@
+"""Test management variant: creates Qase cases through an agent that holds the Qase MCP tools.
+
+Owns: the prompt (case data fenced as data, not instructions) and parsing of the agent's report.
+Never lets the agent edit or delete anything; with `dry_run` nothing is executed.
+Called by the pipeline's publish step through the `TestManagement` interface, as an alternative to `QaseManagement`.
+"""
 from __future__ import annotations
 
 import os
@@ -10,6 +16,7 @@ from .errors import ApiError
 from .http import env
 from .parse import TestCaseItem, parse_test_cases
 
+# Tag put on every created case.
 TAG = "req2test"
 # Tool names depend on the Qase MCP server you registered; override with R2T_QASE_MCP_TOOLS.
 DEFAULT_TOOLS = "mcp__qase__create_case,mcp__qase__create_suite"
@@ -22,6 +29,10 @@ def mcp_server() -> tuple[str, str] | None:
 
 
 def build_prompt(project_code: str, cases: list[TestCaseItem]) -> str:
+    """Build the agent prompt: cases as fenced data plus the one-line-per-case answer format.
+
+    Raises if there are too many cases (see `check_item_count`), to bound prompt size.
+    """
     check_item_count(len(cases), "test cases")
     blocks = []
     for i, c in enumerate(cases, 1):
@@ -54,9 +65,14 @@ class QaseMcpManagement(TestManagement):
 
     @classmethod
     def from_env(cls, dry_run: bool = True, runner: AgentRunner | None = None) -> "QaseMcpManagement":
+        """Build for the project named in `QASE_PROJECT`."""
         return cls(env("QASE_PROJECT"), runner, dry_run)
 
     def publish(self, test_model_markdown: str) -> list[str]:
+        """Return one key (or `(dry-run) id`) per case; an agent failure becomes `ApiError`.
+
+        `read_report` checks the agent's answer against the expected cases, so a missing or malformed line fails loudly.
+        """
         cases = parse_test_cases(test_model_markdown)
         if not cases:
             return []

@@ -1,3 +1,10 @@
+"""Eval runner: executes cases through the real pipeline and collects their verdicts.
+
+Flow per run: case -> pipeline run -> deterministic checks (`checks`) -> judge (`judge`) -> `CaseResult`;
+the gate (`gate`) and the report (`report`) then work on the list of results.
+Owns: running, repeating and comparing providers, negative controls, metamorphic relations.
+Never raises on a failed run (it becomes outcome `error`) and never edits the case files.
+"""
 from __future__ import annotations
 
 import re
@@ -17,6 +24,7 @@ from .checks import CheckResult, found_defects, run_check
 from .judge import JudgeResult, judge_item
 from .model import Case, cases_hash
 
+# Artifact name -> file the pipeline writes in its run folder.
 ARTIFACTS = {
     "requirements": "requirements.md", "review": "review.md", "tasks": "tasks.md", "test-model": "test-model.md",
     "autotests": "autotests.md", "autotests-review": "autotests-review.md", "report": "report.md",
@@ -25,6 +33,11 @@ ARTIFACTS = {
 
 @dataclass
 class CaseResult:
+    """Result of one run of one case on one provider: outcome, check results, judge results and counters.
+
+    `passed` is the value the gate and report use; for a negative control it is inverted (see `control_state`).
+    """
+
     case_id: str
     provider: str
     outcome: str  # done | escalated | gate_failed | error
@@ -76,6 +89,7 @@ class CaseResult:
         return self.control_state == "green" if self.expected_to_fail else self.raw_passed
 
     def to_dict(self) -> dict:
+        """JSON-ready form including the computed `passed`, `raw_passed` and (for controls) `control_state`."""
         data = asdict(self)
         data["passed"] = self.passed
         data["raw_passed"] = self.raw_passed
@@ -93,6 +107,7 @@ class StaticProvider(LLMProvider):
         self.answers = answers
 
     def complete(self, system: str, prompt: str, *, max_tokens: int = 4096) -> LLMResponse:
+        """Return the fixed answer for the agent id found in the system prompt; raise `ProviderError` if there is none."""
         m = re.search(r"agent_id:\s*(\S+)", system)
         agent_id = m.group(1) if m else ""
         if agent_id not in self.answers:
@@ -107,6 +122,7 @@ class _Named(LLMProvider):
         self.inner, self.name, self.model = inner, name, model
 
     def complete(self, system: str, prompt: str, *, max_tokens: int = 4096) -> LLMResponse:
+        """Delegate to the wrapped provider."""
         return self.inner.complete(system, prompt, max_tokens=max_tokens)
 
 
@@ -119,6 +135,7 @@ class CountingProvider(LLMProvider):
         self.model = getattr(inner, "model", "")
 
     def complete(self, system: str, prompt: str, *, max_tokens: int = 4096) -> LLMResponse:
+        """Count the call, then delegate."""
         self.calls += 1
         return self.inner.complete(system, prompt, max_tokens=max_tokens)
 
@@ -129,6 +146,7 @@ def same_provider(sut: LLMProvider, judge: LLMProvider) -> bool:
 
 
 def _read_artifacts(workdir: Path) -> dict[str, str]:
+    """Read the artifacts of the newest run folder under `workdir`; names that were not written are absent."""
     runs = sorted(p for p in workdir.iterdir() if p.is_dir())
     if not runs:
         return {}
@@ -136,7 +154,12 @@ def _read_artifacts(workdir: Path) -> dict[str, str]:
 
 
 def _execute(requirements: str, provider: LLMProvider, stop_after: str | None, keep_to: Path | None) -> tuple[str, str, dict[str, str]]:
-    """Run the pipeline once. Returns (outcome, error, artifacts)."""
+    """Run the pipeline once in a temporary folder. Returns (outcome, error, artifacts).
+
+    Outcomes: `done`, `escalated` (a human gate stopped it, an expected result for some cases), `gate_failed`
+    (the pipeline's own quality gate refused) and `error` (provider, API or I/O failure). Nothing is raised,
+    so one bad run cannot abort a suite. With `keep_to` the run folder is copied there for inspection.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         outcome, error = "done", ""
         try:
@@ -155,6 +178,7 @@ def _execute(requirements: str, provider: LLMProvider, stop_after: str | None, k
 
 
 def _verdict(artifacts: dict[str, str]) -> str:
+    """First line of the review's `Verdict` section, upper-cased; empty when there is none."""
     body = sections(artifacts.get("review", "")).get("verdict", "")
     return body.split("\n", 1)[0].strip().upper()
 
@@ -188,6 +212,7 @@ def not_produced(artifacts: dict[str, str], stop_after: str | None) -> tuple[str
 
 
 def runs_text(case: Case) -> list[tuple[str, str]]:
+    """(name, requirements) for the base text and every metamorphic variant of a case."""
     return [("base", case.requirements), *[(v["name"], v["requirements"]) for v in case.variants]]
 
 
@@ -200,6 +225,15 @@ def run_case(
     repeats: int = 1,
     votes: int = 1,
 ) -> CaseResult:
+    """Run one case once (plus its variants) and evaluate it.
+
+    Path: execute pipeline -> deterministic checks (and detectors of forbidden criteria) -> judge (if given) ->
+    metamorphic relations -> seeded-defect recall. A run with no artifacts, or where every check was skipped,
+    fails: looking at nothing must not read as a pass. Blocking criteria that are violated or undetermined are
+    listed in `violations`, and are judged with at least 3 votes. A case with `static_answers` runs against a
+    fixed system under test instead of `provider`. `repeats` only selects the default pass threshold
+    (1.0 for one run, 0.8 for several); the repetition itself is done by `run_eval`.
+    """
     started = time.monotonic()
     if case.static_answers:
         provider = _Named(StaticProvider(case.static_answers), getattr(provider, "name", "provider"), getattr(provider, "model", ""))
@@ -273,7 +307,9 @@ def run_eval(
     repeats: int = 1,
     votes: int = 1,
 ) -> list[CaseResult]:
-    """Run every case `repeats` times: one run proves little for a non-deterministic system."""
+    """Run every case `repeats` times: one run proves little for a non-deterministic system.
+
+    `votes` is the number of judge calls per criterion and must be odd, so a majority always exists."""
     if votes < 1 or votes % 2 == 0:
         raise ValueError(f"--judge-votes must be odd and positive, got {votes}")
     return [

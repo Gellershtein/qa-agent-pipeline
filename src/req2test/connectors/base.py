@@ -1,3 +1,8 @@
+"""Interfaces of the outside systems the flow talks to, and the local file source.
+
+`RequirementsSource` feeds the start of the flow; `TaskTracker` and `TestManagement` receive its results at the end.
+Implementations (Jira, Qase, Confluence, MCP variants) live in sibling modules; the pipeline sees only these types."""
+
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
@@ -8,7 +13,8 @@ class RequirementsSource(ABC):
     """Where requirements come from (file, Confluence page, ...)."""
 
     @abstractmethod
-    def load(self) -> str: ...
+    def load(self) -> str:
+        """Return the requirements as plain text."""
 
 
 class TaskTracker(ABC):
@@ -30,10 +36,13 @@ class TestManagement(ABC):
 
 
 class FileSource(RequirementsSource):
+    """Requirements read from a local UTF-8 text or markdown file."""
+
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
 
     def load(self) -> str:
+        """Return the stripped file text. Raises ValueError if the file is empty."""
         text = self.path.read_text(encoding="utf-8").strip()
         if not text:
             raise ValueError(f"requirements file is empty: {self.path}")

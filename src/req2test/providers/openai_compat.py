@@ -1,3 +1,8 @@
+"""Backend for any server that speaks the OpenAI chat-completions HTTP API (OpenAI, Ollama, vLLM, LM Studio).
+
+Chosen by `get_provider("openai-compatible")`. The base URL must be https, or http on a loopback host only, so the
+API key and the requirements text never travel in clear text over a network."""
+
 from __future__ import annotations
 
 import json
@@ -14,6 +19,7 @@ class OpenAICompatProvider(LLMProvider):
     name = "openai-compatible"
 
     def __init__(self, base_url: str, model: str, api_key: str = "") -> None:
+        """Validate the settings. Raises ValueError for an empty model or a base URL that is not https (or loopback http)."""
         if not model:
             raise ValueError("R2T_OPENAI_MODEL is required for the openai-compatible provider")
         parts = urllib.parse.urlsplit(base_url.strip())
@@ -26,6 +32,7 @@ class OpenAICompatProvider(LLMProvider):
         self.api_key = api_key
 
     def complete(self, system: str, prompt: str, *, max_tokens: int = 4096) -> LLMResponse:
+        """POST one chat completion and return the first choice's text. Raises ProviderError on a failed or empty answer."""
         body = json.dumps(
             {
                 "model": self.model,

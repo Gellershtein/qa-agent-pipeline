@@ -1,3 +1,8 @@
+"""Model backends behind one interface.
+
+The pipeline asks `get_provider` for a backend by name (claude, codex, openai-compatible, fake) and only ever calls
+`LLMProvider.complete`. Settings come from `config.Settings`; nothing here reads requirements or publishes anything."""
+
 from __future__ import annotations
 
 from ..config import Settings
@@ -7,6 +12,7 @@ from .codex import CodexProvider
 from .fake import FakeProvider
 from .openai_compat import OpenAICompatProvider
 
+# Names accepted by `get_provider` and by the provider setting.
 PROVIDER_NAMES = ("claude", "codex", "openai-compatible", "fake")
 
 

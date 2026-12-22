@@ -1,4 +1,8 @@
-"""`req2test doctor`: check the setup and say what to do next. It never calls a model and never sends anything."""
+"""`req2test doctor` and `req2test init`: check the setup and say what to do next.
+
+Outside the requirements -> report flow: it only inspects the environment and creates a local `.env`. It never calls
+a model, never sends anything and never prints secret values. Called by `cli`.
+"""
 
 from __future__ import annotations
 
@@ -17,6 +21,8 @@ OK, WARN, FAIL = "ok", "warn", "fail"
 
 @dataclass(frozen=True)
 class Check:
+    """One line of the report: `status` is ok / warn / fail, `hint` says what to do when it is not ok."""
+
     status: str
     name: str
     detail: str
@@ -24,6 +30,7 @@ class Check:
 
 
 def _reachable(url: str) -> bool:
+    """True when something answers at `url` within 2 seconds (any HTTP status counts)."""
     try:
         urllib.request.urlopen(urllib.request.Request(url, method="GET"), timeout=2)
         return True
@@ -34,6 +41,7 @@ def _reachable(url: str) -> bool:
 
 
 def _provider_checks(s: Settings, probe) -> list[Check]:
+    """Checks for the model providers. `probe` is injected so tests do not touch the network. Never calls a model."""
     out = [Check(OK, "provider fake", "always available (canned answers, for demos and tests)")]
     if s.claude_mode == "api":
         has_key = bool(os.environ.get("ANTHROPIC_API_KEY"))
@@ -61,6 +69,7 @@ def _provider_checks(s: Settings, probe) -> list[Check]:
 
 
 def _connector_checks() -> list[Check]:
+    """Checks that connector variables (Jira, Confluence, Qase, Telegram) are set; values are never printed."""
     e = os.environ.get
     out = []
     jira_rest = all(e(k) for k in ("JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_API_TOKEN"))
@@ -77,6 +86,7 @@ def _connector_checks() -> list[Check]:
 
 
 def run_checks(cwd: str | Path = ".", probe=_reachable) -> list[Check]:
+    """All setup checks in display order: python, .env, providers, connectors."""
     cwd = Path(cwd)
     py_ok = sys.version_info >= (3, 10)
     checks = [Check(OK if py_ok else FAIL, "python", sys.version.split()[0], "Python 3.10 or newer is required")]
@@ -89,10 +99,12 @@ def run_checks(cwd: str | Path = ".", probe=_reachable) -> list[Check]:
 
 
 def usable_provider(checks: list[Check]) -> bool:
+    """True when a real (non-fake) model provider is ready."""
     return any(c.status == OK and c.name.startswith("provider") and c.name != "provider fake" for c in checks)
 
 
 def render(checks: list[Check]) -> str:
+    """Format the checks as text and finish with the next step for the user."""
     mark = {OK: "[ok]  ", WARN: "[warn]", FAIL: "[FAIL]"}
     lines = [f"{mark[c.status]} {c.name}: {c.detail}" + (f"\n         -> {c.hint}" if c.status != OK and c.hint else "") for c in checks]
     if any(c.status == FAIL for c in checks):

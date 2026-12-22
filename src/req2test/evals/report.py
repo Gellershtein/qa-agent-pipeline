@@ -1,3 +1,9 @@
+"""Reporting: pass-rate statistics, Markdown tables and the saved JSON/Markdown report of an eval run.
+
+Owns: the Wilson interval, per-case/category aggregation and report layout.
+Never decides pass/fail of the gate (that is `gate`) and never runs anything.
+Called by the CLI after `runner.run_suite` and `gate.evaluate_gate`.
+"""
 from __future__ import annotations
 
 import json
@@ -10,7 +16,11 @@ from .runner import CaseResult
 
 
 def wilson_interval(passes: int, runs: int, z: float = 1.96) -> tuple[float, float]:
-    """95% Wilson score interval for a pass rate: honest about how little a handful of runs proves."""
+    """95% Wilson score interval for a pass rate: honest about how little a handful of runs proves.
+
+    Unlike the plain k/n it never reaches 0 or 1 from a few runs (5/5 still has a lower bound well below 1), so
+    the gate can demand evidence, not luck. With no runs it returns the uninformative (0, 1). `z` = 1.96 is 95%.
+    """
     if runs == 0:
         return 0.0, 1.0
     p = passes / runs
@@ -21,6 +31,7 @@ def wilson_interval(passes: int, runs: int, z: float = 1.96) -> tuple[float, flo
 
 
 def by_case(results: list[CaseResult]) -> dict[str, list[CaseResult]]:
+    """Group results by case id, keeping run order."""
     groups: dict[str, list[CaseResult]] = {}
     for r in results:
         groups.setdefault(r.case_id, []).append(r)
@@ -34,6 +45,7 @@ def case_status(runs: list[CaseResult]) -> tuple[bool, int, int, bool]:
 
 
 def _recall(results: list[CaseResult]) -> float | None:
+    """Share of seeded defects found, or None when no case seeds any."""
     total = sum(r.seeded_total for r in results)
     return round(sum(len(r.seeded_found) for r in results) / total, 3) if total else None
 
@@ -55,6 +67,7 @@ def category_table(results: list[CaseResult]) -> list[str]:
 
 
 def case_table(results: list[CaseResult]) -> list[str]:
+    """Markdown table with one row per case: passes, rate, Wilson interval, flakiness, judge UNDETERMINED count."""
     lines = ["| case | category | severity | passes | rate | 95% interval | flaky | judge UNDETERMINED |", "|---|---|---|---|---|---|---|---|"]
     for cid, runs in by_case(results).items():
         k, n = sum(r.passed for r in runs), len(runs)
@@ -66,6 +79,11 @@ def case_table(results: list[CaseResult]) -> list[str]:
 
 
 def metrics(results: list[CaseResult]) -> dict:
+    """Summary numbers for one provider's results.
+
+    Skipped checks and judge errors are left out of the pass rates and counted separately, so they cannot
+    inflate or deflate quality; `undetermined_share` counts both against the evaluation.
+    """
     groups = by_case(results)
     statuses = [case_status(rs) for rs in groups.values()]
     total = len(results) or 1
@@ -93,6 +111,7 @@ def metrics(results: list[CaseResult]) -> dict:
 
 
 def _cell(runs: list[CaseResult]) -> str:
+    """Matrix cell for one case and provider: PASS/FAIL, with k/n and a flaky mark when repeated."""
     passed, k, n, flaky = case_status(runs)
     if n == 1:
         r = runs[0]
@@ -103,6 +122,7 @@ def _cell(runs: list[CaseResult]) -> str:
 
 
 def _header(meta: dict) -> list[str]:
+    """Report header: case-set hash, repeats, judge and tested providers (with a warning for a self-judge)."""
     judge = meta.get("judge")
     lines = ["## Run", ""]
     if meta.get("cases_hash"):
@@ -118,6 +138,7 @@ def _header(meta: dict) -> list[str]:
 
 
 def markdown(by_provider: dict[str, list[CaseResult]], meta: dict | None = None, gates: dict | None = None) -> str:
+    """Render the full Markdown report: matrix, metrics, failures, skipped checks, category/case tables and gates."""
     providers = list(by_provider)
     ids = list(by_case(next(iter(by_provider.values()))))
     lines = _header(meta) if meta else []
@@ -156,6 +177,7 @@ def markdown(by_provider: dict[str, list[CaseResult]], meta: dict | None = None,
 
 
 def save(by_provider: dict[str, list[CaseResult]], out_dir: str | Path, meta: dict | None = None, gates: dict | None = None) -> Path:
+    """Write `<utc stamp>.json` (full data) and `<utc stamp>.md` (summary) into `out_dir`; return the Markdown path."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
