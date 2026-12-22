@@ -1,11 +1,11 @@
-<h1 align="center">req2test-agents</h1>
+<h1 align="center">qa-agent-pipeline</h1>
 
 <p align="center"><b>На входе требования, на выходе проверенный тест-план.</b><br>
 ИИ-агенты проверяют требования, планируют задачи, проектируют тесты и готовят черновики автотестов.<br>
 Каждый шаг проверяет код, а спорные вопросы решает человек.</p>
 
 <p align="center">
-<a href="https://github.com/Gellershtein/req2test-agents/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Gellershtein/req2test-agents/actions/workflows/ci.yml/badge.svg"></a>
+<a href="https://github.com/Gellershtein/qa-agent-pipeline/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Gellershtein/qa-agent-pipeline/actions/workflows/ci.yml/badge.svg"></a>
 <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-3776ab">
 <img alt="Зависимостей в ядре нет" src="https://img.shields.io/badge/runtime%20dependencies-none-2ea44f">
 <a href="LICENSE"><img alt="Лицензия: все права защищены" src="https://img.shields.io/badge/license-all%20rights%20reserved-b3372f"></a>
