@@ -54,6 +54,9 @@ def main(argv: list[str] | None = None) -> int:
     pub.add_argument("--apply", action="store_true", help="really create issues/cases; without it nothing is sent")
     pub.add_argument("--again", action="store_true", help="publish a target again even though published.json says it finished")
 
+    sub.add_parser("doctor", help="check the setup (python, models, connectors) and say what to do next; sends nothing")
+    sub.add_parser("init", help="create a local .env from .env.example (never overwrites)")
+
     exp = sub.add_parser("export", help="write the agents and skills as Claude Code subagents and skills")
     exp.add_argument("--target", choices=EXPORT_TARGETS, default="claude")
     exp.add_argument("--out", default=".", help="project folder to write into (default: the current folder)")
@@ -63,6 +66,24 @@ def main(argv: list[str] | None = None) -> int:
     load_dotenv()
     if args.cmd == "providers":
         print("\n".join(PROVIDER_NAMES))
+        return 0
+
+    if args.cmd == "doctor":
+        from .doctor import FAIL, render, run_checks
+
+        checks = run_checks()
+        print(render(checks))
+        return 1 if any(c.status == FAIL for c in checks) else 0
+
+    if args.cmd == "init":
+        from .doctor import init_env
+
+        try:
+            path = init_env()
+        except (FileExistsError, FileNotFoundError, OSError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(f"Created {path} (readable by you only). Fill in what you need, then run: req2test doctor")
         return 0
 
     if args.cmd == "export":
