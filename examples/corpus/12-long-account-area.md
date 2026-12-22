@@ -10,8 +10,8 @@ R-3. The avatar is a PNG or JPG file up to 2 MB.
 R-4. The user menu shows the name and the links "Orders", "Settings" and "Sign out".
 R-5. The page "Orders" lists orders from newest to oldest, 10 per page.
 R-6. An order has the statuses "Placed", "Paid", "Shipped" and "Delivered".
-R-7. An order can be cancelled only in the statuses "Placed" and "Paid".
-R-8. A cancelled paid order is refunded to the original payment method within 5 working days.
+R-7. A signed-in user can cancel their own order only in the statuses "Placed" and "Paid"; in any other status the button "Cancel order" is not shown and a direct request is answered with the error "Order cannot be cancelled".
+R-8. A cancelled paid order is refunded to the original payment method within 5 working days (Monday to Friday) counted from the cancellation. If that payment method is no longer valid, the refund goes to the store credit of the account.
 R-9. The delivery address has the fields country, city, street and postal code; all are required.
 R-10. A user can save up to 5 delivery addresses and mark one as the default.
 R-11. The wishlist holds up to 50 items; adding the 51st shows "The wishlist is full".

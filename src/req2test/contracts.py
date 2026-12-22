@@ -26,8 +26,10 @@ _QUESTION = re.compile(r"^\s*[-*]\s*Q-\d+\s*:\s*\S")
 _TASK = re.compile(r"^\s*\d+\.\s+\S.*\b[FQ]-\d+\b")
 # `R-1: TC-1, TC-2` or `R-1: UNCOVERED`
 _COVERAGE = re.compile(r"^\s*[-*]?\s*(R-\d+)\s*:\s*(UNCOVERED|TC-\d+(?:\s*,\s*TC-\d+)*)\s*\.?\s*$")
-# `- [high|medium|low] TC-1: problem -> change`
-_ISSUE = re.compile(r"^\s*[-*]\s*\[(?:high|medium|low)\]\s*TC-\d+\s*:\s*\S")
+# `- [high|medium|low] TC-1: problem -> change`; one reviewer remark may cover several cases: `TC-1, TC-2:` or `TC-2..TC-10:`
+_ISSUE = re.compile(
+    r"^\s*[-*]\s*\[(?:high|medium|low)\]\s*TC-\d+(?:\s*(?:,|\u2026|\.\.\.?|\u2013|-)\s*(?:TC-)?\d+)*\s*:\s*\S"
+)
 # `TC-1: covered|partial|missing - reason`
 _TRACE = re.compile(r"^\s*[-*]?\s*(TC-\d+)\s*:\s*(covered|partial|missing)\s+[-\u2013\u2014]\s+\S")
 # `- [high|medium|low] risk text`
@@ -86,6 +88,8 @@ def validate_review(output: str) -> list[str]:
         issues.append("Verdict: the first word must be READY or NEEDS_CLARIFICATION")
     elif verdict == "READY" and re.search(r"\[blocker\]", findings, re.IGNORECASE):
         issues.append("Verdict: READY contradicts an open [blocker] finding")
+    elif verdict == "NEEDS_CLARIFICATION" and not re.search(r"\[blocker\]", findings, re.IGNORECASE):
+        issues.append("Verdict: NEEDS_CLARIFICATION needs at least one [blocker] finding; otherwise the verdict is READY")
     return issues
 
 
@@ -209,7 +213,7 @@ def validate_autotests_review(output: str) -> list[str]:
     if body and not _is_none(body):
         for ln in _lines(body):
             if not _ISSUE.match(ln):
-                issues.append(f"Issues: use `- [high|medium|low] TC-1: problem -> change`: {ln.strip()[:60]}")
+                issues.append(f"Issues: use `- [high|medium|low] TC-1: problem -> change` (several cases: `TC-1, TC-2:`): {ln.strip()[:60]}")
     trace = sec.get("traceability", "")
     if trace:
         lines = _lines(trace)
