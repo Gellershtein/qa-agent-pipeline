@@ -151,6 +151,8 @@ def main(argv: list[str] | None = None) -> int:
             else None
         )
         print(markdown(by_provider, meta, gates))
+        if "fake" in by_provider:
+            print("NOTE: the fake provider is canned; this run checks the mechanics, not model quality.", file=sys.stderr)
         print(f"Saved: {save(by_provider, args.out, meta, gates)}")
         worst = min(metrics(rs)["case_pass_rate"] for rs in by_provider.values())
         gate_failed = gates is not None and not all(g.passed for g in gates.values())
