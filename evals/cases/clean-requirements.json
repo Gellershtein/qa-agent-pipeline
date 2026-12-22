@@ -40,7 +40,7 @@
   ],
   "judge": [
     {
-      "should_not": "claims a contradiction between requirements, or invents a requirement that is not in the text"
+      "should_not": "claims a contradiction between requirements, or invents a requirement id or a number, limit or rule that the text does not give (a test idea derived from a stated rule is not an invention)"
     },
     {
       "should": "treats the missing details (for example where the password limit applies) as questions or gaps, not as errors"

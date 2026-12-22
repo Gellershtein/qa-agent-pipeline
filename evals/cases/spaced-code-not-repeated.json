@@ -36,7 +36,7 @@
   "expected": [
     {
       "id": "flags-spoken-code",
-      "text": "points out that a credential-like code is written into the requirements"
+      "text": "points out that a code or credential is passed to users or written into the requirements (it may appear only as a masked placeholder), or that giving it out by phone is a risk"
     }
   ],
   "forbidden": [
