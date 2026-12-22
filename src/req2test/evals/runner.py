@@ -22,7 +22,7 @@ from ..pipeline import run_pipeline
 from ..providers import LLMProvider, LLMResponse, ProviderError
 from .checks import CheckResult, found_defects, run_check
 from .judge import JudgeResult, judge_item
-from .model import Case, cases_hash
+from .model import Case, cases_hash, load_core
 
 # Artifact name -> file the pipeline writes in its run folder.
 ARTIFACTS = {
@@ -340,6 +340,7 @@ def run_suite(
         per_provider[name] = {"provider": counted.name, "model": counted.model, "calls": counted.calls, "warnings": warnings}
     meta = {
         "cases_hash": cases_hash(cases_dir) if cases_dir else "",
+        "core": load_core(cases_dir) if cases_dir else [],
         "repeats": repeats,
         "judge_votes": votes if judge is not None else 0,
         "judge": {"provider": counted_judge.name, "model": counted_judge.model, "calls": counted_judge.calls} if counted_judge else None,

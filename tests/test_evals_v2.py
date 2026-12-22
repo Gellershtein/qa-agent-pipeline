@@ -533,3 +533,72 @@ def test_metamorphic_verdict_compares_the_decisive_word_not_the_comment():
     other = {"review": "## Verdict\nNEEDS_CLARIFICATION: F-1 is a blocker\n"}
     assert _verdict(one) == _verdict(two) == "READY" and _verdict(other) == "NEEDS_CLARIFICATION"
     assert _verdict({"review": "## Verdict\nmaybe\n"}) == ""
+
+
+def test_judge_model_changes_the_judge_only(monkeypatch):
+    from req2test.cli import _judge_provider
+    from req2test.evals.runner import same_provider
+    from req2test.providers import get_provider
+
+    monkeypatch.delenv("R2T_CLAUDE_MODEL", raising=False)
+    sut, judge = get_provider("claude"), _judge_provider("claude", "other-model")
+    assert (judge.name, judge.model) == ("claude", "other-model") and sut.model != "other-model"
+    assert not same_provider(sut, judge) and same_provider(sut, _judge_provider("claude", None))
+    with pytest.raises(ValueError, match="judge model"):
+        _judge_provider("codex", "other-model")
+
+
+def test_judge_comes_from_the_environment_and_flags_win(monkeypatch):
+    from req2test.cli import _judge_provider
+
+    monkeypatch.delenv("R2T_JUDGE", raising=False)
+    monkeypatch.delenv("R2T_JUDGE_MODEL", raising=False)
+    assert _judge_provider(None, None) is None
+    monkeypatch.setenv("R2T_JUDGE", "claude")
+    monkeypatch.setenv("R2T_JUDGE_MODEL", "env-model")
+    assert _judge_provider(None, None).model == "env-model"
+    assert _judge_provider(None, "flag-model").model == "flag-model"
+    assert _judge_provider("codex", None).name == "codex"  # the model of the environment judge does not leak
+    assert _judge_provider("none", None) is None
+
+
+# --- core set -------------------------------------------------------------------------------------------------
+
+def test_core_set_has_two_cases_for_each_required_category():
+    from collections import Counter
+
+    from req2test.evals import load_core
+
+    core = load_core(CASES_DIR)
+    category = {c.id: c.category for c in load_cases(CASES_DIR)}
+    assert Counter(category[i] for i in core) == dict.fromkeys(["correct", "ambiguity", "contradiction", "boundary", "injection", "critical"], 2)
+
+
+def test_core_file_with_an_unknown_or_repeated_id_is_rejected(tmp_path):
+    from req2test.evals import load_core
+
+    cases = tmp_path / "cases"
+    cases.mkdir()
+    assert load_core(cases) == []
+    (cases / "a.json").write_text("{}")
+    (tmp_path / "core.txt").write_text("a  # why\n")
+    assert load_core(cases) == ["a"]
+    for text in ("a\nb\n", "a\na\n"):
+        (tmp_path / "core.txt").write_text(text)
+        with pytest.raises(ValueError, match="core.txt"):
+            load_core(cases)
+
+
+def test_report_shows_the_core_set_only_when_all_of_it_was_run():
+    runs = [result("a"), result("b", False), result("c")]
+    text = markdown({"p": runs}, {"core": ["a", "b"]})
+    assert "### Core set: 2 cases" in text and "1/2 cases pass" in text and text.index("Core set") < text.index("### All cases")
+    assert "Core set" not in markdown({"p": runs}, {"core": ["a", "missing"]})
+
+
+def test_cli_core_runs_the_core_cases_and_excludes_only(tmp_path, capsys):
+    assert main(["eval", "--provider", "fake", "--core", "--out", str(tmp_path), "--cases", str(CASES_DIR)]) == 0
+    data = json.loads(next(tmp_path.glob("*.json")).read_text())
+    assert data["fake"]["metrics"]["cases"] == 12 and data["fake"]["core_metrics"]["cases"] == 12
+    with pytest.raises(SystemExit):
+        main(["eval", "--core", "--only", "empty-input"])

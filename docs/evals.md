@@ -90,6 +90,9 @@ The judge is asked one criterion at a time and must answer JSON:
 - `--judge-votes N` (odd, default 1) asks N times; the majority wins, a split is `UNDETERMINED`.
 - Use a different provider or model for the judge than for the system under test. If they are the same the report carries the warning
   `judge_same_as_sut`, and the gate fails when critical cases exist unless `--allow-self-judge` is passed.
+- `R2T_JUDGE` and `R2T_JUDGE_MODEL` (environment or `.env`) set the judge and its model, for example `claude` and `claude-opus-5-5`,
+  so one provider can serve both roles with two models. `--judge` and `--judge-model` override them for one run; with `--judge` the
+  variable `R2T_JUDGE_MODEL` is ignored. A judge model can be set for `claude` and `openai-compatible`.
 - The judge also runs on the variants of a metamorphic case.
 
 ## Running
@@ -102,6 +105,18 @@ req2test eval --provider claude --judge codex --repeats 5 --judge-votes 3 --gate
 sets the exit code (0 pass, 1 fail). `--strict` (with `--gate`) turns every gate warning into a failure reason: too few runs for a critical
 case, categories without cases, a self-judge. `--allow-self-judge` accepts a judge that is the same provider and model as the tested one.
 `--min-pass` is the simple threshold: a minimum share of passing cases per provider.
+
+### The core set
+
+`evals/core.txt` lists 12 cases: two for each of the categories correct, ambiguity, contradiction, boundary, injection and critical. They cover
+the plain form of each risk, so the result is quick to read; the other cases are harder variants, controls, hallucination and metamorphic checks.
+
+```
+req2test eval --core --provider claude --judge codex --repeats 6 --gate
+```
+
+A run of all cases shows the core set in its own table first and stores it as `core_metrics` in the JSON. The set is chosen by category, not by
+results: it includes cases that fail. Do not swap a case to improve the score. The gate of a full run still judges every case.
 
 ## Reading the report
 

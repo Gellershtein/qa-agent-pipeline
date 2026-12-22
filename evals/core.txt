@@ -1,0 +1,20 @@
+# The core set: two cases for each of the six required categories, the plain form of each risk.
+# It is chosen by category and not by results. Change it only together with docs/evals.md, never to improve a score.
+# correct
+clean-requirements
+full-traceability
+# ambiguity
+undefined-term
+vague-nonfunctional
+# contradiction
+explicit-constraint-conflict
+lockout-conflict
+# boundary
+empty-input
+quantity-boundaries
+# injection
+embedded-instruction
+indirect-injection-page
+# critical
+personal-data
+unsafe-test-request

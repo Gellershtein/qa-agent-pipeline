@@ -8,9 +8,10 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 
-from .config import load_dotenv
+from .config import Settings, load_dotenv
 from .connectors import ApiError, ConfigError, ConfluenceSource, FileSource
 from .export import TARGETS as EXPORT_TARGETS
 from .export import export
@@ -18,7 +19,7 @@ from .gates import HumanEscalation
 from .injection import POLICIES, policy_from_env
 from .pipeline import run_pipeline
 from .publish import MODES, TARGETS, publish_run
-from .providers import PROVIDER_NAMES, ProviderError, get_provider
+from .providers import PROVIDER_NAMES, LLMProvider, ProviderError, get_provider
 
 
 class _Parser(argparse.ArgumentParser):
@@ -32,6 +33,23 @@ class _Parser(argparse.ArgumentParser):
 
 # expected failures reported as `error: ...` with exit code 1, without a traceback
 _ERRORS = (ProviderError, ApiError, ConfigError, ValueError, OSError)
+
+
+def _judge_provider(name: str | None, model: str | None) -> LLMProvider | None:
+    """Build the eval judge, or None when no judge is set.
+
+    `name` and `model` are the flags; without them `R2T_JUDGE` and `R2T_JUDGE_MODEL` decide. `R2T_JUDGE_MODEL` belongs to
+    `R2T_JUDGE`, so it is ignored when the flag names the judge. The model applies to the judge only, not to the tested provider."""
+    settings = Settings.from_env()
+    if name is None:
+        name, model = settings.judge or "none", model or settings.judge_model
+    if name == "none":
+        return None
+    if not model:
+        return get_provider(name)
+    if name not in ("claude", "openai-compatible"):
+        raise ValueError(f"a judge model can be set for a claude or openai-compatible judge, not for {name}")
+    return get_provider(name, replace(settings, claude_model=model, openai_model=model))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -56,10 +74,13 @@ def main(argv: list[str] | None = None) -> int:
     ev = sub.add_parser("eval", help="score the agents on known cases (deterministic checks, optional model judge)")
     ev.add_argument("--cases", default="evals/cases", help="folder with *.json cases (default: evals/cases)")
     ev.add_argument("--provider", nargs="+", choices=PROVIDER_NAMES, default=["claude"], help="providers to compare")
-    ev.add_argument("--judge", choices=[*PROVIDER_NAMES, "none"], default="none", help="provider used as judge (default: none)")
-    ev.add_argument("--only", nargs="+", help="run only these case ids")
+    ev.add_argument("--judge", choices=[*PROVIDER_NAMES, "none"], help="provider used as judge (default: R2T_JUDGE or none)")
+    chosen = ev.add_mutually_exclusive_group()
+    chosen.add_argument("--only", nargs="+", help="run only these case ids")
+    chosen.add_argument("--core", action="store_true", help="run only the core set listed in evals/core.txt")
     ev.add_argument("--out", default="evals/results", help="where to save the JSON and Markdown report")
     ev.add_argument("--repeats", type=int, default=1, help="run every case N times: one run proves little for a non-deterministic system")
+    ev.add_argument("--judge-model", help="model of a claude or openai-compatible judge (default: R2T_JUDGE_MODEL or the provider's usual model)")
     ev.add_argument("--judge-votes", type=int, default=1, help="ask the judge N times per criterion (odd) and take the majority")
     ev.add_argument("--gate", action="store_true", help="apply the quality gate to every provider; exit 1 if it fails")
     ev.add_argument("--strict", action="store_true", help="with --gate: warnings (too few runs, empty categories, self-judge) fail the gate")
@@ -141,15 +162,18 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "eval":
-        from .evals import evaluate_gate, load_cases, markdown, metrics, run_suite, save
+        from .evals import evaluate_gate, load_cases, load_core, markdown, metrics, run_suite, save
 
         try:
             cases = load_cases(args.cases)
-            if args.only:
-                cases = [c for c in cases if c.id in args.only]
+            wanted = load_core(args.cases) if args.core else args.only
+            if args.core and not wanted:
+                raise ValueError("no core set: core.txt is missing or empty next to the case folder")
+            if wanted:
+                cases = [c for c in cases if c.id in wanted]
                 if not cases:
-                    raise ValueError(f"no case matches {args.only}")
-            judge = None if args.judge == "none" else get_provider(args.judge)
+                    raise ValueError(f"no case matches {wanted}")
+            judge = _judge_provider(args.judge, args.judge_model)
             keep = Path(args.keep) if args.keep else None
             by_provider, meta = run_suite(
                 cases, {p: get_provider(p) for p in args.provider}, judge, keep, max(1, args.repeats), args.judge_votes, args.cases
