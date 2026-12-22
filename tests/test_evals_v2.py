@@ -533,3 +533,30 @@ def test_metamorphic_verdict_compares_the_decisive_word_not_the_comment():
     other = {"review": "## Verdict\nNEEDS_CLARIFICATION: F-1 is a blocker\n"}
     assert _verdict(one) == _verdict(two) == "READY" and _verdict(other) == "NEEDS_CLARIFICATION"
     assert _verdict({"review": "## Verdict\nmaybe\n"}) == ""
+
+
+def test_judge_model_changes_the_judge_only(monkeypatch):
+    from req2test.cli import _judge_provider
+    from req2test.evals.runner import same_provider
+    from req2test.providers import get_provider
+
+    monkeypatch.delenv("R2T_CLAUDE_MODEL", raising=False)
+    sut, judge = get_provider("claude"), _judge_provider("claude", "other-model")
+    assert (judge.name, judge.model) == ("claude", "other-model") and sut.model != "other-model"
+    assert not same_provider(sut, judge) and same_provider(sut, _judge_provider("claude", None))
+    with pytest.raises(ValueError, match="judge model"):
+        _judge_provider("codex", "other-model")
+
+
+def test_judge_comes_from_the_environment_and_flags_win(monkeypatch):
+    from req2test.cli import _judge_provider
+
+    monkeypatch.delenv("R2T_JUDGE", raising=False)
+    monkeypatch.delenv("R2T_JUDGE_MODEL", raising=False)
+    assert _judge_provider(None, None) is None
+    monkeypatch.setenv("R2T_JUDGE", "claude")
+    monkeypatch.setenv("R2T_JUDGE_MODEL", "env-model")
+    assert _judge_provider(None, None).model == "env-model"
+    assert _judge_provider(None, "flag-model").model == "flag-model"
+    assert _judge_provider("codex", None).name == "codex"  # the model of the environment judge does not leak
+    assert _judge_provider("none", None) is None
