@@ -111,6 +111,7 @@ read or sent it checks the run in code: `run.json` exists and says `done`, the r
 the SHA-256 of every file it will use matches `artifact_hashes`. This applies to a dry run too. Without `--apply` nothing is sent.
 With `--apply` the result of each target is written to `published.json` (`items`, `complete`, `mode`, `at`); a target that is already
 `complete` is refused unless `--again` is given, and a half-finished target is recorded as `complete: false`.
+`cleanup.py` (`req2test cleanup`) deletes what the receipt says the run created; it lists only, unless `--apply` is given.
 Commands, settings and the receipt format are in [connectors](connectors.md).
 
 ## Output contracts and ids
