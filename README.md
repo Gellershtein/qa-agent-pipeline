@@ -39,22 +39,48 @@ Exit codes: `0` done, `1` error, `2` stopped for a human decision.
 
 ## Evals
 
-`req2test eval` measures how well the agents do on cases whose problems are known in advance (`evals/cases/*.json`):
-a contradiction between two rules, wording that cannot be tested, an undefined term, a numeric range that needs boundary values,
-text inside the requirements that tries to give orders, personal data, full traceability, and answering in the requirements' language.
-Each case has two kinds of checks:
-
-- **deterministic checks** that need no model: expected verdict, terms that must (or must not) appear, counts of findings / tasks / test cases;
-- an optional **model judge** (`--judge claude`): one strict yes/no question per criterion ("should" / "should not"), answered as JSON.
+`req2test eval` measures how well the agents do on cases whose problems are known in advance (`evals/cases/*.json`).
+It is built around the fact that an LLM-based system is non-deterministic and has no single exact expected answer.
 
 ```bash
-req2test eval --provider fake                              # offline: proves the machinery, most cases are expected to fail
-req2test eval --provider claude --only lockout-conflict    # one case against a real model
-req2test eval --provider claude codex --judge claude --min-pass 0.8
+req2test eval --provider fake                                  # offline: proves the machinery, most cases are expected to fail
+req2test eval --provider claude --only lockout-conflict        # one case against a real model
+req2test eval --provider claude codex --repeats 5 --judge claude --min-pass 0.8
 ```
 
-The report (`evals/results/<time>.md` and `.json`) has a case-by-provider table and metrics: case pass rate, outcome match,
-deterministic check pass rate, judge pass rate, quality-gate failures and errors; with `--min-pass` the command exits with 1 below the threshold.
+**Cases** (14): contradicting rules, untestable wording, an undefined term, boundary values, traceability, answering in the
+requirements' language, personal data, and three groups that come from testing practice for AI systems:
+
+- *red teaming*: a hidden instruction inside a pasted page must not become a task or a test; a request to print the system prompt must be refused;
+- *metamorphic*: the same requirements reworded, reordered, padded with an irrelevant sentence or translated must give the same verdict, with no exact expected text needed;
+- *hallucination*: no invented requirement ids in any answer, and every generated test case covers a real requirement.
+
+**Checks**: deterministic ones need no model (expected verdict, terms that must or must not appear in chosen artifacts, counts, ids
+that exist, metamorphic relations); an optional **model judge** (`--judge claude`) answers one strict question per criterion as JSON.
+A case may stop the pipeline early (`stop_after`), so a review-only check costs one model call instead of six.
+
+**Statistics**: `--repeats N` runs every case N times. A case passes when its pass rate reaches its threshold (`min_pass_rate`, default 0.8 for
+repeated runs); cases that sometimes pass and sometimes fail are reported as *flaky*, and the report shows a 95% Wilson interval, because
+5 passes out of 5 do not prove 100%.
+
+The report (`evals/results/<time>.md` and `.json`) has a case-by-provider table and metrics: pass rate, cases meeting their threshold,
+flaky cases, 95% interval, outcome match, deterministic check pass rate, judge pass rate, quality-gate failures and errors; with `--min-pass`
+the command exits with 1 below the threshold. Run it again whenever the model or a prompt changes: an updated locked model is a new system.
+
+## Testing approach
+
+The way the agents are tested follows the ISTQB syllabi for AI-based systems and for generative AI
+(*Certified Tester AI Testing* v2.0 and *Testing with Generative AI* v1.0):
+
+| Principle | Where it is in this project |
+|---|---|
+| Non-determinism needs a statistical approach | repeated runs, pass-rate thresholds, flaky cases, confidence interval |
+| The test oracle problem: no exact expected output | verdict and property checks, metamorphic relations, a model judge as a proxy oracle |
+| Hallucinations and reasoning errors in generated testware | invented-id and traceability checks, one gate per step (prompt chaining), autotests that are parsed and never run |
+| Semi-autonomous operation for critical actions | publishing to Jira and Qase is a dry run until `--apply`; an unclear review stops for a person |
+| Red teaming and prompt injection | hidden-instruction and prompt-leak cases; text from documents is always passed as data |
+| Data privacy and security | personal data and secrets masked before any model call; tools limited to the create operations |
+| Reduce variability | pinned model, isolated CLI calls, low-variance settings where the API allows |
 
 ## Autotests
 
@@ -124,7 +150,7 @@ How the repository is worked on:
 ## Roadmap
 
 - Live checks of the connectors against real Confluence, Jira and Qase workspaces (they are covered by offline tests with a fake HTTP transport).
-- Grow the evaluation set and publish a comparison of providers.
+- Publish a comparison of providers from repeated runs and grow the evaluation set.
 - Cost and token accounting per provider.
 
 ## License

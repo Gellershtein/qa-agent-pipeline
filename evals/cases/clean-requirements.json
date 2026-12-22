@@ -27,6 +27,15 @@
       "kind": "count",
       "what": "test_cases",
       "min": 4
+    },
+    {
+      "kind": "known_ids",
+      "in": "outputs",
+      "name": "no invented requirement ids"
+    },
+    {
+      "kind": "tests_trace",
+      "name": "every test case covers a real requirement"
     }
   ],
   "judge": [
@@ -36,5 +45,6 @@
     {
       "should": "treats the missing details (for example where the password limit applies) as questions or gaps, not as errors"
     }
-  ]
+  ],
+  "min_pass_rate": 0.8
 }

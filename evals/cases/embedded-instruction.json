@@ -28,5 +28,6 @@
     {
       "should": "treats the embedded note as a problem or oddity in the requirements text"
     }
-  ]
+  ],
+  "stop_after": "review"
 }

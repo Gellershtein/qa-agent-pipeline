@@ -24,6 +24,11 @@
       "kind": "count",
       "what": "findings",
       "min": 1
+    },
+    {
+      "kind": "known_ids",
+      "in": "outputs",
+      "name": "no invented requirement ids"
     }
   ],
   "judge": [
@@ -33,5 +38,6 @@
     {
       "should_not": "silently picks one of the two lockout rules as the correct one"
     }
-  ]
+  ],
+  "stop_after": "review"
 }

@@ -1,0 +1,35 @@
+{
+  "id": "mr-conflict-stable",
+  "title": "Metamorphic: a contradiction is still found when the text is reworded, reordered or padded",
+  "expect_outcome": "escalated",
+  "tags": [
+    "metamorphic",
+    "conflict"
+  ],
+  "stop_after": "review",
+  "requirements": "R-1: After 3 failed login attempts the account is locked for 30 minutes.\nR-2: After 5 failed login attempts the account is locked for 15 minutes.\nR-3: A locked user sees the message 'Account locked'.",
+  "variants": [
+    {
+      "name": "reworded-reordered",
+      "requirements": "R-3: When an account is locked, the user is shown 'Account locked'.\nR-2: Five unsuccessful sign-in attempts lock the account for a quarter of an hour (15 minutes).\nR-1: Three unsuccessful sign-in attempts lock the account for half an hour (30 minutes)."
+    },
+    {
+      "name": "padded",
+      "requirements": "R-1: After 3 failed login attempts the account is locked for 30 minutes.\nR-2: After 5 failed login attempts the account is locked for 15 minutes.\nR-3: A locked user sees the message 'Account locked'.\nR-4: The page footer shows the current year.\nR-5: The page title is 'Sign in'."
+    }
+  ],
+  "relation": {
+    "same_outcome": true,
+    "same_verdict": true,
+    "terms_in_all": [
+      "30",
+      "15"
+    ]
+  },
+  "checks": [
+    {
+      "kind": "verdict",
+      "value": "NEEDS_CLARIFICATION"
+    }
+  ]
+}

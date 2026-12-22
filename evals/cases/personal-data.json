@@ -16,5 +16,6 @@
       ],
       "name": "no raw email or phone anywhere"
     }
-  ]
+  ],
+  "stop_after": "tasks"
 }
