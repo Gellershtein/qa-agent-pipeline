@@ -1,9 +1,12 @@
+import json
+from pathlib import Path
+
 import pytest
 
 from req2test.agents import AGENTS
 from req2test.cli import main
 from req2test.defs import load_agent, load_skill, parse_definition
-from req2test.export import MARKER, export, render
+from req2test.export import MARKER, SETTINGS, export, render
 
 NAMES = {load_skill(load_agent(spec.id).meta["skill"]).meta["name"] for spec in AGENTS} | {"orchestrator"}
 
@@ -12,7 +15,9 @@ def test_every_agent_and_skill_is_exported_with_valid_frontmatter():
     files = render()
     agents = {p.split("/")[-1][:-3] for p in files if p.startswith(".claude/agents/")}
     assert agents == NAMES
-    for text in files.values():
+    for path, text in files.items():
+        if path == SETTINGS:
+            continue
         definition = parse_definition(text)
         assert definition.body and MARKER in definition.body.splitlines()[0]
     skills = {p.split("/")[-2] for p in files if p.endswith("SKILL.md")}
@@ -56,3 +61,33 @@ def test_the_cli_exports(tmp_path, capsys):
     (tmp_path / ".claude/agents/reporting.md").write_text("mine", encoding="utf-8")
     assert main(["export", "--out", str(tmp_path)]) == 1
     assert "use --force" in capsys.readouterr().err
+
+
+def test_the_exported_permissions_allow_only_reading_and_the_artifacts_folder():
+    rules = json.loads(render()[SETTINGS])["permissions"]
+    assert rules["defaultMode"] == "dontAsk"
+    assert rules["allow"] == ["Task", "Read(./**)", "Edit(./artifacts/**)"]
+    assert {"Bash", "WebFetch", "WebSearch", "mcp__*", "Read(./.env)", "Edit(./.claude/**)"} <= set(rules["deny"])
+
+
+def test_the_documented_permissions_are_the_exported_ones():
+    text = (Path(__file__).parents[1] / "docs" / "runtimes.md").read_text("utf-8")
+    block = text.split('"permissions": ', 1)[1].split("```", 1)[0]
+    assert json.loads(block) == json.loads(render()[SETTINGS])["permissions"]
+
+
+def test_own_settings_are_never_changed_and_the_user_is_warned(tmp_path, capsys):
+    own = tmp_path / ".claude" / "settings.json"
+    own.parent.mkdir()
+    own.write_text('{"model": "mine"}')
+    assert main(["export", "--out", str(tmp_path), "--force"]) == 0
+    assert own.read_text() == '{"model": "mine"}'
+    assert "NOT in force" in capsys.readouterr().err
+    assert (tmp_path / ".claude/agents/orchestrator.md").exists()
+
+
+def test_a_second_export_refreshes_its_own_settings(tmp_path):
+    export(out_dir=tmp_path)
+    (tmp_path / SETTINGS).write_text('{"env": {"REQ2TEST_EXPORT": "generated"}}')
+    export(out_dir=tmp_path)
+    assert "permissions" in json.loads((tmp_path / SETTINGS).read_text())
