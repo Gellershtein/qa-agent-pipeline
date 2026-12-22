@@ -40,6 +40,35 @@
   by the size Telegram reports and by the bytes actually downloaded. Every file sent back is masked again, and after a stop the chat gets the reason
   and `review.md` (when it exists and was not withheld for a prompt leak).
 
+## Who may do what
+
+Everything that is not listed is refused by the program or the runtime, not by a sentence in a prompt.
+
+| Agent | May | May not | Enforced in |
+|---|---|---|---|
+| The six agents of `req2test run` and the eval judge, on Claude | answer with text | use any tool: files, commands, network | `providers/claude.py` (`--safe-mode --tools ""`) |
+| The same agents on Codex | answer with text; read files (Codex has no mode without file access) | write files, ask for more rights | `providers/codex.py` (`--sandbox read-only`, `approval_policy="never"`) |
+| The orchestrator of `req2test run` | run the steps in a fixed order | be talked into another order: it is code, not a model | `pipeline.py` |
+| The publishing agent | create Jira issues, Qase cases and suites | edit, delete, read files, run commands | `connectors/agent.py` (allow-list of tools) |
+| Exported subagents in Claude Code | read files of the project folder | read `.env` and keys, write, run commands, use the network | `tools: Read` and `.claude/settings.json` |
+| Exported orchestrator in Claude Code | the same, call the subagents, write to `artifacts/` | write anywhere else, change its own permissions, publish | `.claude/settings.json` |
+| `req2test cleanup --apply` | delete the items listed in the receipt of one run | delete anything without the `req2test` mark | `cleanup.py`, no model involved |
+
+Each model agent also has a `## Permissions` part in its role file (`src/req2test/agent_defs/<id>.md`): what it may do, what it must not, and
+when it hands over to a person. These sentences are part of its prompt, so a model can break them; the gate therefore refuses an answer that
+holds another role's section (`ROLE_SECTIONS` in `gates.py`: a verdict, tasks, test cases or autotests from the wrong agent).
+
+| Agent | May produce | Must not |
+|---|---|---|
+| `review` | findings, questions, a verdict | tasks, test cases, code, new requirements |
+| `tasks` | tasks from the review | new findings, test cases, tickets in the tracker |
+| `test-model` | test cases and coverage | changed requirements, invented expected results |
+| `autotests` | pytest files for existing cases | new cases, running code, invented data |
+| `autotests-review` | issues and suggestions | replacement code, changed cases |
+| `report` | a summary, risks, next steps | changed decisions or numbers, a claim that something was published |
+
+On Codex a prompt-injected agent could read a local file into its answer, so prefer Claude or a local model for documents you do not trust.
+
 ## Injection scan, limits and canary
 
 - **Normalisation.** Before masking and scanning, the requirements are NFKC-normalised and stripped of zero-width, bidi-control,

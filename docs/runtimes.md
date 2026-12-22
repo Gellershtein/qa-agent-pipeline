@@ -15,9 +15,37 @@ folder (default: the current folder).
 |---|---|
 | `.claude/agents/orchestrator.md` | the main agent: runs the flow in order, checks each answer against its contract, stops when the review blocks |
 | `.claude/agents/requirement-review.md`, `task-management.md`, `test-design.md`, `test-automation.md`, `test-code-review.md`, `reporting.md` | one subagent per step: role, the data-not-instructions rule and the skill |
+| `.claude/settings.json` | permissions enforced by Claude Code: what the agents may read and write, everything else is refused |
 | `.claude/skills/<name>/SKILL.md` | the skill alone: when to use it, input, algorithm, output contract, limits, injection defence, done criteria |
 
-Safety carried over: the orchestrator gets `tools: Task, Read, Write` (it calls the subagents and writes the artifacts) and is told never to
+### Permissions
+
+`.claude/settings.json` works as an allow-list (`defaultMode: dontAsk` refuses whatever is not allowed):
+
+```json
+"permissions": {
+  "defaultMode": "dontAsk",
+  "allow": ["Task", "Read(./**)", "Edit(./artifacts/**)"],
+  "deny": ["Bash", "WebFetch", "WebSearch", "NotebookEdit", "mcp__*",
+           "Read(./.env)", "Read(./.env.*)", "Read(./**/.env)", "Read(./**/*.pem)", "Read(./**/*.key)", "Read(~/**/.ssh/**)",
+           "Edit(./.claude/**)", "Edit(./.env)"]
+}
+```
+
+The rules cover the whole session in that folder, your own prompts included. Claude Code applies the `deny` part at once and the `allow` part
+only after you have opened the folder interactively and accepted the trust question; until then nothing can be written. For an unattended
+run pass the same rules on the command line:
+
+```bash
+claude -p --agent orchestrator --setting-sources project --strict-mcp-config \
+  --allowedTools "Task,Read(./**),Edit(./artifacts/**)" "Run the full flow on requirements.md"
+```
+
+A `settings.json` that you already have is never changed, not even with `--force`: the command warns you, and you add the block yourself.
+
+### What else is carried over
+
+Safety: the orchestrator gets `tools: Task, Read, Write` (it calls the subagents and writes the artifacts) and is told never to
 create anything in Jira or Qase; the subagents get only `tools: Read`.
 Publishing to Jira and Qase stays a separate `req2test publish` step with its guards.
 

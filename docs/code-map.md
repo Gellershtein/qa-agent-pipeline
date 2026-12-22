@@ -76,7 +76,7 @@ How a case becomes a verdict: `model.py` loads the case → `runner.py` runs the
 | Folder | What |
 |---|---|
 | `src/req2test/skills/<name>/SKILL.md` | the task of an agent: when to use it, input, algorithm, output contract, limits, injection defence, done criteria |
-| `src/req2test/agent_defs/<id>.md` | the role of an agent and the skill it uses |
+| `src/req2test/agent_defs/<id>.md` | the role of an agent, its permissions and the skill it uses |
 | `evals/cases/*.json` | the golden dataset: input, expected and forbidden behaviour, checks |
 | `evals/fixtures/` | a good and a bad answer for the cases that need proof that their checks work |
 | `examples/` | sample requirements and a sample run |
