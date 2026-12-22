@@ -240,6 +240,9 @@ def test_bot_returns_0_when_it_stops(monkeypatch):
         def from_env(cls, provider):
             return cls()
 
+        def prepare(self):
+            return "demo_bot"
+
         def run_forever(self):
             return None
 

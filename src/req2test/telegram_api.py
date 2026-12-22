@@ -1,0 +1,67 @@
+"""Minimal Telegram Bot API client: JSON calls, file download and document upload, on the standard library.
+
+Role: the only place that talks to Telegram. It knows nothing about requirements or runs. The bot token is a part of
+every URL, so each network error is re-raised with the token masked. Called by `telegram_bot`."""
+
+from __future__ import annotations
+
+import json
+import urllib.parse
+import uuid
+
+from .connectors.errors import ApiError, NetworkError
+from .connectors.http import Transport, redact, urllib_transport
+
+# Base URL of the Telegram Bot API.
+API = "https://api.telegram.org"
+
+
+class TelegramApi:
+    """Calls the Bot API with one bot token. Every failure is an `ApiError` whose text never holds the token."""
+
+    def __init__(self, token: str, transport: Transport = urllib_transport) -> None:
+        self.token, self.transport = token, transport
+
+    def _send(self, *args) -> tuple[int, bytes]:
+        """Run the transport and return (status, body); the response headers are not needed here."""
+        try:
+            status, raw, *_headers = self.transport(*args)
+        except NetworkError as exc:
+            raise ApiError(f"Telegram request failed: {redact(str(exc), (self.token,))}") from None
+        return status, raw
+
+    def call(self, method: str, params: dict | None = None):
+        """Call a Bot API method and return its `result`. Raises ApiError on an HTTP error, `ok: false` or an answer that is not JSON."""
+        body = json.dumps(params or {}).encode()
+        status, raw = self._send("POST", f"{API}/bot{self.token}/{method}", {"Content-Type": "application/json"}, body)
+        try:
+            data = json.loads(raw or b"{}")
+        except ValueError:
+            raise ApiError(f"Telegram {method} failed: HTTP {status}, the answer is not JSON", status) from None
+        if status >= 400 or not data.get("ok", False):
+            raise ApiError(f"Telegram {method} failed: {data.get('description', status)}", status)
+        return data["result"]
+
+    def download(self, file_path: str) -> bytes:
+        """Download a file by the path returned from `getFile`. Raises ApiError on an HTTP error."""
+        status, raw = self._send("GET", f"{API}/file/bot{self.token}/{urllib.parse.quote(file_path)}", {}, None)
+        if status >= 400:
+            raise ApiError(f"Telegram file download failed: HTTP {status}", status)
+        return raw
+
+    def send_document(self, chat_id: int, name: str, data: bytes, caption: str = "") -> None:
+        """Upload `data` as a document named `name` (multipart/form-data built by hand, no extra dependency)."""
+        boundary = uuid.uuid4().hex
+        body = b""
+        for key, value in (("chat_id", str(chat_id)), ("caption", caption)):
+            body += f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
+        body += (
+            f'--{boundary}\r\nContent-Disposition: form-data; name="document"; filename="{name}"\r\n'
+            "Content-Type: application/octet-stream\r\n\r\n"
+        ).encode() + data + f"\r\n--{boundary}--\r\n".encode()
+        status, raw = self._send(
+            "POST", f"{API}/bot{self.token}/sendDocument",
+            {"Content-Type": f"multipart/form-data; boundary={boundary}"}, body,
+        )
+        if status >= 400:
+            raise ApiError(f"Telegram sendDocument failed: HTTP {status}: {raw[:200]!r}", status)

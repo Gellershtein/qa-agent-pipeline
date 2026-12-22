@@ -241,10 +241,11 @@ def main(argv: list[str] | None = None) -> int:
 
         try:
             bot = Bot.from_env(get_provider(args.provider))
+            name = bot.prepare()
         except (ConfigError, ValueError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
-        print("Bot started. Press Ctrl+C to stop.", flush=True)
+        print(f"Bot {'@' + name if name else ''} started. Press Ctrl+C to stop.", flush=True)
         try:
             bot.run_forever()
         except KeyboardInterrupt:

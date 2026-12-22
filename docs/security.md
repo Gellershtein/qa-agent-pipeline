@@ -39,6 +39,9 @@
 - **Bot hardening.** The bot stops on `high` and `critical` injection findings unless `R2T_ON_INJECTION=flag` is set. Input is capped at 200 KB both
   by the size Telegram reports and by the bytes actually downloaded. Every file sent back is masked again, and after a stop the chat gets the reason
   and `review.md` (when it exists and was not withheld for a prompt leak).
+- **Bot limits.** One run at a time for the whole bot, and at most `TELEGRAM_MAX_PER_MINUTE` (default 20) messages, commands and buttons per chat in
+  a minute; the chat is warned once and then ignored until it slows down. A button can repeat a step or cancel a run, it cannot skip a gate or a
+  blocker. A cancelled run has the status `cancelled` in `run.json` and cannot be published.
 
 ## Who may do what
 

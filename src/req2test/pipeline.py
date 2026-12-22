@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,7 +32,7 @@ from .injection import (
     scan_notes,
 )
 from .pii import PiiReport, mask_pii
-from .providers import LLMProvider
+from .providers import LLMProvider, ProviderError
 
 # one retry with feedback; a second miss is escalated to a person instead of looping
 MAX_ATTEMPTS = 2
@@ -58,6 +59,28 @@ class InjectionStop(HumanEscalation):
 
 class PromptLeak(HumanEscalation):
     """An agent echoed its system prompt (the canary or the `agent_id:` line)."""
+
+
+class RunCancelled(HumanEscalation):
+    """A person ended the run through its `RunControl`; `run.json` gets the status `cancelled`, so nothing can be published."""
+
+
+class RunControl:
+    """Hooks for a front end that shows progress and lets a person steer a run. The defaults change nothing.
+
+    A hook may block while it waits for a person and may raise `RunCancelled`. It cannot skip a gate or a stop: a review
+    with a blocker, a prompt leak and an injection stop end the run without asking the control."""
+
+    def before_step(self, spec: AgentSpec) -> None:
+        """Called before an agent is asked."""
+
+    def after_step(self, spec: AgentSpec, path: Path) -> bool:
+        """Called when the artifact of a step is saved. Return True to run the same step again."""
+        return False
+
+    def step_failed(self, spec: AgentSpec, error: Exception) -> bool:
+        """Called when the model failed or the gate refused both answers. Return True to try the step again."""
+        return False
 
 
 def _run_agent(provider: LLMProvider, spec: AgentSpec, context: str) -> str:
@@ -90,6 +113,32 @@ def _missing_section(count: int) -> str:
     return f"## Missing inputs\n{count} item(s) the tests need and the requirements do not give: see autotests/MISSING.md."
 
 
+def _save_refused(spec: AgentSpec, exc: HumanEscalation, run_dir: Path) -> None:
+    """Leave a trace of an answer that was not accepted: a mark after a prompt leak, the last refused answer after a gate stop."""
+    if isinstance(exc, PromptLeak):
+        (run_dir / spec.artifact).write_text(LEAK_MARK + "\n", encoding="utf-8")
+    rejected = getattr(exc, "rejected", None)
+    if rejected is not None:  # for a person to read; never hashed or published
+        (run_dir / f"{Path(spec.artifact).stem}.rejected.md").write_text(rejected + "\n", encoding="utf-8")
+
+
+def _save_step(spec: AgentSpec, output: str, run_dir: Path, result: RunResult, outputs: dict[str, str]) -> str:
+    """Write the artifact of one accepted step and return its text; the report gets the counted numbers appended."""
+    if spec.id == "report":
+        output += f"\n\n## Numbers\nCounted by the program from the artifacts.\n\n{counts_table(outputs)}"
+        if "autotests" in result.artifacts:
+            output += "\n\n" + _missing_section(result.missing_inputs)
+    path = run_dir / spec.artifact
+    path.write_text(output + "\n", encoding="utf-8")
+    result.artifacts[spec.id] = path
+    if spec.id == "autotests":
+        shutil.rmtree(run_dir / "autotests", ignore_errors=True)  # files of an earlier attempt at this step
+        write_files(output, run_dir)  # static checks already passed in the gate; nothing is executed
+        write_missing(output, run_dir)
+        result.missing_inputs = len(missing_inputs(output) or [])
+    return output
+
+
 def _new_run_dir(out_dir: str | Path) -> Path:
     """A fresh folder named after the UTC time; a second run in the same second gets a numeric suffix."""
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -111,13 +160,16 @@ def run_pipeline(
     mask: bool = True,
     stop_after: str | None = None,
     on_injection: str = "flag",
+    control: RunControl | None = None,
 ) -> RunResult:
     """requirements -> review -> ... -> report. Each step passes a gate first.
 
     With `mask` (default) personal data and secrets are replaced before any model sees the text and before it is saved.
     `stop_after` ends the run successfully after the agent with that id (handy for cheap, focused evals).
     `on_injection` is `flag` (findings are only reported) or `stop` (a high or critical finding ends the run with
-    status `stopped` before any agent is called; raises `InjectionStop`)."""
+    status `stopped` before any agent is called; raises `InjectionStop`).
+    `control` lets a front end follow the steps, repeat one or cancel the run, see `RunControl`."""
+    control = control or RunControl()
     if on_injection not in POLICIES:
         raise ValueError(f"unknown injection policy {on_injection!r}; choose from {', '.join(POLICIES)}")
     if stop_after is not None and stop_after not in {a.id for a in AGENTS}:
@@ -152,38 +204,30 @@ def run_pipeline(
         for spec in AGENTS:
             if spec.id == "report":
                 context += f"\n\n# Numbers of the run (counted by the program)\n\n{counts_table(outputs)}"
-            try:
-                output = _run_agent(provider, spec, context)
-            except HumanEscalation as exc:
-                artifact = next(a.artifact for a in AGENTS if a.id == exc.step)
-                if isinstance(exc, PromptLeak):
-                    (run_dir / artifact).write_text(LEAK_MARK + "\n", encoding="utf-8")
-                rejected = getattr(exc, "rejected", None)
-                if rejected is not None:  # the last answer the gate refused, for a person to read; never hashed or published
-                    (run_dir / f"{Path(artifact).stem}.rejected.md").write_text(rejected + "\n", encoding="utf-8")
-                _write_meta(run_dir, provider, status="escalated", reason=f"[{exc.step}] {exc.reason}", extra=meta_extra)
-                raise
-            path = run_dir / spec.artifact
-            if spec.id == "report":
-                output += f"\n\n## Numbers\nCounted by the program from the artifacts.\n\n{counts_table(outputs)}"
-                if "autotests" in result.artifacts:
-                    output += "\n\n" + _missing_section(result.missing_inputs)
-            outputs[spec.id] = output
-            path.write_text(output + "\n", encoding="utf-8")
-            result.artifacts[spec.id] = path
-            if spec.id == "autotests":
-                write_files(output, run_dir)  # static checks already passed in the gate; nothing is executed
-                gaps = missing_inputs(output) or []
-                write_missing(output, run_dir)
-                result.missing_inputs = len(gaps)
-            reason = needs_human(spec, output)
-            if reason:
-                _write_meta(run_dir, provider, status="escalated", reason=reason, extra=meta_extra)
-                raise HumanEscalation(spec.id, reason)
-            context += f"\n\n# {spec.role} output ({spec.id})\n\n{output}"
+            again = True
+            while again:  # a person may ask for the same step once more; without a control it runs once
+                control.before_step(spec)
+                try:
+                    output = _run_agent(provider, spec, context)
+                except (HumanEscalation, ProviderError) as exc:
+                    if not isinstance(exc, PromptLeak) and control.step_failed(spec, exc):
+                        continue
+                    if isinstance(exc, HumanEscalation):
+                        _save_refused(spec, exc, run_dir)
+                        _write_meta(run_dir, provider, status="escalated", reason=f"[{exc.step}] {exc.reason}", extra=meta_extra)
+                    raise
+                outputs[spec.id] = _save_step(spec, output, run_dir, result, outputs)
+                reason = needs_human(spec, output)
+                if reason:
+                    _write_meta(run_dir, provider, status="escalated", reason=reason, extra=meta_extra)
+                    raise HumanEscalation(spec.id, reason)
+                again = control.after_step(spec, result.artifacts[spec.id])
+            context += f"\n\n# {spec.role} output ({spec.id})\n\n{outputs[spec.id]}"
             if spec.id == stop_after:
                 break
     except HumanEscalation as exc:
+        if isinstance(exc, RunCancelled):
+            _write_meta(run_dir, provider, status="cancelled", reason=exc.reason, extra=meta_extra)
         exc.run_dir = run_dir  # lets a front end find the partial artifacts of a stopped run
         raise
     except Exception as exc:
