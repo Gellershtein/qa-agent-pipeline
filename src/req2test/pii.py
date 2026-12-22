@@ -61,6 +61,8 @@ _SPOKEN = re.compile(
 _AUTH_HEADER = re.compile(r"(?i)(\bauthorization\s*[:=]\s*)(?:basic|bearer|token)\s+[A-Za-z0-9._~+/=-]{6,}")
 # A bare `Basic <base64>` credential.
 _BASIC = re.compile(r"\bBasic\s+(?P<value>[A-Za-z0-9+/]{12,}={0,2})(?![A-Za-z0-9+/=])")
+# A code spelled out one character at a time ("d e m o - 0 0 0 0"): ten or more single characters split by single spaces.
+_SPELLED = re.compile(r"(?<![\w-])(?:[A-Za-z0-9-] ){9,}[A-Za-z0-9-](?![\w-])")
 # Punctuation that makes a value look like a generated secret rather than a word.
 _SYMBOLS = re.compile(r"[!@#$%^&*+/=~|\\?]")
 
@@ -204,4 +206,10 @@ def mask_pii(text: str) -> tuple[str, PiiReport]:
             return f"[{kind}]"
 
         text = pattern.sub(repl, text)
+
+    def sub_spelled(_m: re.Match[str]) -> str:
+        report.add("SECRET")
+        return "[SECRET]"
+
+    text = _SPELLED.sub(sub_spelled, text)
     return text, report
