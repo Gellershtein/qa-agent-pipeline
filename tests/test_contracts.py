@@ -1,0 +1,71 @@
+import pytest
+
+from req2test.agents import AGENTS
+from req2test.gates import check_gate
+from req2test.providers import FakeProvider
+
+SPEC = {a.id: a for a in AGENTS}
+FAKE = FakeProvider()
+
+
+def canned(agent_id):
+    return FAKE.complete(f"agent_id: {agent_id}\n", "").text
+
+
+@pytest.mark.parametrize("agent_id", [a.id for a in AGENTS])
+def test_the_canned_answers_follow_every_contract(agent_id):
+    gate = check_gate(SPEC[agent_id], canned(agent_id))
+    assert gate.passed, gate.issues
+
+
+def issues(agent_id, text):
+    return check_gate(SPEC[agent_id], text).issues
+
+
+def test_review_findings_need_id_severity_and_requirement():
+    base = canned("review")
+    assert issues("review", base.replace('F-1 [major] (R-1) "shows an error"', "R-1"))
+    assert issues("review", base.replace("[major]", "[huge]"))
+    assert issues("review", base.replace("(R-1) ", ""))
+    assert issues("review", base.replace("- Q-1:", "-"))
+    none = base.replace("- F-1 [major] (R-1) \"shows an error\": the login error text is not specified.", "None")
+    assert not issues("review", none)
+
+
+def test_review_verdict_must_be_readable_and_consistent_with_blockers():
+    base = canned("review")
+    assert any("Verdict" in i for i in issues("review", base.replace("READY", "Looks fine")))
+    blocked = base.replace("[major]", "[blocker]")
+    assert any("contradicts" in i for i in issues("review", blocked))
+    assert not issues("review", blocked.replace("READY", "NEEDS_CLARIFICATION"))
+    duplicate = base.replace("## Open questions", '- F-1 [minor] (R-2) "x": y\n\n## Open questions')
+    assert any("unique" in i for i in issues("review", duplicate))
+
+
+def test_tasks_must_name_a_finding_or_question_and_fit_on_one_line():
+    assert not issues("tasks", "## Tasks\nNone\n")
+    assert any("resolves" in i for i in issues("tasks", "## Tasks\n1. Clarify the limit - ask the analyst.\n"))
+    assert any("one numbered line" in i for i in issues("tasks", "## Tasks\n1. Clarify (F-1)\n   second line\n"))
+    assert not issues("tasks", "## Tasks\n1. Clarify the limit (F-1, R-2).\n2. Add data (Q-1).\n")
+
+
+def test_test_model_needs_complete_cases_and_a_consistent_coverage_section():
+    base = canned("test-model")
+    assert not issues("test-model", base)
+    assert any("Expected" in i for i in issues("test-model", base.replace("- Expected: the dashboard opens\n", "")))
+    assert any("Covers" in i for i in issues("test-model", base.replace("- Covers: R-3", "- Covers: none")))
+    assert any("Coverage" in i for i in issues("test-model", base.replace("R-1: TC-2", "R-1 -> TC-2")))
+    assert any("does not list" in i for i in issues("test-model", base.replace("R-3: TC-1", "R-3: TC-2")))
+    assert any("no line" in i for i in issues("test-model", base.replace("R-3: TC-1\n", "")))
+    assert any("unique" in i for i in issues("test-model", base.replace("TC-2", "TC-1", 1)))
+    assert not issues("test-model", base + "R-9: UNCOVERED\n")
+
+
+def test_autotests_review_and_report_have_checkable_lines():
+    review = canned("autotests-review")
+    assert any("Traceability" in i for i in issues("autotests-review", review.replace("TC-1: covered -", "TC-1 is fine:")))
+    assert any("Issues" in i for i in issues("autotests-review", review.replace("[low]", "(low)")))
+    report = canned("report")
+    assert any("Risks" in i for i in issues("report", report.replace("- [medium]", "- big risk:")))
+    assert any("Next steps" in i for i in issues("report", report.replace("1. Close", "Close")))
+    assert not issues("report", report.replace("- [medium] The lockout threshold is unknown (Q-1, R-2).", "None"))

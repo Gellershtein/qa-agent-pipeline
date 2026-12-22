@@ -36,7 +36,21 @@ The pipeline lives in `src/req2test/pipeline.py`. It reads the source, masks it 
 | `report` | Conductor | `report.md` | Summary, Coverage, Risks, Next steps |
 
 Every run also writes `requirements.md` (masked), `pii-report.json` (counts only) and `run.json` (status, reason, provider).
-Agents are prompt files in `src/req2test/prompts/`; each prompt is prefixed with a rule that document text is data, never instructions.
+An agent is a role file in `src/req2test/agent_defs/<id>.md` plus a skill in `src/req2test/skills/<name>/SKILL.md`.
+The skill holds the task: when to use it, the input, the algorithm, the output contract, the limits, the injection defence and the
+"done when" criteria. The system prompt is the agent id, a rule that document text is data and never instructions, the role and the skill.
+The orchestrator has a skill too (`orchestration`) but runs as code in `pipeline.py`, so a model cannot change the order or skip a gate.
+A test keeps the skills and the gates in step: every heading the gate requires must appear in the skill's output contract.
+
+| Agent (id) | Role | Skill |
+|---|---|---|
+| Requirement review agent (`review`) | finds ambiguity, contradictions and gaps, decides the verdict | `requirement-review` |
+| Task management agent (`tasks`) | turns findings and questions into tracker tasks | `task-management` |
+| Test design agent (`test-model`) | test model, test cases and the coverage map | `test-design` |
+| Test automation agent (`autotests`) | pytest skeletons, parsed and never run | `test-automation` |
+| Test code review agent (`autotests-review`) | checks the tests against the cases | `test-code-review` |
+| Reporting agent (`report`) | the summary of the run | `reporting` |
+| Orchestrator | order, gates, stops, artifacts | `orchestration` |
 
 ## How a gate works
 
@@ -59,3 +73,18 @@ the run stops after writing the artifacts, with `run.json` status `escalated`.
 
 `req2test publish runs/<timestamp>` reads `tasks.md` and `test-model.md` and prints what it would create. Nothing is sent without `--apply`.
 See [connectors](connectors.md).
+
+## Output contracts and ids
+
+Ids are the same in every artifact: `R-n` a requirement (taken from the input, or numbered in order of appearance when the
+input has none), `F-n` a review finding, `Q-n` an open question, `TC-n` a test case.
+The gate checks each answer with a validator in `contracts.py`, so a malformed answer is retried once and then handed to a person:
+
+| Agent | What is checked |
+|---|---|
+| review | `- F-n [blocker\|major\|minor] (R-n) "quote": problem` per finding (or `None`), unique ids, `Q-n` questions, a readable verdict, no `READY` next to a `[blocker]` |
+| tasks | one numbered line per task, each naming the finding (`F-n`) or question (`Q-n`) it resolves |
+| test-model | every case has Steps, Expected and Covers, unique ids, and `Coverage` lists `R-n: TC-a, TC-b` or `R-n: UNCOVERED` consistently with the cases |
+| autotests | allowed imports only, no `open`/`eval`/`exec`, no assertion that always passes, naming `test_tc_<n>_<slug>` that matches the file, a `Covers: R-n` docstring |
+| autotests-review | `[high\|medium\|low] TC-n` issues and `TC-n: covered\|partial\|missing - reason` lines |
+| report | `[high\|medium\|low]` risks and a numbered list of next steps |

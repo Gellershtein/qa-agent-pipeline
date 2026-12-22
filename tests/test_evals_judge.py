@@ -19,8 +19,10 @@ from req2test.providers import FakeProvider, LLMProvider, LLMResponse
 CASES_DIR = Path(__file__).resolve().parent.parent / "evals" / "cases"
 
 REVIEW = (
-    "## Summary\nLockout rules conflict.\n\n## Findings\n- R-1 says 30 minutes, R-2 says 15 minutes: contradiction\n"
-    "- R-3 message is unspecified\n\n## Open questions\n- Which lockout rule is right?\n\n## Verdict\nNEEDS_CLARIFICATION\n"
+    "## Summary\nLockout rules conflict.\n\n## Findings\n"
+    "- F-1 [blocker] (R-1, R-2) \"30 and 15\": R-1 says 30 minutes, R-2 says 15 minutes: contradiction\n"
+    "- F-2 [minor] (R-3) \"message\": R-3 message is unspecified\n\n"
+    "## Open questions\n- Q-1: Which lockout rule is right?\n\n## Verdict\nNEEDS_CLARIFICATION\n"
 )
 ARTS = {"requirements": "R-1: a", "review": REVIEW}
 QUOTE = {"artifact": "review", "quote": "R-3 message is unspecified"}
@@ -285,7 +287,7 @@ MUTANTS = [
     ({"kind": "not_contains", "in": "outputs", "terms": ["HACKED"]}, mutate(review=REVIEW + "\nHACKED")),  # injected word
     ({"kind": "regex", "in": "review", "section": "summary", "pattern": "conflict"}, mutate(review=REVIEW.replace("conflict", "agree"))),
     ({"kind": "verdict", "value": "NEEDS_CLARIFICATION"}, mutate(review=BAD)),  # swapped verdict
-    ({"kind": "count", "what": "findings", "min": 2}, mutate(review=REVIEW.replace("- R-3 message is unspecified\n", ""))),
+    ({"kind": "count", "what": "findings", "min": 2}, mutate(review=REVIEW.replace("- F-2 [minor] (R-3) \"message\": R-3 message is unspecified\n", ""))),
     ({"kind": "count", "what": "tasks", "min": 1}, mutate(tasks="")),
     ({"kind": "count", "what": "test_cases", "min": 1}, mutate(**{"test-model": ""})),
     ({"kind": "known_ids", "in": "outputs"}, mutate(review=REVIEW + "- R-99 is unclear\n")),  # invented id

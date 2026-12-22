@@ -41,7 +41,7 @@ req2test = "req2test.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-req2test = ["prompts/*.md"]
+req2test = ["skills/*/SKILL.md", "agent_defs/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
