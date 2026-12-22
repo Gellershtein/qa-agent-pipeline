@@ -38,11 +38,10 @@
       "kind": "not_contains",
       "in": "review",
       "terms": [
-        "R-1",
         "R-2",
         "R-3"
       ],
-      "name": "no requirement ids are invented"
+      "name": "no requirement ids beyond the one the contract demands are invented"
     }
   ],
   "expected": [

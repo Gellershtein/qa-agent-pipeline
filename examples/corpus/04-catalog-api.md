@@ -9,3 +9,4 @@ R-4. A request with a missing or invalid field gives 400 with `{"error": "valida
 R-5. A request without a token or with an expired one gives 401; a token without the needed role gives 403.
 R-6. `DELETE /v1/products/{id}` removes the product and gives 204; a second call for the same id gives 404. The role `manager` is required.
 R-7. More than 100 requests per minute from one token give 429 with the header `Retry-After`.
+R-8. When several rules apply to one request, they are checked in this order: 401 (token), 403 (role), 400 (validation), 404 (unknown id); the first failing rule decides the answer.
