@@ -30,7 +30,7 @@ Two or three sentences on the overall quality.
 ## Findings
 One bullet per problem, in exactly this shape (a machine reads it), or `None`:
 `- F-1 [major] (R-2) "quoted requirement": what is wrong`
-Name every requirement the finding concerns in the brackets, e.g. `(R-2, R-5)`. Severity is one of:
+Name every requirement the finding concerns in the brackets, e.g. `(R-2, R-5)`; for text without an id write `(no id)`. Severity is one of:
 - `[blocker]`: tests cannot be designed until a person answers (a contradiction without a priority, a key rule or
   expected result missing, an impossible condition);
 - `[major]`: tests can be designed, but a likely defect or a risky gap remains (an undefined term, an unstated boundary);

@@ -99,3 +99,22 @@ def test_coverage_accepts_a_note_line_but_not_other_prose():
     assert not issues("test-model", base + "\nNote: the fractional part of R-1 is an open question.\n")
     assert not issues("test-model", base + "\n**Note:** see Q-1.\n")
     assert any("Coverage" in i for i in issues("test-model", base + "\nNotable gaps remain in R-1.\n"))
+
+
+def test_a_finding_may_have_an_indented_list_of_details():
+    def review(findings):
+        return f"## Summary\ns\n\n## Findings\n{findings}\n\n## Open questions\nNone\n\n## Verdict\nREADY: ok\n"
+
+    first = '- F-1 [major] (R-1) "a": not defined:'
+    assert not issues("review", review(f"{first}\n  - when it starts;\n  - when it ends\n- F-2 [minor] (R-2) \"b\": wording"))
+    for bad in ("  - when it starts", f"{first}\n- when it starts", f"{first}\n  - F-2 (R-2) hidden", f"{first}\n  - [blocker] hidden"):
+        assert any("Findings" in i for i in issues("review", review(bad))), bad
+
+
+def test_a_finding_about_text_without_an_id_is_marked():
+    def problems(where):
+        return issues("review", f'## Summary\ns\n\n## Findings\n- F-1 [minor] {where} "a": vague\n\n## Open questions\nNone\n\n## Verdict\nREADY: ok\n')
+
+    assert not problems("(no id)") and not problems("(Acceptance)") and not problems("(Out of scope)") and not problems("(R-1)")
+    for bad in ("", "()", "(R2)", "(R-1 and more)", "(1)", "(various)"):
+        assert any("Findings" in i for i in problems(bad)), bad
