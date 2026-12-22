@@ -19,6 +19,7 @@ pipeline.py       orchestrator: runs the agents in order, owns run.json and the 
 review → tasks → test model → autotests → autotests review → report
    ▼
 publish.py        guard (status, blocker, hashes), order Jira → Qase, receipt published.json
+evidence.py       screenshots of what the receipt lists (`req2test evidence`)
 cleanup.py        deletes what the receipt lists (`req2test cleanup`)
    │  connectors/jira*.py, connectors/qase*.py, connectors/agent.py
    ▼

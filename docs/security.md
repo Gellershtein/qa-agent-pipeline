@@ -60,6 +60,7 @@ Everything that is not listed is refused by the program or the runtime, not by a
 | The publishing agent | create Jira issues, Qase cases and suites | edit, delete, read files, run commands | `connectors/agent.py` (allow-list of tools) |
 | Exported subagents in Claude Code | read files of the project folder | read `.env` and keys, write, run commands, use the network | `tools: Read` and `.claude/settings.json` |
 | Exported orchestrator in Claude Code | the same, call the subagents, write to `artifacts/` | write anywhere else, change its own permissions, publish | `.claude/settings.json` |
+| `req2test evidence` | open the pages of the items in the receipt of one run and take a picture | click, type, send a form, open another address, see a password | `evidence.py`, a browser profile the person signed in to |
 | `req2test cleanup --apply` | delete the items listed in the receipt of one run | delete anything without the `req2test` mark | `cleanup.py`, no model involved |
 
 Each model agent also has a `## Permissions` part in its role file (`src/req2test/agent_defs/<id>.md`): what it may do, what it must not, and

@@ -19,7 +19,7 @@ from .publish import TARGETS
 _KEY = re.compile(r"[A-Z][A-Z0-9]*-[1-9]\d*")
 
 
-def _receipt(run: Path) -> dict:
+def read_receipt(run: Path) -> dict:
     """The run's `published.json`; a run without one published nothing, which is reported as an error."""
     path = run / "published.json"
     if not path.is_file():
@@ -43,23 +43,33 @@ def keys_to_delete(receipt: dict, target: str) -> list[str]:
 
 def _record_deleted(run: Path, target: str, key: str) -> None:
     """Add one deleted key to the receipt."""
-    receipt = _receipt(run)
+    receipt = read_receipt(run)
     entry = receipt.setdefault("cleanup", {}).setdefault(target, {"deleted": []})
     entry["deleted"].append(key)
     entry["at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     (run / "published.json").write_text(json.dumps(receipt, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
-def cleanup_run(run_dir: str | Path, targets: tuple[str, ...], apply: bool = False) -> dict[str, list[str]]:
+def cleanup_run(run_dir: str | Path, targets: tuple[str, ...], apply: bool = False, need_evidence: bool = False) -> dict[str, list[str]]:
     """Delete what the run published and return the keys per target. Without `apply` it only lists them.
+
+    With `need_evidence` nothing is deleted until every item has a picture in the run folder (`req2test evidence`).
 
     Both services are cleaned through their REST APIs, never by an agent: the Qase MCP server wants a person to confirm
     every deletion, which an unattended agent cannot do. Settings and the project of every key are checked before the first deletion."""
     run = Path(run_dir)
-    receipt = _receipt(run)
+    receipt = read_receipt(run)
     plan = {t: keys for t in TARGETS if t in targets and (keys := keys_to_delete(receipt, t))}
     if not apply:
         return plan
+    if need_evidence:
+        from .evidence import missing_evidence
+
+        if lacking := missing_evidence(run, plan):
+            raise ConfigError(
+                f"{len(lacking)} item(s) have no screenshot yet ({', '.join(lacking[:3])}), nothing was deleted. "
+                f"Take them with `req2test evidence {run}`, or add --without-evidence"
+            )
     cleaners = {}
     for target, keys in plan.items():
         if target == "jira":
@@ -78,5 +88,5 @@ def cleanup_run(run_dir: str | Path, targets: tuple[str, ...], apply: bool = Fal
         except PermissionDenied as exc:
             if target != "qase":
                 raise
-            raise ConfigError(f"{exc}\nDelete the suite of this run (`req2test {run.name}`) or these cases by hand in Qase: {', '.join(keys_to_delete(_receipt(run), target))}") from exc
+            raise ConfigError(f"{exc}\nDelete the suite of this run (`req2test {run.name}`) or these cases by hand in Qase: {', '.join(keys_to_delete(read_receipt(run), target))}") from exc
     return plan
