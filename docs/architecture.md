@@ -62,7 +62,7 @@ Every run also writes these files next to the agent artifacts:
 The findings of the scan are also given to every agent as a short note before the requirements; the agents treat the document as data either way.
 An agent that echoes its system prompt (a canary string or the `agent_id:` line) stops the run with status `escalated`.
 The context for one agent is limited by `R2T_MAX_CONTEXT_CHARS`.
-An agent is a role file in `src/req2test/agent_defs/<id>.md` plus a skill in `src/req2test/skills/<name>/SKILL.md`.
+An agent is a role file in `src/req2test/agent_defs/<id>.md` (who it is, what it may and must not do) plus a skill in `src/req2test/skills/<name>/SKILL.md`.
 The skill holds the task: when to use it, the input, the algorithm, the output contract, the limits, the injection defence and the
 "done when" criteria. The system prompt is the agent id, a rule that document text is data and never instructions, the role and the skill.
 The orchestrator has a skill too (`orchestration`) but runs as code in `pipeline.py`, so a model cannot change the order or skip a gate.

@@ -24,6 +24,10 @@ class HumanEscalation(Exception):
         self.reason = reason
 
 
+# Sections that are the work of one role. An agent that writes another role's section went beyond its permissions.
+ROLE_SECTIONS = {"Verdict": "review", "Tasks": "tasks", "Test cases": "test-model", "Autotests": "autotests"}
+
+
 @dataclass
 class GateResult:
     """`passed` is True when there are no `issues`; issues are written for the model to fix on the retry."""
@@ -33,7 +37,8 @@ class GateResult:
 
 
 def check_gate(spec: AgentSpec, output: str) -> GateResult:
-    """Deterministic quality gate: every required section exists, is unique, is not empty and matches its format.
+    """Deterministic quality gate: every required section exists, is unique, is not empty and matches its format,
+    and no section belongs to another role (`ROLE_SECTIONS`).
 
     The agent-specific `validator` then adds its own checks. Used for both the retry prompt and the final escalation."""
     sections = _sections(output)
@@ -50,6 +55,9 @@ def check_gate(spec: AgentSpec, output: str) -> GateResult:
             issues.append(f"section '## {heading}' is empty")
         elif heading in spec.section_formats and not re.search(spec.section_formats[heading], body, re.MULTILINE):
             issues.append(f"section '## {heading}' does not follow the required format")
+    for heading, owner in ROLE_SECTIONS.items():
+        if owner != spec.id and heading.lower() in sections:
+            issues.append(f"section '## {heading}' is the work of the {owner} agent: remove it, you may not do another agent's work")
     if spec.validator:
         issues.extend(spec.validator(output))
     return GateResult(not issues, issues)

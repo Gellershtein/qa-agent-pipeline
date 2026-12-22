@@ -164,6 +164,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 1
         print("\n".join(str(path) for path in written))
+        if not any(path.name == "settings.json" for path in written):
+            print("warning: .claude/settings.json is yours and was not changed, so the agent permissions are NOT in force; "
+                  "copy the `permissions` block from docs/runtimes.md", file=sys.stderr)
         print(f"Wrote {len(written)} file(s). They are generated: edit agent_defs/ and skills/, then export again.")
         return 0
 
