@@ -17,7 +17,7 @@
     MultiEdit, Write, NotebookEdit, NotebookRead, Read, Glob, Grep, LS, WebFetch, WebSearch, Task, Agent, TodoWrite,
     ExitPlanMode, SlashCommand, Skill, PowerShell, Monitor). It cannot read `.env` or `~/.ssh` and paste them into a ticket.
   - Only create-style MCP tools (`mcp__<server>__create...`, plus the Atlassian site-id lookup) from a validated allow-list, no wildcards.
-  - Always `--strict-mcp-config` with one server: a minimal config generated for Jira, for Qase from `R2T_QASE_MCP_URL`, or the file in
+  - Always `--strict-mcp-config` with one server: a minimal config generated for Jira, for Qase (`R2T_QASE_MCP_URL` or the server hosted by Qase), or the file in
     `R2T_MCP_CONFIG`. With none of them the call is refused instead of connecting every MCP server of the user.
   - No user settings (`--setting-sources project`); no Jira, Qase, Telegram or `R2T_*` variables and nothing named `*_TOKEN`,
     `*_SECRET`, `*_PASSWORD`, `*_KEY` in its environment (`ANTHROPIC_*` and `CLAUDE_*` are kept); a random delimiter around the data.

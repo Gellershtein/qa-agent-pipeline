@@ -13,9 +13,9 @@ One Atlassian site and one personal API token serve Confluence (read) and Jira. 
 | `QASE_PROJECT` | Qase | project code, for example `DEMO` |
 | `QASE_API_TOKEN` | Qase REST mode only | |
 | `R2T_QASE_MCP_TOOLS` | Qase MCP mode | override the allowed MCP tool names |
-| `R2T_QASE_MCP_URL` | Qase MCP mode | HTTP endpoint of the Qase MCP server (or set `R2T_MCP_CONFIG` to a config file) |
+| `R2T_QASE_MCP_URL` | Qase MCP mode | HTTP endpoint of the Qase MCP server (default: `https://mcp.qase.io/mcp`, the server hosted by Qase) |
 | `QASE_SUITE_TITLE` | Qase REST mode | suite that receives the cases (default `req2test <run folder name>`) |
-| `R2T_MCP_CONFIG` | MCP modes | path to an MCP config file passed to `claude --strict-mcp-config`, so the agent sees only the servers in it; without it the config is generated from the Jira URL or from `R2T_QASE_MCP_URL`, and a run with neither is refused |
+| `R2T_MCP_CONFIG` | MCP modes | path to an MCP config file passed to `claude --strict-mcp-config`, so the agent sees only the servers in it; without it the config is generated from the Jira URL or the Qase URL |
 | `R2T_HTTP_TIMEOUT` | REST modes, Confluence | request timeout in seconds (default `30`) |
 | `R2T_HTTP_RETRIES` | REST modes, Confluence | retries after a transient error (default `3`) |
 | `R2T_MAX_SOURCE_CHARS` | Confluence | the page text is cut after this many characters, with a warning at the top (default `200000`) |
@@ -53,7 +53,13 @@ req2test publish runs/<timestamp> --to qase --apply            # MCP mode (defau
 req2test publish runs/<timestamp> --to qase --qase-mode rest --apply
 ```
 
-Cases carry steps, expected result and requirement tags. MCP mode needs a Qase MCP server registered for `claude`.
+Cases carry steps, expected result and requirement tags. MCP mode starts `claude -p` allowed to use only the
+two Qase tools that create a case or a suite; it cannot edit or delete. Connect the server once
+(`claude mcp add --transport http qase https://mcp.qase.io/mcp`, then sign in with `/mcp`). The hosted server signs in with a Qase account and
+needs no API token, but Qase serves it only on paid plans and during a trial. REST mode calls the API with `QASE_API_TOKEN`.
+
+If the MCP tools do not load because the connection dropped, the call is repeated up to three times. It is repeated only when the event stream
+shows that no tool was available and none was called, so a repeat cannot create duplicates.
 
 ## Publishing
 

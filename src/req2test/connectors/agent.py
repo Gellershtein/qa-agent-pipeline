@@ -13,10 +13,12 @@ import os
 import re
 import secrets
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 
 from ..providers._cli import clean_env, run_cli
+from ..providers.base import ProviderError
 from .errors import ApiError, ConfigError, PartialFailure
 
 # A runner takes one prompt and returns the agent's reply; tests inject a fake one.
@@ -26,9 +28,10 @@ AgentRunner = Callable[[str], str]
 # The only tools a publishing agent may be given: tools that create, plus one read needed to find the site id.
 # Server names may hold single underscores (`claude_ai_Atlassian_Rovo`), never `__`, which separates the parts.
 _ALLOWED_TOOL = re.compile(
-    r"mcp__(?:[A-Za-z0-9-]|_(?!_))+__(create[A-Za-z0-9_]*|getAccessibleAtlassianResources)"
+    r"mcp__(?:[A-Za-z0-9-]|_(?!_))+__(create[A-Za-z0-9_]*|qase_(?:case|suite)_create|getAccessibleAtlassianResources)"
 )
-# Names of tools allowed for the agent: `mcp__<server>__create*` plus the one site-id lookup.
+# Names of tools allowed for the agent: `mcp__<server>__create*`, the two Qase tools that create a case or a suite
+# (listed by name, because Qase puts the verb last), and the one site-id lookup.
 # Every built-in tool of the CLI. `--tools ""` already removes them; the deny list repeats it so a changed CLI
 # default or a settings file cannot bring one back.
 _DENIED_BUILTINS = (
@@ -47,7 +50,7 @@ def validate_tools(tools: str) -> str:
     if not names or bad:
         raise ConfigError(
             f"refusing to run the publishing agent with tools {bad or tools!r}: only create-style MCP tools "
-            "(mcp__<server>__create...) are allowed, no wildcards"
+            "(mcp__<server>__create..., or qase_case_create and qase_suite_create) are allowed, no wildcards"
         )
     return ",".join(names)
 
@@ -62,6 +65,37 @@ def mcp_config_file(server: str, url: str) -> str:
     return path
 
 
+# The connection to an MCP server can drop while its tool list loads; the agent then has nothing to call.
+_CONNECT_ATTEMPTS = 3
+_RETRY_PAUSE = 2.0  # seconds
+
+
+def read_stream(output: str, allowed: str) -> tuple[str, bool]:
+    """Split the CLI event stream into (final answer, may the call be repeated).
+
+    Repeating is safe only when the stream proves that nothing was created: the session started without any allowed tool
+    and no tool was called. The agent's own words are never used for this decision."""
+    events = []
+    for line in output.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            events.append(event)
+    start = next((e for e in events if e.get("type") == "system" and e.get("subtype") == "init"), None)
+    final = next((e for e in reversed(events) if e.get("type") == "result"), None)
+    if start is None or final is None:
+        raise ProviderError("the publishing agent returned no readable event stream; check the remote project before a new attempt")
+    called = any(
+        isinstance(block, dict) and block.get("type") == "tool_use"
+        for e in events if e.get("type") == "assistant"
+        for block in (e.get("message") or {}).get("content") or []
+    )
+    has_tool = bool(set(allowed.split(",")) & set(start.get("tools") or []))
+    return str(final.get("result") or ""), not has_tool and not called
+
+
 def claude_runner(
     tools_env: str,
     default_tools: str,
@@ -74,6 +108,7 @@ def claude_runner(
     available (`--tools ""`, and every one is also denied by name), and only one MCP server is connected: the config in
     R2T_MCP_CONFIG, or a minimal one generated for `mcp_server`. Without either the call is refused. The child
     process does not inherit Jira, Qase or Telegram credentials. The prompt goes in on stdin.
+    When the MCP tools did not load and nothing was called, the call is repeated (see `read_stream`).
 
     Returns a function `prompt -> answer`. Raises ConfigError at once for a bad tool list and, when the function is
     called, for a missing MCP configuration."""
@@ -83,7 +118,7 @@ def claude_runner(
     def run(prompt: str) -> str:
         """One confined `claude -p` call; the generated MCP config file is removed afterwards."""
         argv = ["claude", "-p", "--model", model, "--tools", "", "--allowedTools", allowed,
-                "--disallowedTools", _DENIED_BUILTINS, "--setting-sources", "project"]
+                "--disallowedTools", _DENIED_BUILTINS, "--setting-sources", "project", "--output-format", "stream-json", "--verbose"]
         config = os.environ.get("R2T_MCP_CONFIG")
         cleanup = None
         if not config and mcp_server:
@@ -92,7 +127,15 @@ def claude_runner(
             raise ConfigError("no MCP server configured for the publishing agent: set R2T_MCP_CONFIG to a config file")
         argv += ["--strict-mcp-config", "--mcp-config", config]
         try:
-            return run_cli(argv, prompt, env=clean_env())
+            for attempt in range(1, _CONNECT_ATTEMPTS + 1):
+                answer, repeat = read_stream(run_cli(argv, prompt, env=clean_env()), allowed)
+                if not repeat:
+                    return answer
+                if attempt < _CONNECT_ATTEMPTS:
+                    time.sleep(_RETRY_PAUSE)
+            raise ProviderError(
+                f"the MCP tools did not load in {_CONNECT_ATTEMPTS} attempts, nothing was created: check the server and its sign-in"
+            )
         finally:
             if cleanup:
                 Path(cleanup).unlink(missing_ok=True)

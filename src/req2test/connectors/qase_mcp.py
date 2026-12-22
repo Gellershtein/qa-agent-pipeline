@@ -18,14 +18,17 @@ from .parse import TestCaseItem, parse_test_cases
 
 # Tag put on every created case.
 TAG = "req2test"
-# Tool names depend on the Qase MCP server you registered; override with R2T_QASE_MCP_TOOLS.
-DEFAULT_TOOLS = "mcp__qase__create_case,mcp__qase__create_suite"
+# Tool names of the server hosted by Qase; for another server override them with R2T_QASE_MCP_TOOLS.
+DEFAULT_TOOLS = "mcp__qase__qase_case_create,mcp__qase__qase_suite_create"
+# The server hosted by Qase: signs in with a Qase account (OAuth), no API token.
+DEFAULT_URL = "https://mcp.qase.io/mcp"
 
 
-def mcp_server() -> tuple[str, str] | None:
-    """The one MCP server the agent may connect to: the HTTP endpoint in R2T_QASE_MCP_URL (R2T_MCP_CONFIG also works)."""
-    url = os.environ.get("R2T_QASE_MCP_URL", "").strip()
-    return ("qase", url) if url else None
+def mcp_server() -> tuple[str, str]:
+    """The one MCP server the agent may connect to: R2T_QASE_MCP_URL, or the server hosted by Qase.
+
+    A config file in R2T_MCP_CONFIG takes precedence over both."""
+    return "qase", os.environ.get("R2T_QASE_MCP_URL", "").strip() or DEFAULT_URL
 
 
 def build_prompt(project_code: str, cases: list[TestCaseItem]) -> str:
