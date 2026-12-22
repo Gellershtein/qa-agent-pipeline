@@ -1,0 +1,43 @@
+# Providers
+
+Pick a provider with `--provider` or `R2T_PROVIDER`. `req2test providers` lists the names.
+Settings come from the environment or a local `.env` (see `.env.example`); real environment variables win over `.env`.
+
+| Provider | Needs | Variables |
+|---|---|---|
+| `fake` | nothing | none |
+| `claude` (cli, default) | the `claude` binary, signed in | `R2T_CLAUDE_MODE=cli`, `R2T_CLAUDE_MODEL` |
+| `claude` (api) | `pip install -e '.[anthropic]'` | `R2T_CLAUDE_MODE=api`, `R2T_CLAUDE_MODEL`, `ANTHROPIC_API_KEY` |
+| `codex` | the `codex` binary, signed in | `R2T_CODEX_BIN` (default `codex`) |
+| `openai-compatible` | a server with `/v1/chat/completions` | `R2T_OPENAI_BASE_URL`, `R2T_OPENAI_MODEL` (required), `R2T_OPENAI_API_KEY` |
+
+## fake
+
+Deterministic canned answers chosen by agent id. It exists for tests, demos and CI: it proves the mechanics (gates, artifacts, exit codes,
+publishing, evals) and says nothing about model quality.
+
+## Claude
+
+CLI mode runs `claude -p` with the agent prompt as the system prompt, and with the user's own configuration, tools and MCP servers switched off,
+so the same input behaves the same on any machine. API mode uses the Anthropic SDK.
+
+```bash
+req2test run examples/requirements.md --provider claude
+R2T_CLAUDE_MODE=api R2T_CLAUDE_MODEL=<model id> req2test run examples/requirements.md
+```
+
+## Codex
+
+`codex exec -` with the system prompt and the user prompt sent on stdin.
+
+## OpenAI-compatible servers (Ollama, LM Studio, vLLM)
+
+```bash
+# Ollama
+R2T_OPENAI_BASE_URL=http://localhost:11434/v1 R2T_OPENAI_MODEL=<local model name> \
+  req2test run examples/requirements.md --provider openai-compatible
+# LM Studio: http://localhost:1234/v1      vLLM: http://localhost:8000/v1
+```
+
+Small local models often fail the structural gates; the run then stops with exit code 2 and the gate's complaint.
+Use `req2test eval --provider openai-compatible` to see how a given model does before trusting it.
