@@ -119,7 +119,7 @@ def validate_tasks(output: str) -> list[str]:
 
 
 def validate_test_model(output: str) -> list[str]:
-    """Test-model contract: unique TC ids, non-empty Steps / Expected / Covers per case, and a Coverage section that
+    """Test-model contract: unique TC ids, non-empty Steps / Expected / Postconditions / Covers per case, and a Coverage section that
     agrees with the cases in both directions (R-n -> TC-n and TC-n -> R-n)."""
     from .connectors.errors import ConfigError
     from .connectors.parse import parse_test_cases
@@ -134,9 +134,9 @@ def validate_test_model(output: str) -> list[str]:
     if len(ids) != len(set(ids)):
         issues.append("Test cases: test case ids must be unique")
     for c in cases:
-        for name, ok in (("Steps", bool(c.steps)), ("Expected", bool(c.expected)), ("Covers", bool(c.covers))):
+        for name, ok in (("Steps", bool(c.steps)), ("Expected", bool(c.expected)), ("Postconditions", bool(c.postconditions)), ("Covers", bool(c.covers))):
             if not ok:
-                issues.append(f"{c.id}: missing or empty '{name}' (Covers needs R-n ids)")
+                issues.append(f"{c.id}: missing or empty '{name}' (Covers needs R-n ids, Postconditions the cleanup or `none`)")
     coverage: dict[str, set[str]] = {}
     uncovered: set[str] = set()
     for ln in _lines(sec.get("coverage", "")):
