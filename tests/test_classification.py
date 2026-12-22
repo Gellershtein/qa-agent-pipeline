@@ -24,7 +24,7 @@ def test_a_missing_or_unknown_value_is_sent_back(field):
     at = next(i for i, line in enumerate(lines) if line.startswith(f"- {field.capitalize()}:"))
     for broken in (lines[:at] + lines[at + 1:], [*lines[:at], f"- {field.capitalize()}: something else", *lines[at + 1:]]):
         issues = check_gate(SPEC, "\n".join(broken)).issues
-        assert any(i.startswith(f"TC-1: '{field.capitalize()}' must be one of") for i in issues)
+        assert any(i.startswith(f"TC-1: the line `- {field.capitalize()}:` is missing or") for i in issues)
 
 
 def test_the_classification_reaches_qase_in_both_modes():
@@ -41,3 +41,10 @@ def test_the_report_counts_cases_by_the_classification():
     assert rows["Test cases by priority"] == "high 1, medium 1"
     assert rows["Test cases by level"] == "system 1, acceptance 1"
     assert rows["Test cases by technique"] == "equivalence partitioning 1, use case 1"
+
+
+def test_a_technique_in_the_type_line_is_sent_back_with_both_lines_named():
+    text = MODEL.replace("- Type: functional\n- Technique: use case\n", "- Type: use case\n")
+    assert text != MODEL
+    issues = check_gate(SPEC, text).issues
+    assert any("`- Type:`" in i for i in issues) and any("`- Technique:`" in i for i in issues)

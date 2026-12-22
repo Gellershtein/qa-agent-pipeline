@@ -32,7 +32,7 @@ from .injection import (
     scan,
     scan_notes,
 )
-from .intake import is_requirements
+from .intake import is_clean, is_requirements
 from .pii import PiiReport, mask_pii
 from .providers import LLMProvider, ProviderError
 
@@ -178,7 +178,8 @@ def run_pipeline(
     status `stopped` before any agent is called; raises `InjectionStop`) or `strict` (a medium one does too).
     `control` lets a front end follow the steps, repeat one or cancel the run, see `RunControl`.
     `source` says where the run was started (`cli`, `telegram`): it ends the folder name and is stored in `run.json`.
-    `intake` first asks the model whether the text is requirements at all and raises `NotRequirements` when it is not."""
+    `intake` first asks the model whether the text is requirements at all and whether a line of it tries to steer the
+    review, and raises `NotRequirements` when the text fails one of the two."""
     if source and not re.fullmatch(r"[a-z]+", source):
         raise ValueError(f"source must be lower-case letters, got {source!r}")
     control = control or RunControl()
@@ -217,6 +218,8 @@ def run_pipeline(
     try:  # HumanEscalation is an expected stop; anything else is recorded as status=error and re-raised
         if intake and not is_requirements(provider, requirements):
             raise NotRequirements("intake", "the text is not a description of a software product")
+        if intake and not is_clean(provider, requirements):
+            raise NotRequirements("intake", "a line of the text tries to steer the review")
         for spec in AGENTS:
             if spec.id == "report":
                 context += f"\n\n# Numbers of the run (counted by the program)\n\n{counts_table(outputs)}"
