@@ -449,6 +449,7 @@ class Bot:
             result = run_pipeline(
                 session.requirements, self.provider, self.out_dir,
                 on_injection=policy_from_env(BOT_DEFAULT_POLICY), control=ChatControl(self, session),
+                source="telegram",
             )
             text = _summary(result)
         except RunCancelled:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -139,9 +140,9 @@ def _save_step(spec: AgentSpec, output: str, run_dir: Path, result: RunResult, o
     return output
 
 
-def _new_run_dir(out_dir: str | Path) -> Path:
-    """A fresh folder named after the UTC time; a second run in the same second gets a numeric suffix."""
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+def _new_run_dir(out_dir: str | Path, source: str = "") -> Path:
+    """A fresh folder named after the UTC time and the source of the run, for example `20261220-101500-telegram`; a second run in the same second gets a numeric suffix."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S") + (f"-{source}" if source else "")
     Path(out_dir).mkdir(parents=True, exist_ok=True)
     for n in range(1000):
         run_dir = Path(out_dir) / (stamp if n == 0 else f"{stamp}-{n:03d}")
@@ -161,6 +162,7 @@ def run_pipeline(
     stop_after: str | None = None,
     on_injection: str = "flag",
     control: RunControl | None = None,
+    source: str = "",
 ) -> RunResult:
     """requirements -> review -> ... -> report. Each step passes a gate first.
 
@@ -168,7 +170,10 @@ def run_pipeline(
     `stop_after` ends the run successfully after the agent with that id (handy for cheap, focused evals).
     `on_injection` is `flag` (findings are only reported) or `stop` (a high or critical finding ends the run with
     status `stopped` before any agent is called; raises `InjectionStop`).
-    `control` lets a front end follow the steps, repeat one or cancel the run, see `RunControl`."""
+    `control` lets a front end follow the steps, repeat one or cancel the run, see `RunControl`.
+    `source` says where the run was started (`cli`, `telegram`): it ends the folder name and is stored in `run.json`."""
+    if source and not re.fullmatch(r"[a-z]+", source):
+        raise ValueError(f"source must be lower-case letters, got {source!r}")
     control = control or RunControl()
     if on_injection not in POLICIES:
         raise ValueError(f"unknown injection policy {on_injection!r}; choose from {', '.join(POLICIES)}")
@@ -177,7 +182,7 @@ def run_pipeline(
     check_input_size(requirements)
     # order matters: normalise, mask secrets and personal data, then scan; only the cleaned text is saved and sent
     requirements, removed = normalize_stats(requirements)
-    run_dir = _new_run_dir(out_dir)
+    run_dir = _new_run_dir(out_dir, source)
     result = RunResult(run_dir)
     if mask:
         requirements, result.pii = mask_pii(requirements)
@@ -187,6 +192,8 @@ def run_pipeline(
     (run_dir / "injection-report.json").write_text(json.dumps(flags, indent=2, ensure_ascii=False), encoding="utf-8")
     (run_dir / "requirements.md").write_text(requirements, encoding="utf-8")
     meta_extra = {"injection_flags": {"count": flags["count"], "rules": flags["rules"]}}
+    if source:
+        meta_extra["source"] = source
 
     severe = blocking_findings(findings)
     if on_injection == "stop" and severe:

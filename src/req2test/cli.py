@@ -285,7 +285,7 @@ def main(argv: list[str] | None = None) -> int:
             requirements = ConfluenceSource.from_env(args.source.removeprefix("confluence:")).load()
         else:
             requirements = FileSource(args.source).load()
-        result = run_pipeline(requirements, provider, args.out, mask=not args.keep_pii,
+        result = run_pipeline(requirements, provider, args.out, source="cli", mask=not args.keep_pii,
                               on_injection=args.on_injection or policy_from_env())
     except HumanEscalation as exc:
         print(f"Stopped for a human decision: {exc}", file=sys.stderr)

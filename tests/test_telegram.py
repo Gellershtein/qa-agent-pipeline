@@ -102,6 +102,8 @@ def test_text_requirements_run_the_pipeline_and_send_artifacts(tmp_path):
     t = FakeTelegram()
     send_and_run(make_bot(tmp_path, t), t, {"text": "Users can log in. Support: help@corp.com, call +7 916 123 45 67."})
     assert t.file_names() == ["review.md", "tasks.md", "test-model.md", "autotests.zip", "autotests-review.md", "report.md"]
+    run = next(tmp_path.iterdir())
+    assert run.name.endswith("-telegram") and json.loads((run / "run.json").read_text())["source"] == "telegram"
     assert t.texts()[-1].startswith("Готово") and "секретов: 2" in t.texts()[-1]
 
 

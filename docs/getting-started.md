@@ -45,7 +45,7 @@ You should see `Done. Artifacts in runs/<timestamp>`. Open the folder:
 | `report.md` | the summary of the run |
 | `pii-report.json` | how many items were masked, per kind (counts only) |
 | `injection-report.json` | text that looks like an instruction to an agent (usually empty) |
-| `run.json` | status, reason, provider, a SHA-256 of every artifact and the injection summary |
+| `run.json` | where the run was started (`cli` or `telegram`, also the end of the folder name), status, reason, provider, a SHA-256 of every artifact and the injection summary |
 
 The fake provider returns canned text, so this shows the mechanics, not model quality.
 

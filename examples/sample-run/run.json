@@ -14,5 +14,6 @@
   "injection_flags": {
     "count": 0,
     "rules": []
-  }
+  },
+  "source": "cli"
 }

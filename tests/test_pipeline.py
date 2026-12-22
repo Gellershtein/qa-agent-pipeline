@@ -66,3 +66,19 @@ def test_stop_after_ends_the_run_early_and_validates_the_agent(tmp_path):
     assert '"status": "done"' in (result.run_dir / "run.json").read_text()
     with pytest.raises(ValueError, match="unknown agent"):
         run_pipeline("x", provider, tmp_path, stop_after="nope")
+
+
+def test_the_source_of_a_run_is_in_the_folder_name_and_in_run_json(tmp_path):
+    import json
+
+    import pytest
+
+    from req2test.cli import main
+
+    source = tmp_path / "req.md"
+    source.write_text("Users can log in with email and password.", encoding="utf-8")
+    assert main(["run", str(source), "--provider", "fake", "--out", str(tmp_path / "runs")]) == 0
+    run = next((tmp_path / "runs").iterdir())
+    assert run.name.endswith("-cli") and json.loads((run / "run.json").read_text())["source"] == "cli"
+    with pytest.raises(ValueError):
+        run_pipeline("Users can log in.", FakeProvider(), tmp_path / "other", source="../x")
