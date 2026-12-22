@@ -437,3 +437,13 @@ def test_a_call_that_could_have_created_something_is_never_repeated(monkeypatch,
 def test_an_unreadable_stream_is_an_error_not_a_repeat(monkeypatch):
     error, calls = run_agent(monkeypatch, "PROJ-1 | a")
     assert calls == 1 and "check the remote project" in str(error)
+
+
+def test_qase_prompt_names_the_only_tools_the_agent_may_call(monkeypatch):
+    from req2test.connectors.qase_mcp import QaseMcpManagement
+
+    model = "## Test cases\n### TC-1: a\n- Steps:\n  1. s\n- Expected: e\n- Covers: R-1\n"
+    monkeypatch.setenv("R2T_QASE_MCP_TOOLS", "mcp__qase__qase_case_create")
+    qase = QaseMcpManagement("DEMO")
+    qase.publish(model)
+    assert "only these tools: mcp__qase__qase_case_create." in qase.last_prompt and "one call per case" in qase.last_prompt
