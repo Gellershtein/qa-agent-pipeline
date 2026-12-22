@@ -129,7 +129,7 @@ See [docs/security.md](docs/security.md) and [SECURITY.md](SECURITY.md). Archite
 
 **What does exit code 2 mean?** The run stopped for a person: the review asked for clarification, found a blocker, or a gate failed twice. Artifacts so far are kept.
 
-**Are the generated tests run?** Never. They are parsed and written to `autotests/`; read them before you run them.
+**Are the generated tests run?** Never. They are parsed and written to `autotests/`; read them before you run them. Whatever the requirements did not give (base URL, test users, selectors) is listed in `autotests/MISSING.md` and not invented; the dependent tests skip until you provide it.
 
 **Will it create tickets by accident?** No. `publish` is a dry run unless you pass `--apply`, refuses a run that stopped for a person, has an open
 blocker or was edited, and refuses a second publish of the same run unless you pass `--again`.

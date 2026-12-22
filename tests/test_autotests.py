@@ -18,6 +18,9 @@ def test_tc_1_login(app):
     \"\"\"TC-1: login. Covers: R-1\"\"\"
     assert app.dashboard_is_open(), "ok"
 ```
+
+## Missing inputs
+none
 """
 AUTOTESTS_SPEC = next(a for a in AGENTS if a.id == "autotests")
 
@@ -50,7 +53,7 @@ def autotests_provider(code, name="test_tc_9_probe"):
             res = super().complete(system, prompt, max_tokens=max_tokens)
             if "agent_id: autotests\n" in system:
                 body = f'def {name}(app):\n    """TC-9: probe. Covers: R-1"""\n    assert app.ready(), "ready"\n'
-                text = f"## Autotests\n### tests/{name}.py\n```python\n{code}\n{body}```\n"
+                text = f"## Autotests\n### tests/{name}.py\n```python\n{code}\n{body}```\n\n## Missing inputs\nnone\n"
                 return type(res)(text, "fake")
             return res
 
