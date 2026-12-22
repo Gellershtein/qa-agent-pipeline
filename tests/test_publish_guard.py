@@ -126,7 +126,7 @@ def test_the_text_that_is_hashed_is_the_text_that_is_published(tmp_path, monkeyp
 
     real = publish_mod.check_publishable
 
-    def swap_after_check(r, files):
+    def swap_after_check(r, files, running=False):
         out = real(r, files)
         (r / "tasks.md").write_text("## Tasks\n1. Something else - (R-1).\n", encoding="utf-8")
         return out

@@ -33,6 +33,7 @@
 - **Dry run by default, and a guard in code.** `publish` sends nothing without `--apply`. It also refuses, dry run included, a run
   whose `run.json` is not `done`, whose review is missing, has an open `[blocker]` finding or an unreadable verdict, or whose `tasks.md` /
   `test-model.md` differ from the SHA-256 recorded when the run finished. Each file is read once; the text that was hashed is the text sent. The verdict written by the model is not trusted alone.
+  The bot may publish the finished steps of a run that is still `running`; the review and the hashes are checked in the same way.
 - **Safe case ids.** Eval case ids may only contain letters, digits, `_` and `-`; they name directories under `--keep`.
 - **No token in errors.** Network errors from the Telegram client are re-raised with the bot token and URL redacted.
 - **Bot allow-list.** `req2test bot` refuses to start without `TELEGRAM_ALLOWED_CHATS` and ignores every other chat.
@@ -44,6 +45,8 @@
   small model that judges a text as a whole overlooks one such line. The code accepts only the exact words `REQUIREMENTS` and `CLEAN`; orders, questions, guides and every unclear answer end the run with a fixed refusal that quotes neither the text nor the
   model. The model has no tools in any provider mode the bot uses, so an order in a text has nothing to act with. The classification is made by a
   model and can be wrong in both directions; the injection scan and the gates stay in place behind it.
+- **Bot publishing is off by default.** Only the owner turns it on (`TELEGRAM_PUBLISH=on`), and then a person still presses a button for it; the text of
+  the requirements cannot. The pictures of the created lists are not masked, see [the bot](telegram-bot.md).
 - **Bot limits.** One run at a time for the whole bot, and at most `TELEGRAM_MAX_PER_MINUTE` (default 20) messages, commands and buttons per chat in
   a minute; the chat is warned once and then ignored until it slows down. A button can repeat a step or cancel a run, it cannot skip a gate or a
   blocker. A cancelled run has the status `cancelled` in `run.json` and cannot be published.
@@ -60,7 +63,7 @@ Everything that is not listed is refused by the program or the runtime, not by a
 | The publishing agent | create Jira issues, Qase cases and suites | edit, delete, read files, run commands | `connectors/agent.py` (allow-list of tools) |
 | Exported subagents in Claude Code | read files of the project folder | read `.env` and keys, write, run commands, use the network | `tools: Read` and `.claude/settings.json` |
 | Exported orchestrator in Claude Code | the same, call the subagents, write to `artifacts/` | write anywhere else, change its own permissions, publish | `.claude/settings.json` |
-| `req2test evidence` | open the pages of the items in the receipt of one run and take a picture | click, type, send a form, open another address, see a password | `evidence.py`, a browser profile the person signed in to |
+| `req2test evidence` and the pictures of the bot | open the pages and the list of the items in the receipt of one run and take a picture; select the Qase suite of the run, close a product hint | click anything else, type, send a form, open another address, see a password | `evidence.py`, a browser profile the person signed in to |
 | `req2test cleanup --apply` | delete the items listed in the receipt of one run | delete anything without the `req2test` mark | `cleanup.py`, no model involved |
 
 Each model agent also has a `## Permissions` part in its role file (`src/req2test/agent_defs/<id>.md`): what it may do, what it must not, and

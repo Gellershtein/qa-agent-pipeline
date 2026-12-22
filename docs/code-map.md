@@ -43,12 +43,12 @@ Jira tasks, Qase cases
 | `injection.py` | Unicode normalisation, injection tripwire, size limits, system-prompt canary and leak check | `pipeline.py`, `agents.py` |
 | `testrun.py` | optional: runs the generated tests in a throwaway Docker container (no network, read-only, limits) and writes `test-run.md` / `test-run.json`; see [getting-started.md](getting-started.md) | `cli.py` |
 | `corpus.py` | runs `examples/corpus/` through the pipeline and compares each run with `manifest.json`; see [corpus.md](corpus.md) | `cli.py` |
-| `publish.py` | publish guard, Jira then Qase, dry run by default, receipt with history | `cli.py` |
+| `publish.py` | publish guard, Jira then Qase, dry run by default, receipt with history | `cli.py`, `telegram_bot.py` |
 | `export.py` | writes the agents and skills as Claude Code subagents and skills | `cli.py` |
 | `doctor.py` | `doctor` and `init`: environment check and `.env` creation | `cli.py` |
 | `config.py` | settings from the environment and a local `.env` | `providers/`, `cli.py` |
 | `intake.py` | two one-word model checks: the text is requirements, and no line of it steers the review; anything else is refused | `pipeline.py` (for the bot) |
-| `telegram_bot.py` | long-polling Telegram bot: allow-list, rate limit, command menu, buttons that steer a run | `cli.py` |
+| `telegram_bot.py` | long-polling Telegram bot: allow-list, rate limit, command menu, buttons that steer a run and publish its steps | `cli.py` |
 | `telegram_api.py` | the Bot API client: JSON calls, file download and upload, no token in errors | `telegram_bot.py` |
 
 ### `providers/`

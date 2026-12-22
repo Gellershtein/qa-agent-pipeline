@@ -50,18 +50,26 @@ class TelegramApi:
         return raw
 
     def send_document(self, chat_id: int, name: str, data: bytes, caption: str = "") -> None:
-        """Upload `data` as a document named `name` (multipart/form-data built by hand, no extra dependency)."""
+        """Upload `data` as a document named `name`."""
+        self._upload("sendDocument", "document", chat_id, name, data, caption)
+
+    def send_photo(self, chat_id: int, name: str, data: bytes, caption: str = "") -> None:
+        """Upload a picture that the chat shows at once; Telegram scales it down."""
+        self._upload("sendPhoto", "photo", chat_id, name, data, caption)
+
+    def _upload(self, method: str, kind: str, chat_id: int, name: str, data: bytes, caption: str) -> None:
+        """Send one file (multipart/form-data built by hand, no extra dependency)."""
         boundary = uuid.uuid4().hex
         body = b""
         for key, value in (("chat_id", str(chat_id)), ("caption", caption)):
             body += f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
         body += (
-            f'--{boundary}\r\nContent-Disposition: form-data; name="document"; filename="{name}"\r\n'
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{kind}"; filename="{name}"\r\n'
             "Content-Type: application/octet-stream\r\n\r\n"
         ).encode() + data + f"\r\n--{boundary}--\r\n".encode()
         status, raw = self._send(
-            "POST", f"{API}/bot{self.token}/sendDocument",
+            "POST", f"{API}/bot{self.token}/{method}",
             {"Content-Type": f"multipart/form-data; boundary={boundary}"}, body,
         )
         if status >= 400:
-            raise ApiError(f"Telegram sendDocument failed: HTTP {status}: {raw[:200]!r}", status)
+            raise ApiError(f"Telegram {method} failed: HTTP {status}: {raw[:200]!r}", status)

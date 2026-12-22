@@ -3,8 +3,10 @@
 Role: the step between `publish` and `cleanup`. The items of a test run are deleted sooner or later; the pictures and the
 index with their hashes stay. A browser is needed because the pages are shown to a signed-in person only. The person signs in
 once, by hand (`sign_in`); the session lives in a browser profile outside the project, and no password passes through this
-program. `capture` only opens the pages of the keys in the receipt: it never clicks, types or sends a form. Called by `cli`
-(`evidence`); `cleanup` asks `missing_evidence` before it deletes anything.
+program. `capture` only opens the pages of the keys in the receipt: it never clicks, types or sends a form. `capture_list` takes
+one picture of the whole list; for Qase it selects the suite of the run, and it closes a product hint
+that covers the rows; it clicks nothing else. Called by `cli` (`evidence`) and
+`telegram_bot`; `cleanup` asks `missing_evidence` before it deletes anything.
 """
 
 from __future__ import annotations
@@ -14,11 +16,12 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from .cleanup import keys_to_delete, read_receipt
 from .connectors.errors import ConfigError
@@ -37,6 +40,13 @@ SHOWS_ITEM = """([key, tag]) => {
   const text = document.body ? document.body.innerText : "";
   return new RegExp("(^|[^A-Za-z0-9-])" + key + "(?![0-9])").test(document.title + "\\n" + text) && text.includes(tag);
 }"""
+
+LIST_MAX = 40  # rows that a picture of a list has to show; a longer list is cut by the page itself
+SHOWS_LIST = """(keys) => {
+  const text = document.body ? document.body.innerText : "";
+  return keys.every((key) => new RegExp("(^|[^A-Za-z0-9-])" + key + "(?![0-9])").test(text));
+}"""
+_ONE_BROWSER = threading.RLock()  # Chrome opens a profile once; the bot takes pictures from two threads
 
 # Opens one address and writes a picture of it; the page must be that of `key`. Returns the address the browser ended at.
 Shot = Callable[[str, str, Path], str]
@@ -76,7 +86,7 @@ def _browser() -> Iterator:
     except ImportError:
         raise ConfigError("screenshots need Playwright: pip install '.[browser]'") from None
     profile = _prepare_profile()
-    with sync_playwright() as pw:
+    with _ONE_BROWSER, sync_playwright() as pw:
         try:
             context = pw.chromium.launch_persistent_context(
                 str(profile), channel="chrome", headless=True, viewport={"width": 1440, "height": 1500}, accept_downloads=False,
@@ -134,6 +144,58 @@ def browser_shots() -> Iterator[Shot]:
             return page.url
 
         yield shot
+
+
+def list_url(target: str, keys: list[str]) -> str:
+    """Address of the page that lists the published items: a Jira search for the keys, or the Qase repository of the project."""
+    if target == "jira":
+        return f"{item_url('jira', '').removesuffix('/browse/')}/issues/?jql={quote(f'key in ({chr(44).join(keys)}) ORDER BY key ASC')}"
+    return f"{item_url('qase', '').removesuffix('/case/')}/project/{keys[0].rsplit('-', 1)[0]}"
+
+
+def _list_shot(url: str, keys: list[str], suite: str, path: Path) -> str:
+    """Take a picture of a list that shows every key of `keys`; `suite` is the Qase suite to select first."""
+    with _browser() as context:
+        from playwright.sync_api import Error
+
+        page = context.new_page()
+        page.set_viewport_size({"width": 1280, "height": 320 + 42 * len(keys)})
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=PAGE_TIMEOUT)
+            if suite:
+                page.get_by_text(suite, exact=True).first.click(timeout=PAGE_TIMEOUT)
+            page.wait_for_function(SHOWS_LIST, arg=keys, timeout=PAGE_TIMEOUT)
+            page.wait_for_timeout(SETTLE)
+            hint = page.get_by_role("button", name="Got it", exact=True)
+            if hint.count():  # a product hint of Jira covers the rows
+                hint.first.click(timeout=PAGE_TIMEOUT)
+                page.wait_for_timeout(SETTLE // 3)
+            page.screenshot(path=str(path))
+        except Error as exc:
+            raise ConfigError(
+                f"the list with {keys[0]} did not appear ({str(exc).splitlines()[0][:120]}). "
+                "Sign in with `req2test evidence --sign-in` and try again"
+            ) from None
+        return page.url
+
+
+def capture_list(run_dir: str | Path, target: str, shot: Callable[[str, list[str], str, Path], str] = _list_shot) -> Path:
+    """One picture of all items the run created in `target`: `evidence/<target>-list.png`. The first `LIST_MAX` rows must be on it.
+
+    It shows a person the result of a step at once. `cleanup` still wants the picture of every single item."""
+    run = Path(run_dir)
+    receipt = read_receipt(run)
+    keys = keys_to_delete(receipt, target)[:LIST_MAX]
+    if not keys:
+        raise ConfigError(f"nothing was published to {target} from this run")
+    url = list_url(target, keys)
+    path = run / FOLDER / f"{target}-list.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    landed = shot(url, keys, receipt[target].get("suite") or f"{TAG} {run.name}" if target == "qase" else "", path)
+    if urlparse(landed).hostname != urlparse(url).hostname:
+        path.unlink(missing_ok=True)
+        raise ConfigError(f"the browser ended at {urlparse(landed).hostname}, sign in with `req2test evidence --sign-in`")
+    return path
 
 
 def _index(run: Path) -> dict:

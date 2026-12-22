@@ -52,7 +52,7 @@ Every run also writes these files next to the agent artifacts:
 
 | Field | Meaning |
 |---|---|
-| `status` | `done`, `escalated` (a person has to decide), `stopped` (injection policy), `cancelled` (by a person in the chat) or `error` |
+| `status` | `running` (steps are left; a run that was killed keeps it), `done`, `escalated` (a person has to decide), `stopped` (injection policy), `cancelled` (by a person in the chat) or `error` |
 | `source` | where the run was started, `cli` or `telegram`; the folder name ends with it too |
 | `reason` | why the run stopped, with the agent id in brackets; empty when `done` |
 | `provider` | the provider name |

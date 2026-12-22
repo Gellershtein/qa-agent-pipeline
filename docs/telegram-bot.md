@@ -9,9 +9,10 @@ The texts of the bot are in Russian; the artifacts follow the language of the re
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | the token from @BotFather |
 | `TELEGRAM_ALLOWED_CHATS` | comma-separated chat ids that may use the bot |
+| `TELEGRAM_PUBLISH` | `on` lets the chats create tasks in Jira and cases in Qase with a button; `off` by default |
 | `TELEGRAM_MAX_PER_MINUTE` | messages, commands and buttons served per chat in a minute, 20 by default |
 
-At the start the bot checks the token and publishes its command menu. Stop it with Ctrl+C; a run that is under way ends with it.
+At the start the bot checks the token and publishes its command menu and its description, which Telegram shows in an empty chat. Stop it with Ctrl+C; a run that is under way ends with it.
 
 To keep everything on your own computer, run the bot on a local model ([providers](providers.md)):
 
@@ -27,12 +28,16 @@ R2T_OPENAI_MODEL=<local model name> req2test bot --provider openai-compatible
 2. Choose how to run them: all at once or step by step.
 3. One message shows the state of every step. The file of a step arrives as soon as the step is done.
 4. In the step-by-step mode the bot waits after each step: go on, run the rest without stops, repeat the step or cancel.
-5. When a step fails, a button repeats it. After a blocker the bot sends `review.md`, lists the blockers and open questions and asks for corrected
+5. With `TELEGRAM_PUBLISH=on` there is one more start button: run and publish. The tasks go to Jira right after their step and the cases to Qase
+   after theirs, and each time the bot sends one picture of the created list. In the step-by-step mode the question after these two steps has a
+   button for it. The pictures of the single items are taken in the background and stay in the run folder.
+6. When a step fails, a button repeats it. After a blocker the bot sends `review.md`, lists the blockers and open questions and asks for corrected
    requirements; another button closes the run.
 
 | Command | What it does |
 |---|---|
-| `/start`, `/help` | explains the bot |
+| `/start` | greets, says what the bot is for and what it returns |
+| `/help` | explains how to use it |
 | `/example` | sends sample requirements that can be run at once |
 | `/status` | shows the state of the run |
 | `/cancel` | ends the run; a model call that is under way finishes first |
@@ -51,4 +56,9 @@ Documents that have not started yet are kept in memory only and are gone after a
 - Requirements are limited to 200 KB, checked on the reported size and on the downloaded bytes.
 - Every text file is masked for personal data and secrets again before it is sent.
 - Generated tests are sent as `autotests.zip` and are never executed.
-- The bot does not publish anything to Jira or Qase.
+- The bot publishes to Jira and Qase only with `TELEGRAM_PUBLISH=on` and only after a button. The checks are those of `req2test publish` (no blocker in
+  the review, unchanged files), except that the later steps of the run are still under way. If one of them fails, the created items stay;
+  `req2test cleanup` removes them.
+- Publishing uses the default connectors, an agent with MCP tools ([connectors](connectors.md)), also when the bot itself runs on a local model.
+- A picture of a list cannot be masked. It shows the page as the signed-in person sees it, with names; allow only chats that may see that.
+  Pictures need the sign-in of `req2test evidence --sign-in`.

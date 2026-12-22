@@ -103,7 +103,7 @@ When the Qase plan does not include the API, the command deletes nothing in Qase
 
 ### What publishing does, in order
 
-1. **Checks.** The run must have `run.json` with `status: done`, a review without a blocker, and files whose SHA-256 matches
+1. **Checks.** The run must have `run.json` with `status: done` (the bot may also publish the finished steps of a run that is `running`), a review without a blocker, and files whose SHA-256 matches
    `artifact_hashes`. Otherwise `publish` refuses (exit 1). This also applies to a dry run.
 2. **Settings.** Even a dry run builds the connector, so the settings must exist: `JIRA_PROJECT` for Jira in MCP mode (`error: set JIRA_PROJECT (see .env.example)`),
    `QASE_PROJECT` for Qase in MCP mode. REST mode needs more: `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`, `JIRA_PROJECT` for Jira and
