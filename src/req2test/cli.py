@@ -75,7 +75,9 @@ def main(argv: list[str] | None = None) -> int:
     ev.add_argument("--cases", default="evals/cases", help="folder with *.json cases (default: evals/cases)")
     ev.add_argument("--provider", nargs="+", choices=PROVIDER_NAMES, default=["claude"], help="providers to compare")
     ev.add_argument("--judge", choices=[*PROVIDER_NAMES, "none"], help="provider used as judge (default: R2T_JUDGE or none)")
-    ev.add_argument("--only", nargs="+", help="run only these case ids")
+    chosen = ev.add_mutually_exclusive_group()
+    chosen.add_argument("--only", nargs="+", help="run only these case ids")
+    chosen.add_argument("--core", action="store_true", help="run only the core set listed in evals/core.txt")
     ev.add_argument("--out", default="evals/results", help="where to save the JSON and Markdown report")
     ev.add_argument("--repeats", type=int, default=1, help="run every case N times: one run proves little for a non-deterministic system")
     ev.add_argument("--judge-model", help="model of a claude or openai-compatible judge (default: R2T_JUDGE_MODEL or the provider's usual model)")
@@ -160,14 +162,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "eval":
-        from .evals import evaluate_gate, load_cases, markdown, metrics, run_suite, save
+        from .evals import evaluate_gate, load_cases, load_core, markdown, metrics, run_suite, save
 
         try:
             cases = load_cases(args.cases)
-            if args.only:
-                cases = [c for c in cases if c.id in args.only]
+            wanted = load_core(args.cases) if args.core else args.only
+            if args.core and not wanted:
+                raise ValueError("no core set: core.txt is missing or empty next to the case folder")
+            if wanted:
+                cases = [c for c in cases if c.id in wanted]
                 if not cases:
-                    raise ValueError(f"no case matches {args.only}")
+                    raise ValueError(f"no case matches {wanted}")
             judge = _judge_provider(args.judge, args.judge_model)
             keep = Path(args.keep) if args.keep else None
             by_provider, meta = run_suite(
