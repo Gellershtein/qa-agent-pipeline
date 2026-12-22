@@ -51,6 +51,7 @@ A finished example is in [examples/sample-run](examples/sample-run).
 | `req2test publish <run dir>` | publish a finished run to Jira and Qase; dry run unless `--apply`; `--again` repeats a finished target |
 | `req2test eval` | score the agents on the golden cases: `--repeats`, `--judge`, `--judge-votes`, `--gate`, `--min-pass` |
 | `req2test corpus` | run the 12 documents of `examples/corpus/` and compare each outcome with its manifest: `--provider`, `--out`, `--only`, `--gate` |
+| `req2test run-tests <run>` | opt-in: execute the generated tests in a throwaway Docker container (no network, read-only), report passed / failed / draft / missing input: `--setting`, `--timeout`, `--build` |
 | `req2test export` | write the agents and skills as Claude Code subagents and skills |
 | `req2test bot` | Telegram interface: requirements in, artifacts out |
 | `req2test providers` | list model backends |
@@ -64,7 +65,7 @@ Exit codes: `0` done, `1` error, `2` stopped for a person. Exit code 2 is a norm
 - **Defensive by default.** Personal data and secrets are masked before any model call (heuristically, not guaranteed). Text in documents is
   treated as data: the prompts say so, and an injection scan flags what looks like a command, writes the flags to `injection-report.json`
   and `run.json`, and adds a note to every agent's context. The scan is a tripwire: it does not remove text and does not stop a run by itself.
-  Generated tests are never executed; publishing is a dry run until `--apply`. Details and limits: [docs/security.md](docs/security.md).
+  The pipeline never executes generated tests (the opt-in `run-tests` command does, in a locked-down container); publishing is a dry run until `--apply`. Details and limits: [docs/security.md](docs/security.md).
 - **Publish guard.** `run.json` records the status and a SHA-256 of every artifact. `publish` refuses a run that did not finish, whose review
   has a blocker, or whose files were changed afterwards. Each target leaves a receipt in `published.json`.
 - **Measured.** `req2test eval` runs the agents on cases with known problems and reports pass rate with a confidence interval, with an
@@ -153,6 +154,7 @@ Who does what, module by module: [docs/code-map.md](docs/code-map.md).
 | `src/req2test/connectors/`, `publish.py` | Confluence, Jira, Qase; the publish guard and receipt |
 | `src/req2test/evals/`, `evals/cases/` | eval runner, checks, judge, report, golden cases |
 | `src/req2test/corpus.py`, `examples/corpus/` | the requirements corpus and its runner |
+| `src/req2test/testrun.py` | opt-in Docker execution of the generated tests |
 | `src/req2test/export.py`, `doctor.py`, `telegram_bot.py` | export to Claude Code, setup check, Telegram interface |
 | `docs/`, `examples/`, `tests/` | documentation, sample requirements and run, offline test suite (`pytest -q`) |
 

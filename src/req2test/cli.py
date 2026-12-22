@@ -75,6 +75,13 @@ def main(argv: list[str] | None = None) -> int:
     co.add_argument("--gate", action=argparse.BooleanOptionalAction, default=None,
                     help="exit 1 when an outcome differs from the manifest (default: on for a real model, off for fake)")
 
+    rt = sub.add_parser("run-tests", help="execute the generated tests of a finished run in a throwaway Docker container (opt-in)")
+    rt.add_argument("run_dir", help="run folder, for example runs/20261220-101500")
+    rt.add_argument("--setting", action="append", default=[], metavar="NAME=VALUE", help="value for app.setting(NAME); repeatable")
+    rt.add_argument("--timeout", type=int, default=120, help="seconds before the container is killed (default: 120)")
+    rt.add_argument("--build", action="store_true", help="build the runner image first when it is missing (needs network once)")
+    rt.add_argument("--docker", default="docker", help="docker executable (default: docker)")
+
     bot = sub.add_parser("bot", help="run the Telegram bot (requirements in, artifacts out)")
     bot.add_argument("--provider", choices=PROVIDER_NAMES, help="default: R2T_PROVIDER or claude")
 
@@ -182,6 +189,19 @@ def main(argv: list[str] | None = None) -> int:
             print("NOTE: the fake provider is canned; outcomes check the mechanics, not model quality.", file=sys.stderr)
         print(f"Saved: {Path(args.out) / 'corpus-report.md'}, {Path(args.out) / 'corpus-report.json'}")
         return exit_code(data, args.gate)
+
+    if args.cmd == "run-tests":
+        from .testrun import exit_code, run_tests
+
+        try:
+            settings = dict(item.split("=", 1) for item in args.setting)
+            data = run_tests(args.run_dir, settings=settings, timeout=args.timeout, build=args.build, docker=args.docker)
+        except (*_ERRORS, json.JSONDecodeError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print((Path(args.run_dir) / "test-run.md").read_text(encoding="utf-8"))
+        print(f"Saved: {Path(args.run_dir) / 'test-run.md'}, {Path(args.run_dir) / 'test-run.json'}")
+        return exit_code(data)
 
     if args.cmd == "bot":
         from .telegram_bot import Bot

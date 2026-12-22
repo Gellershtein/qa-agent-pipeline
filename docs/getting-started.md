@@ -130,6 +130,19 @@ malformed. The pipeline turns the section into `autotests/MISSING.md`: a table o
 
 When nothing is missing the file still exists and says "nothing missing", so the link in the report always works.
 
-An honest caveat: the tests are never executed by this tool and are only skeletons. They become working tests after you
+## Running the generated tests (optional)
+
+The pipeline never runs the tests. To execute them yourself in a throwaway Docker container:
+
+```bash
+req2test run-tests runs/<timestamp> --build          # --build only the first time: builds a small image with pytest (needs network once)
+req2test run-tests runs/<timestamp> --setting base_url=https://staging.example.com
+```
+
+The container has no network, so a test cannot reach a real system; it checks the skeleton. The result goes to `test-run.md` and `test-run.json`
+in the run folder: `passed`, `failed`, `draft` (the test calls a helper the agent only sketched), `missing-input` (a value from
+`MISSING.md` was not supplied). Exit code `1` when a test failed, errored or timed out. Needs Docker.
+
+An honest caveat: the pipeline never executes the tests and they are only skeletons. They become working tests after you
 provide the listed values (or add the missing facts to the requirements and run again), complete the `# TODO:` steps and
 run them yourself in a throwaway environment. A skipped test proves nothing, and a green run says only what the assertions check.

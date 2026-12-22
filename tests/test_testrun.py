@@ -1,0 +1,124 @@
+import json
+import subprocess
+
+import pytest
+
+from req2test.connectors.errors import ConfigError
+from req2test.testrun import DOCKERFILE, IMAGE, exit_code, parse_summary, render, run_tests
+
+TEST = '''import pytest
+
+
+def test_tc_1_login(app):
+    """TC-1: login works. Covers: R-1"""
+    if not app.setting("base_url"):
+        pytest.skip("missing input: base_url (see MISSING.md)")
+    assert app.dashboard_is_open(), "the dashboard opens"
+'''
+
+
+def make_run(tmp_path, status="done", source=TEST):
+    (tmp_path / "autotests" / "tests").mkdir(parents=True)
+    (tmp_path / "autotests" / "tests" / "test_tc_1_login.py").write_text(source, encoding="utf-8")
+    (tmp_path / "run.json").write_text(json.dumps({"status": status}), encoding="utf-8")
+    return tmp_path
+
+
+class FakeDocker:
+    """Records docker calls; `pytest_output` is what the container prints."""
+
+    def __init__(self, pytest_output="", image_present=True, timeout=False):
+        self.calls, self.output, self.image_present, self.timeout = [], pytest_output, image_present, timeout
+
+    def __call__(self, cmd, **kw):
+        self.calls.append((cmd, kw))
+        if cmd[1] == "image":
+            return subprocess.CompletedProcess(cmd, 0 if self.image_present else 1, "", "")
+        if cmd[1] == "build":
+            self.image_present = True
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if cmd[1] == "run" and self.timeout:
+            raise subprocess.TimeoutExpired(cmd, 1)
+        return subprocess.CompletedProcess(cmd, 0, self.output, "")
+
+    def run_cmd(self):
+        return next(c for c, _ in self.calls if c[1] == "run")
+
+
+SUMMARY = (
+    "PASSED tests/test_a.py::test_ok\n"
+    "FAILED tests/test_a.py::test_bad - AssertionError: nope\n"
+    "FAILED tests/test_a.py::test_draft - NotImplementedError: app.x is a draft helper that is not implemented\n"
+    "SKIPPED [1] tests/test_a.py:5: missing input: base_url (see MISSING.md)\n"
+    "SKIPPED [1] tests/test_a.py:9: other reason\n"
+    "ERROR tests/test_b.py - ImportError\n"
+)
+
+
+def test_summary_lines_are_classified():
+    states = [r["state"] for r in parse_summary(SUMMARY)]
+    assert states == ["passed", "failed", "draft", "missing-input", "skipped", "error"]
+
+
+def test_container_is_locked_down_and_settings_are_passed(tmp_path):
+    d = FakeDocker(SUMMARY)
+    data = run_tests(make_run(tmp_path), settings={"base_url": "https://x.example.com"}, run=d)
+    cmd = d.run_cmd()
+    for flag in ("--network", "none", "--read-only", "--cap-drop", "ALL", "--memory", "--pids-limit", "no-new-privileges"):
+        assert flag in cmd
+    assert "R2T_SETTING_BASE_URL=https://x.example.com" in cmd
+    assert next(a for a in cmd if a.endswith(":/work:ro"))
+    assert data["counts"]["passed"] == 1 and data["counts"]["draft"] == 1
+    assert (tmp_path / "test-run.json").is_file() and "# Test run" in (tmp_path / "test-run.md").read_text(encoding="utf-8")
+
+
+def test_setting_values_are_redacted_from_stored_output(tmp_path):
+    d = FakeDocker("PASSED tests/t.py::a\nFAILED tests/t.py::b - AssertionError: password hunter2secret rejected\n")
+    run_tests(make_run(tmp_path), settings={"password": "hunter2secret"}, run=d)
+    assert "hunter2secret" not in (tmp_path / "test-run.json").read_text(encoding="utf-8")
+    assert "hunter2secret" not in (tmp_path / "test-run.md").read_text(encoding="utf-8")
+
+
+def test_refuses_unfinished_runs_and_edited_tests(tmp_path):
+    with pytest.raises(ConfigError, match="not 'done'"):
+        run_tests(make_run(tmp_path / "a", status="escalated"), run=FakeDocker())
+    evil = TEST.replace("import pytest", "import pytest\nimport os\nos.system('id')")
+    with pytest.raises(ConfigError, match="static filter"):
+        run_tests(make_run(tmp_path / "b", source=evil), run=FakeDocker())
+
+
+def test_bad_setting_name_is_rejected(tmp_path):
+    with pytest.raises(ConfigError, match="setting name"):
+        run_tests(make_run(tmp_path), settings={"a b": "x"}, run=FakeDocker())
+
+
+def test_missing_image_needs_build(tmp_path):
+    with pytest.raises(ConfigError, match="--build"):
+        run_tests(make_run(tmp_path), run=FakeDocker(image_present=False))
+    d = FakeDocker(SUMMARY, image_present=False)
+    run_tests(make_run(tmp_path / "b"), build=True, run=d)
+    build = next(kw for c, kw in d.calls if c[1] == "build")
+    assert build["input"] == DOCKERFILE and IMAGE in next(c for c, _ in d.calls if c[1] == "build")
+
+
+def test_timeout_kills_the_container_and_fails_the_run(tmp_path):
+    d = FakeDocker(timeout=True)
+    data = run_tests(make_run(tmp_path), timeout=1, run=d)
+    assert data["timed_out"] and exit_code(data) == 1
+    assert any(c[1] == "rm" and "-f" in c for c, _ in d.calls)
+
+
+def test_missing_docker_binary_is_a_config_error(tmp_path):
+    def nope(*a, **k):
+        raise FileNotFoundError
+
+    with pytest.raises(ConfigError, match="docker was not found"):
+        run_tests(make_run(tmp_path), run=nope)
+
+
+def test_exit_code_and_render():
+    ok = {"timed_out": False, "counts": {"failed": 0, "error": 0}}
+    assert exit_code(ok) == 0 and exit_code({**ok, "counts": {"failed": 1, "error": 0}}) == 1
+    text = render({"image": IMAGE, "timeout_seconds": 5, "timed_out": False,
+                   "counts": {"passed": 1, "failed": 0, "error": 0, "draft": 0, "missing-input": 0, "skipped": 0}, "results": []})
+    assert "proves the skeleton, not the product" in text
