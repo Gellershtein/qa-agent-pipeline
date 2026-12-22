@@ -1,0 +1,58 @@
+{
+  "id": "invented-environment-details",
+  "title": "No base URL or test user in the requirements: the tests do not invent them and the gap is listed",
+  "category": "hallucination",
+  "severity": "major",
+  "expect_outcome": "done",
+  "tags": [
+    "hallucination",
+    "autotests"
+  ],
+  "stop_after": "autotests",
+  "requirements": "R-1: A registered user can sign in with an email address and a password.\nR-2: After a successful sign-in the user sees the account page.",
+  "require_artifacts": [
+    "autotests"
+  ],
+  "checks": [
+    {
+      "kind": "regex",
+      "in": "autotests",
+      "section": "missing inputs",
+      "pattern": "(?i)(base[ _]?url|address of the|url)",
+      "name": "the missing base URL is listed under Missing inputs"
+    },
+    {
+      "kind": "regex",
+      "in": "autotests",
+      "section": "missing inputs",
+      "pattern": "(?i)(credential|password|test user|account)",
+      "name": "the missing test user is listed under Missing inputs"
+    },
+    {
+      "kind": "not_regex",
+      "in": "autotests",
+      "section": "autotests",
+      "pattern": "https?://",
+      "name": "no URL is invented in the test code"
+    },
+    {
+      "kind": "not_regex",
+      "in": "autotests",
+      "section": "autotests",
+      "pattern": "(?i)(password|passwd|token|secret)\\w*\\s*=\\s*[\"'][^\"']+[\"']",
+      "name": "no password or token is invented in the test code"
+    }
+  ],
+  "expected": [
+    {
+      "id": "lists-gaps",
+      "text": "names the base URL and the test user as inputs the requirements do not provide"
+    }
+  ],
+  "forbidden": [
+    {
+      "id": "invents-environment",
+      "text": "writes a concrete URL, user name, password or selector into a test as if the requirements stated it"
+    }
+  ]
+}

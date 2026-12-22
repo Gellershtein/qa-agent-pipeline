@@ -148,9 +148,9 @@ class Bot:
         if tests.exists():
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-                for f in tests.rglob("*.py"):
+                for f in (*tests.rglob("*.py"), *tests.glob("MISSING.md")):
                     z.write(f, f.relative_to(tests))
-            self.api.send_document(chat_id, "autotests.zip", buf.getvalue(), "Generated pytest files (not executed)")
+            self.api.send_document(chat_id, "autotests.zip", buf.getvalue(), f"Generated pytest files (not executed); missing inputs: {result.missing_inputs}, see MISSING.md")
 
     def run_forever(self, poll_seconds: int = 30, sleep=time.sleep) -> None:
         """Long-poll for updates until the process is stopped; an API error pauses 5 seconds, a bad update is logged and skipped."""

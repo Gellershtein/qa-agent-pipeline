@@ -11,6 +11,8 @@ import ast
 import re
 from pathlib import Path, PurePosixPath
 
+from .contracts import missing_inputs
+
 # The agent answers with `### tests/test_x.py` headings, each followed by a ```python fenced block.
 _FILE = re.compile(r"^###\s+(\S+\.py)[ \t]*\n+```[^\n]*\n(.*?)\n```", re.MULTILINE | re.DOTALL)
 # only `test_<name>.py`, optionally under `tests/`; no other folders
@@ -119,3 +121,49 @@ def write_files(output: str, run_dir: Path) -> list[Path]:
         target.write_text(source.rstrip() + "\n", encoding="utf-8")
         written.append(target)
     return written
+
+
+# Name of the human-readable list of gaps, written next to the test files.
+MISSING_FILE = "MISSING.md"
+
+
+def render_missing(items: list[tuple[str, str]]) -> str:
+    """The text of `MISSING.md`: what the tests lacked and which cases depend on it, or `nothing missing`."""
+    if not items:
+        return (
+            "# Missing inputs\n\n"
+            "Nothing missing: the requirements gave the autotests agent everything its tests use.\n\n"
+            "This does not make the tests runnable by itself. They were never executed here; run them in a "
+            "throwaway environment and review them first.\n"
+        )
+    lines = [
+        "# Missing inputs",
+        "",
+        "The requirements did not contain the values below, so the generated tests do not invent them. Each dependent",
+        "test reads the value through `app.setting(\"<name>\")` and skips itself with a clear reason while it is empty.",
+        "",
+        "## What to provide",
+        "",
+        "| # | Needed | Used by |",
+        "|---|--------|---------|",
+    ]
+    lines += [f"| {n} | {what.replace('|', '/')} | {used.replace('|', '/')} |" for n, (what, used) in enumerate(items, 1)]
+    lines += [
+        "",
+        "## How to provide it",
+        "",
+        "1. Add the values to the configuration behind the `app` fixture in your own `conftest.py`",
+        "   (for example from environment variables) and return them from `app.setting(name)`.",
+        "2. Or add the missing facts to the requirements and run the pipeline again.",
+        "3. Run the tests in a throwaway environment. Until then they only skip, and they are not a proof of anything.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def write_missing(output: str, run_dir: Path) -> Path:
+    """Write `<run_dir>/autotests/MISSING.md` from the answer's `Missing inputs` section (always, even for `none`)."""
+    target = run_dir / "autotests" / MISSING_FILE
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(render_missing(missing_inputs(output) or []), encoding="utf-8")
+    return target

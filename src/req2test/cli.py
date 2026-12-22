@@ -227,6 +227,8 @@ def main(argv: list[str] | None = None) -> int:
     if result.pii.total:
         print(f"Masked {result.pii.total} personal-data/secret item(s) before sending: {result.pii.counts}")
     print(f"Done. Artifacts in {result.run_dir}")
+    if "autotests" in result.artifacts:
+        print(f"Missing inputs for the generated tests: {result.missing_inputs} (see {result.run_dir / 'autotests' / 'MISSING.md'})")
     if args.publish is not None:
         try:
             done = publish_run(result.run_dir, args.publish or TARGETS, apply=args.apply,
