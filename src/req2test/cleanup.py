@@ -1,0 +1,82 @@
+"""Removing what a run published: the Jira issues and Qase cases listed in its `published.json`.
+
+Role: the postcondition of a published run. Only keys that the receipt says this run created are deleted; items it found
+already there (`(exists) KEY`) are not. Defaults to a dry run. Every deletion is written to the receipt at once, so an
+interrupted cleanup continues where it stopped. Called by `cli` (`cleanup`).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .connectors import JiraTracker, QaseManagement
+from .connectors.errors import ConfigError, PermissionDenied
+from .publish import TARGETS
+
+_KEY = re.compile(r"[A-Z][A-Z0-9]*-[1-9]\d*")
+
+
+def _receipt(run: Path) -> dict:
+    """The run's `published.json`; a run without one published nothing, which is reported as an error."""
+    path = run / "published.json"
+    if not path.is_file():
+        raise ConfigError(f"{run} has no published.json: nothing was published from this run")
+    try:
+        data = json.loads(path.read_text("utf-8"))
+    except ValueError as exc:
+        raise ConfigError(f"{path} is not valid JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"{path} is not a receipt")
+    return data
+
+
+def keys_to_delete(receipt: dict, target: str) -> list[str]:
+    """Keys created for `target` by any publish of this run and not deleted yet, oldest first."""
+    entry = receipt.get(target) or {}
+    created = [item for e in [*entry.get("history", []), entry] for item in e.get("items", [])]
+    gone = set(receipt.get("cleanup", {}).get(target, {}).get("deleted", []))
+    return [k for k in dict.fromkeys(created) if _KEY.fullmatch(k) and k not in gone]
+
+
+def _record_deleted(run: Path, target: str, key: str) -> None:
+    """Add one deleted key to the receipt."""
+    receipt = _receipt(run)
+    entry = receipt.setdefault("cleanup", {}).setdefault(target, {"deleted": []})
+    entry["deleted"].append(key)
+    entry["at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    (run / "published.json").write_text(json.dumps(receipt, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def cleanup_run(run_dir: str | Path, targets: tuple[str, ...], apply: bool = False) -> dict[str, list[str]]:
+    """Delete what the run published and return the keys per target. Without `apply` it only lists them.
+
+    Both services are cleaned through their REST APIs, never by an agent: the Qase MCP server wants a person to confirm
+    every deletion, which an unattended agent cannot do. Settings and the project of every key are checked before the first deletion."""
+    run = Path(run_dir)
+    receipt = _receipt(run)
+    plan = {t: keys for t in TARGETS if t in targets and (keys := keys_to_delete(receipt, t))}
+    if not apply:
+        return plan
+    cleaners = {}
+    for target, keys in plan.items():
+        if target == "jira":
+            cleaner = JiraTracker.from_env(dry_run=False)
+            project, delete = cleaner.project_key, cleaner.delete_issues
+        else:
+            cleaner = QaseManagement.from_env(dry_run=False)
+            project, delete = cleaner.project_code, cleaner.delete_cases
+        foreign = [k for k in keys if k.rsplit("-", 1)[0] != project]
+        if foreign:
+            raise ConfigError(f"{target}: {', '.join(foreign[:3])} is outside the configured project {project}, nothing was deleted")
+        cleaners[target] = delete
+    for target, delete in cleaners.items():
+        try:
+            delete(plan[target], lambda key, target=target: _record_deleted(run, target, key))
+        except PermissionDenied as exc:
+            if target != "qase":
+                raise
+            raise ConfigError(f"{exc}\nDelete the cases by hand in Qase: {', '.join(keys_to_delete(_receipt(run), target))}") from exc
+    return plan

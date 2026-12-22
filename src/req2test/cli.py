@@ -18,6 +18,7 @@ from .export import export
 from .gates import HumanEscalation
 from .injection import POLICIES, policy_from_env
 from .pipeline import run_pipeline
+from .cleanup import cleanup_run
 from .publish import MODES, TARGETS, publish_run
 from .providers import PROVIDER_NAMES, LLMProvider, ProviderError, get_provider
 
@@ -113,6 +114,11 @@ def main(argv: list[str] | None = None) -> int:
     pub.add_argument("--qase-mode", choices=MODES, default="mcp", help="mcp: an agent with Qase MCP tools (default); rest: direct API")
     pub.add_argument("--apply", action="store_true", help="really create issues/cases; without it nothing is sent")
     pub.add_argument("--again", action="store_true", help="publish a target again even though published.json says it finished")
+
+    clean = sub.add_parser("cleanup", help="delete the Jira issues and Qase cases that a run published")
+    clean.add_argument("run_dir", help="a runs/<timestamp> folder with published.json")
+    clean.add_argument("--from", dest="targets", nargs="+", choices=TARGETS, default=list(TARGETS))
+    clean.add_argument("--apply", action="store_true", help="really delete (cannot be undone); without it the items are only listed")
 
     sub.add_parser("doctor", help="check the setup (python, models, connectors) and say what to do next; sends nothing")
     sub.add_parser("init", help="create a local .env from .env.example (never overwrites)")
@@ -249,6 +255,21 @@ def main(argv: list[str] | None = None) -> int:
         except _ERRORS as exc:
             return _publish_failed(exc)
         _print_published(done, args.apply)
+        return 0
+
+    if args.cmd == "cleanup":
+        try:
+            found = cleanup_run(args.run_dir, tuple(args.targets), apply=args.apply)
+        except _ERRORS as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            print("What was deleted before the failure is in published.json; repeat the command to continue.", file=sys.stderr)
+            return 1
+        for target, keys in found.items():
+            print(f"{target}: {len(keys)} item(s) {'deleted' if args.apply else 'to delete'}: {', '.join(keys)}")
+        if not found:
+            print("Nothing to delete.")
+        elif not args.apply:
+            print("Dry run: nothing was deleted. Add --apply to delete them; this cannot be undone.")
         return 0
 
     if args.apply and args.publish is None:
