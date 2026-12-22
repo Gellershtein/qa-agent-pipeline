@@ -118,6 +118,20 @@ def cases_hash(directory: str | Path) -> str:
     return digest.hexdigest()
 
 
+def load_core(directory: str | Path) -> list[str]:
+    """Ids of the core set from `core.txt` next to the case folder: one id per line, `#` starts a comment.
+
+    Returns an empty list when the file does not exist. Raises `ValueError` for an id without a case file or a repeated id."""
+    path = Path(directory).parent / "core.txt"
+    if not path.is_file():
+        return []
+    ids = [line for raw in path.read_text(encoding="utf-8").splitlines() if (line := raw.split("#", 1)[0].strip())]
+    unknown = [i for i in ids if not (Path(directory) / f"{i}.json").is_file()]
+    if unknown or len(set(ids)) != len(ids):
+        raise ValueError(f"{path.name}: unknown or repeated case ids: {', '.join(unknown) or 'repeated'}")
+    return ids
+
+
 def load_cases(directory: str | Path) -> list[Case]:
     """Load and validate every `*.json` case in a directory, sorted by file name.
 
