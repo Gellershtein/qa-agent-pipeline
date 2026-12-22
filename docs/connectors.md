@@ -75,7 +75,24 @@ req2test publish runs/<timestamp> --apply --again               # repeat a targe
 `--publish` with no target means both. `--apply` is only valid together with `--publish` on `run` (otherwise `error: --apply needs --publish`, exit 1).
 `publish` takes `--to jira qase` (default both), `--jira-mode` and `--qase-mode` (`mcp` or `rest`, default `mcp`).
 
-What happens, in order:
+### Cleaning up after a run
+
+```bash
+req2test cleanup runs/<timestamp>                      # list what this run created, delete nothing
+req2test cleanup runs/<timestamp> --apply              # delete it from Jira and Qase; cannot be undone
+req2test cleanup runs/<timestamp> --from qase --apply  # only Qase
+```
+
+Only keys that `published.json` lists as created by this run are deleted; items it found already there are left alone. Every deleted key is
+written to `published.json` under `cleanup`, so a repeated command continues where the last one stopped. A key of another project is refused
+before the first deletion. Both services are cleaned through their REST APIs, so `JIRA_*` and `QASE_API_TOKEN` are needed even when the
+run was published by an agent. An issue without the `req2test` label, or a case without that tag, is not deleted. The empty Qase suite of a
+`rest` publish stays.
+
+There is no agent mode here on purpose: the Qase MCP server asks a person to confirm every deletion, and an unattended agent cannot answer.
+When the Qase plan does not include the API, the command deletes nothing in Qase and prints the case numbers to delete by hand.
+
+### What publishing does, in order
 
 1. **Checks.** The run must have `run.json` with `status: done`, a review without a blocker, and files whose SHA-256 matches
    `artifact_hashes`. Otherwise `publish` refuses (exit 1). This also applies to a dry run.

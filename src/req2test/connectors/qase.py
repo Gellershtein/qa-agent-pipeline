@@ -1,15 +1,17 @@
 """Test management: creates Qase test cases from the designer's Markdown test model via the REST API.
 
 Owns: payload building, suite lookup/creation, duplicate detection and case creation.
-With `dry_run` (the default) it builds payloads only and never calls Qase. Never edits or deletes cases.
+With `dry_run` (the default) it builds payloads only and never calls Qase. Never edits anything;
+deletes only on `req2test cleanup --apply`, by key and only what carries the `req2test` mark.
 Called by the pipeline's publish step through the `TestManagement` interface.
 """
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 
 from .base import TestManagement
-from .errors import ApiError, PartialFailure
+from .errors import ApiError, NotFound, PartialFailure
 from .http import JsonClient, Transport, env, require_https, urllib_transport
 from .parse import TestCaseItem, parse_test_cases
 
@@ -146,6 +148,22 @@ class QaseManagement(TestManagement):
             created.append(new_id)
             ids.append(new_id)
         return ids
+
+    def delete_cases(self, keys: list[str], on_deleted: Callable[[str], None]) -> None:
+        """Delete cases one by one and call `on_deleted` after each. A case that is already gone counts as deleted.
+
+        A case without the `req2test` tag stops the cleanup: it is not ours to delete."""
+        for key in [] if self.dry_run else keys:
+            path = f"/v1/case/{self.project_code}/{key.rsplit('-', 1)[1]}"
+            try:
+                case = self.client.request("GET", path).get("result") or {}
+                if TAG not in [t.get("title") for t in case.get("tags") or [] if isinstance(t, dict)]:
+                    raise ApiError(f"Qase: {key} no longer looks like a case created by {TAG}; it was not deleted")
+                self.client.request("DELETE", path)
+            except NotFound:
+                pass
+            on_deleted(key)
+
 
 
 def _entity_id(entity: object, what: str) -> int:

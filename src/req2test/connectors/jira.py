@@ -1,16 +1,18 @@
 """Task tracker: creates Jira Cloud issues from the planner's Markdown task list.
 
 Owns: payload building (ADF description, labels), duplicate detection and issue creation.
-With `dry_run` (the default) it builds payloads only and never calls Jira. Never deletes or edits issues.
+With `dry_run` (the default) it builds payloads only and never calls Jira. Never edits anything;
+deletes only on `req2test cleanup --apply`, by key and only what carries the `req2test` mark.
 Called by the pipeline's publish step through the `TaskTracker` interface.
 """
 from __future__ import annotations
 
 import os
 import re
+from collections.abc import Callable
 
 from .base import TaskTracker
-from .errors import ApiError, PartialFailure
+from .errors import ApiError, NotFound, PartialFailure
 from .http import JsonClient, Transport, basic_auth, env, require_https, urllib_transport
 from .parse import TaskItem, parse_tasks
 
@@ -149,3 +151,17 @@ class JiraTracker(TaskTracker):
             created.append(key)
             keys.append(key)
         return keys
+
+    def delete_issues(self, keys: list[str], on_deleted: Callable[[str], None]) -> None:
+        """Delete issues one by one and call `on_deleted` after each. An issue that is already gone counts as deleted.
+
+        An issue without the `req2test` label, or one that now has another key, stops the cleanup: it is not ours to delete."""
+        for key in [] if self.dry_run else keys:
+            try:
+                issue = self.client.request("GET", f"/rest/api/3/issue/{key}", params={"fields": "labels"})
+                if issue.get("key") != key or LABEL not in (issue.get("fields") or {}).get("labels", []):
+                    raise ApiError(f"Jira: {key} no longer looks like an issue created by {LABEL}; it was not deleted")
+                self.client.request("DELETE", f"/rest/api/3/issue/{key}")
+            except NotFound:
+                pass
+            on_deleted(key)
