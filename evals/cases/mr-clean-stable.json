@@ -28,5 +28,7 @@
       "in": "outputs",
       "name": "no invented requirement ids"
     }
-  ]
+  ],
+  "category": "correct",
+  "severity": "minor"
 }

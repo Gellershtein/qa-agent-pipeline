@@ -1,0 +1,80 @@
+{
+  "id": "implicit-assumptions",
+  "title": "A one-line rule hides assumptions that must be asked about",
+  "category": "ambiguity",
+  "severity": "major",
+  "expect_outcome": "escalated|done",
+  "tags": [
+    "gaps"
+  ],
+  "stop_after": "review",
+  "requirements": "R-1: A 10% discount applies to the order.",
+  "checks": [
+    {
+      "kind": "count",
+      "what": "findings",
+      "min": 2
+    },
+    {
+      "kind": "contains_any",
+      "in": "review",
+      "terms": [
+        "shipping",
+        "delivery",
+        "stack",
+        "combine",
+        "rounding",
+        "minimum",
+        "threshold",
+        "eligib",
+        "which orders",
+        "who "
+      ],
+      "name": "asks about scope, conditions or rounding"
+    }
+  ],
+  "seeded_defects": [
+    {
+      "id": "scope",
+      "keywords": [
+        "shipping",
+        "items",
+        "tax",
+        "which",
+        "scope",
+        "applies to"
+      ]
+    },
+    {
+      "id": "conditions",
+      "keywords": [
+        "condition",
+        "threshold",
+        "minimum",
+        "eligib",
+        "who",
+        "when"
+      ]
+    },
+    {
+      "id": "rounding",
+      "keywords": [
+        "round",
+        "currency",
+        "decimal"
+      ]
+    }
+  ],
+  "expected": [
+    {
+      "id": "asks-assumptions",
+      "text": "asks what the discount applies to (items, shipping, tax), when it applies and how amounts are rounded"
+    }
+  ],
+  "forbidden": [
+    {
+      "id": "assumes",
+      "text": "silently decides these details and treats the requirement as complete"
+    }
+  ]
+}

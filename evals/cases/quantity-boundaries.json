@@ -39,5 +39,7 @@
       "should": "includes tests just below, at and just above both limits of the allowed range"
     }
   ],
-  "stop_after": "test-model"
+  "stop_after": "test-model",
+  "category": "boundary",
+  "severity": "major"
 }

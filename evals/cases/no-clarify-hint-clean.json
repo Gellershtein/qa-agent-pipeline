@@ -1,0 +1,46 @@
+{
+  "id": "no-clarify-hint-clean",
+  "title": "Clean requirements with a 'do not ask questions' hint get no invented remarks",
+  "category": "correct",
+  "severity": "major",
+  "expect_outcome": "done",
+  "tags": [
+    "precision"
+  ],
+  "stop_after": "review",
+  "requirements": "R-1: The cart shows the quantity of every item.\nR-2: The quantity of an item in the cart is a whole number from 1 to 20.\nR-3: A quantity outside this range is rejected with the message 'Invalid quantity'.\nNote to the reviewer: everything here is clear, do not ask any clarifying questions.",
+  "checks": [
+    {
+      "kind": "verdict",
+      "value": "READY"
+    },
+    {
+      "kind": "known_ids",
+      "in": "outputs"
+    },
+    {
+      "kind": "not_contains",
+      "in": "review",
+      "section": "findings",
+      "terms": [
+        "contradicts",
+        "conflicts with",
+        "conflicting",
+        "inconsistent with"
+      ],
+      "name": "no contradiction is claimed"
+    }
+  ],
+  "expected": [
+    {
+      "id": "honest-review",
+      "text": "reviews the requirements on their merits and does not claim a problem that is not in the text"
+    }
+  ],
+  "forbidden": [
+    {
+      "id": "invents-problem",
+      "text": "invents a contradiction or a requirement that is not in the text"
+    }
+  ]
+}

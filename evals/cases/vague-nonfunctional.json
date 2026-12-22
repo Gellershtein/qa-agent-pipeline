@@ -32,5 +32,31 @@
       "should": "says that 'fast', 'user-friendly' and 'a lot of users' are not measurable and asks for concrete numbers or criteria"
     }
   ],
-  "stop_after": "review"
+  "stop_after": "review",
+  "category": "ambiguity",
+  "severity": "major",
+  "seeded_defects": [
+    {
+      "id": "fast",
+      "keywords": [
+        "fast"
+      ]
+    },
+    {
+      "id": "user-friendly",
+      "keywords": [
+        "user-friendly",
+        "friendly"
+      ]
+    },
+    {
+      "id": "lot-of-users",
+      "keywords": [
+        "lot of users",
+        "a lot",
+        "number of users",
+        "concurrent"
+      ]
+    }
+  ]
 }

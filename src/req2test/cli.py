@@ -31,6 +31,8 @@ def main(argv: list[str] | None = None) -> int:
     ev.add_argument("--only", nargs="+", help="run only these case ids")
     ev.add_argument("--out", default="evals/results", help="where to save the JSON and Markdown report")
     ev.add_argument("--repeats", type=int, default=1, help="run every case N times: one run proves little for a non-deterministic system")
+    ev.add_argument("--judge-votes", type=int, default=1, help="ask the judge N times per criterion (odd) and take the majority")
+    ev.add_argument("--gate", action="store_true", help="apply the quality gate to every provider; exit 1 if it fails")
     ev.add_argument("--keep", metavar="DIR", help="keep every run's raw artifacts under DIR/<provider>/<case id>/")
     ev.add_argument("--min-pass", type=float, default=0.0, help="exit with 1 if a provider's case pass rate is lower")
 
@@ -51,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "eval":
-        from .evals import load_cases, markdown, metrics, run_eval, save
+        from .evals import evaluate_gate, load_cases, markdown, metrics, run_suite, save
 
         try:
             cases = load_cases(args.cases)
@@ -61,14 +63,18 @@ def main(argv: list[str] | None = None) -> int:
                     raise ValueError(f"no case matches {args.only}")
             judge = None if args.judge == "none" else get_provider(args.judge)
             keep = Path(args.keep) if args.keep else None
-            by_provider = {p: run_eval(cases, get_provider(p), judge, keep, repeats=max(1, args.repeats)) for p in args.provider}
+            by_provider, meta = run_suite(
+                cases, {p: get_provider(p) for p in args.provider}, judge, keep, max(1, args.repeats), args.judge_votes, args.cases
+            )
         except (ProviderError, ConfigError, ValueError, OSError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
-        print(markdown(by_provider))
-        print(f"Saved: {save(by_provider, args.out)}")
+        gates = {p: evaluate_gate(rs) for p, rs in by_provider.items()} if args.gate else None
+        print(markdown(by_provider, meta, gates))
+        print(f"Saved: {save(by_provider, args.out, meta, gates)}")
         worst = min(metrics(rs)["case_pass_rate"] for rs in by_provider.values())
-        return 1 if worst < args.min_pass else 0
+        gate_failed = gates is not None and not all(g.passed for g in gates.values())
+        return 1 if worst < args.min_pass or gate_failed else 0
 
     if args.cmd == "bot":
         from .telegram_bot import Bot
