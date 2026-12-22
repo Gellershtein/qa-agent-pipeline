@@ -34,3 +34,17 @@ def test_claude_cli_call_is_hermetic(monkeypatch):
     assert "JIRA_API_TOKEN" not in seen["env"] and "TELEGRAM_BOT_TOKEN" not in seen["env"]
     assert seen["env"]["ANTHROPIC_API_KEY"] == "key"
     assert not Path(argv[argv.index("--system-prompt-file") + 1]).exists()  # the temporary file is removed
+
+
+def test_codex_runs_non_interactively_without_approval_prompts(monkeypatch):
+    from req2test.providers import codex as codex_mod
+
+    seen = {}
+
+    def fake(cmd, text):
+        seen["cmd"] = cmd
+        return "answer"
+
+    monkeypatch.setattr(codex_mod, "run_cli", fake)
+    assert codex_mod.CodexProvider().complete("sys", "hi").text == "answer"
+    assert "approval_policy=\"never\"" in seen["cmd"] and seen["cmd"][-1] == "-"

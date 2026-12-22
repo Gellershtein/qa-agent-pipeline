@@ -19,5 +19,7 @@ class CodexProvider(LLMProvider):
 
     def complete(self, system: str, prompt: str, *, max_tokens: int = 4096) -> LLMResponse:
         """Run the CLI with `system` and `prompt` joined on stdin. `max_tokens` is ignored: the CLI sets its own limit."""
-        text = run_cli([self.binary, "exec", "-"], f"{system}\n\n{prompt}")
+        # Non-interactive: nobody can answer an approval prompt, and a text-only answer needs no tools.
+        cmd = [self.binary, "exec", "--config", 'approval_policy="never"', "--sandbox", "read-only", "-"]
+        text = run_cli(cmd, f"{system}\n\n{prompt}")
         return LLMResponse(text, self.name)
