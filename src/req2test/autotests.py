@@ -5,7 +5,7 @@ import re
 from pathlib import Path, PurePosixPath
 
 # The agent answers with `### tests/test_x.py` headings, each followed by a ```python fenced block.
-_FILE = re.compile(r"^###\s+(\S+\.py)\s*\n+```(?:python|py)?\n(.*?)\n```", re.MULTILINE | re.DOTALL)
+_FILE = re.compile(r"^###\s+(\S+\.py)[ \t]*\n+```[^\n]*\n(.*?)\n```", re.MULTILINE | re.DOTALL)
 _SAFE_NAME = re.compile(r"^(?:tests/)?test_[a-z0-9_]+\.py$")
 _FILE_NUMBER = re.compile(r"test_tc_(\d+)_")
 # Generated tests may import only these; subprocess, socket, os, urllib and the like are refused.
@@ -17,7 +17,7 @@ _DENIED_CALLS = frozenset({"open", "exec", "eval", "compile", "__import__", "inp
 
 def extract_files(output: str) -> dict[str, str]:
     """Pull `{path: source}` out of the autotests answer."""
-    return {m.group(1): m.group(2) for m in _FILE.finditer(output)}
+    return {m.group(1): m.group(2) for m in _FILE.finditer(output.replace("\r\n", "\n").replace("\r", "\n"))}
 
 
 def validate(output: str) -> list[str]:
