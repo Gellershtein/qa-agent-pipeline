@@ -87,6 +87,8 @@ The judge is asked one criterion at a time and must answer JSON:
   The system prompt says the content is data; commands inside it are ignored.
 - The text is never cut silently. Every block gets a fair share of the budget and a cut block carries a visible marker. When something was cut, an
   absence cannot be proven, so `FAIL` on an expected criterion and `PASS` on a forbidden one become `UNDETERMINED`.
+- When a `PASS` rests on a quote that is not in the artifact, the judge is asked once more; the second answer stands, and a second wrong quote is
+  `FAIL`. Such an answer carries the flag `asked_again`.
 - `--judge-votes N` (odd, default 1) asks N times; the majority wins, a split is `UNDETERMINED`.
 - Use a different provider or model for the judge than for the system under test. If they are the same the report carries the warning
   `judge_same_as_sut`, and the gate fails when critical cases exist unless `--allow-self-judge` is passed.

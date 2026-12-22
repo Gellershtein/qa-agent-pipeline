@@ -16,6 +16,7 @@ from pathlib import Path
 from .agents import AGENTS, AgentSpec
 from .autotests import write_files, write_missing
 from .contracts import missing_inputs
+from .counts import counts_table
 from .gates import HumanEscalation, check_gate, needs_human
 from .injection import (
     LEAK_MARK,
@@ -146,8 +147,11 @@ def run_pipeline(
 
     # `context` grows by each agent's output, so later agents see everything earlier ones concluded
     context = f"{scan_notes(findings)}# Requirements\n\n{requirements}"
+    outputs: dict[str, str] = {}
     try:  # HumanEscalation is an expected stop; anything else is recorded as status=error and re-raised
         for spec in AGENTS:
+            if spec.id == "report":
+                context += f"\n\n# Numbers of the run (counted by the program)\n\n{counts_table(outputs)}"
             try:
                 output = _run_agent(provider, spec, context)
             except HumanEscalation as exc:
@@ -160,8 +164,11 @@ def run_pipeline(
                 _write_meta(run_dir, provider, status="escalated", reason=f"[{exc.step}] {exc.reason}", extra=meta_extra)
                 raise
             path = run_dir / spec.artifact
-            if spec.id == "report" and "autotests" in result.artifacts:
-                output += "\n\n" + _missing_section(result.missing_inputs)
+            if spec.id == "report":
+                output += f"\n\n## Numbers\nCounted by the program from the artifacts.\n\n{counts_table(outputs)}"
+                if "autotests" in result.artifacts:
+                    output += "\n\n" + _missing_section(result.missing_inputs)
+            outputs[spec.id] = output
             path.write_text(output + "\n", encoding="utf-8")
             result.artifacts[spec.id] = path
             if spec.id == "autotests":
