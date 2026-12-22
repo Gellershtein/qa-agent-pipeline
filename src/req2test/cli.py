@@ -21,6 +21,11 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--provider", choices=PROVIDER_NAMES, help="default: R2T_PROVIDER or claude")
     run.add_argument("--out", default="runs", help="output directory (default: runs)")
     run.add_argument("--keep-pii", action="store_true", help="do not mask personal data and secrets before sending to the model")
+    run.add_argument("--publish", nargs="*", choices=TARGETS, metavar="TARGET",
+                     help="after a clean run, publish to jira and/or qase (no target = both): Jira first, then Qase; a dry run unless --apply")
+    run.add_argument("--apply", action="store_true", help="with --publish: really create issues/cases")
+    run.add_argument("--jira-mode", choices=MODES, default="mcp", help="with --publish: mcp (an agent with Atlassian MCP tools) or rest")
+    run.add_argument("--qase-mode", choices=MODES, default="mcp", help="with --publish: mcp (an agent with Qase MCP tools) or rest")
 
     sub.add_parser("providers", help="list available model providers")
 
@@ -45,6 +50,7 @@ def main(argv: list[str] | None = None) -> int:
     pub.add_argument("--jira-mode", choices=MODES, default="mcp", help="mcp: an agent with Atlassian MCP tools (default); rest: direct API")
     pub.add_argument("--qase-mode", choices=MODES, default="mcp", help="mcp: an agent with Qase MCP tools (default); rest: direct API")
     pub.add_argument("--apply", action="store_true", help="really create issues/cases; without it nothing is sent")
+    pub.add_argument("--again", action="store_true", help="publish a target again even though published.json says it finished")
 
     args = p.parse_args(argv)
     load_dotenv()
@@ -92,18 +98,16 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "publish":
         try:
-            done = publish_run(args.run_dir, tuple(args.to), apply=args.apply, jira_mode=args.jira_mode, qase_mode=args.qase_mode)
+            done = publish_run(args.run_dir, tuple(args.to), apply=args.apply, jira_mode=args.jira_mode,
+                               qase_mode=args.qase_mode, again=args.again)
         except (ApiError, ConfigError, ProviderError, OSError) as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 1
-        for target, items in done.items():
-            print(f"{target}: {len(items)} item(s)")
-            for item in items:
-                print(f"  {item}")
-        if not args.apply:
-            print("Dry run: nothing was sent. Add --apply to create them.")
+            return _publish_failed(exc)
+        _print_published(done, args.apply)
         return 0
 
+    if args.apply and args.publish is None:
+        print("error: --apply needs --publish", file=sys.stderr)
+        return 1
     try:
         provider = get_provider(args.provider)
         if args.source.startswith("confluence:"):
@@ -120,7 +124,31 @@ def main(argv: list[str] | None = None) -> int:
     if result.pii.total:
         print(f"Masked {result.pii.total} personal-data/secret item(s) before sending: {result.pii.counts}")
     print(f"Done. Artifacts in {result.run_dir}")
+    if args.publish is not None:
+        try:
+            done = publish_run(result.run_dir, tuple(args.publish) or TARGETS, apply=args.apply,
+                               jira_mode=args.jira_mode, qase_mode=args.qase_mode)
+        except (ApiError, ConfigError, ProviderError, OSError) as exc:
+            return _publish_failed(exc)
+        _print_published(done, args.apply)
     return 0
+
+
+def _print_published(done: dict[str, list[str]], applied: bool) -> None:
+    for target, items in done.items():
+        print(f"{target}: {len(items)} item(s)")
+        for item in items:
+            print(f"  {item}")
+    if not applied:
+        print("Dry run: nothing was sent. Add --apply to create them.")
+
+
+def _publish_failed(exc: Exception) -> int:
+    print(f"error: {exc}", file=sys.stderr)
+    created = getattr(exc, "created", None)
+    if created:
+        print(f"Already created before the failure: {', '.join(created)} (see published.json in the run folder)", file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":
