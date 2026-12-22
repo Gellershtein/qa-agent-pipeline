@@ -39,11 +39,22 @@ def check_gate(spec: AgentSpec, output: str) -> GateResult:
     return GateResult(not issues, issues)
 
 
+_BLOCKER = re.compile(r"\[blocker\]", re.IGNORECASE)
+
+
 def needs_human(spec: AgentSpec, output: str) -> str | None:
-    """Return the reason when the agent's output asks for a human decision."""
+    """Return the reason when the run must stop for a person.
+
+    The model's verdict is not trusted on its own: an unreadable verdict stops the run, and so does an open
+    `[blocker]` finding next to a READY verdict."""
     if not spec.blocking_heading:
         return None
-    body = _sections(output).get(spec.blocking_heading.lower(), "")
-    if body.split("\n", 1)[0].strip().upper().startswith("NEEDS_CLARIFICATION"):
+    sections = _sections(output)
+    verdict = sections.get(spec.blocking_heading.lower(), "").split("\n", 1)[0].strip().upper()
+    if verdict.startswith("NEEDS_CLARIFICATION"):
         return f"{spec.id}: verdict is NEEDS_CLARIFICATION"
+    if not re.match(r"READY\b", verdict):
+        return f"{spec.id}: the verdict is missing or is neither READY nor NEEDS_CLARIFICATION"
+    if spec.blocker_heading and _BLOCKER.search(sections.get(spec.blocker_heading.lower(), "")):
+        return f"{spec.id}: an open [blocker] finding contradicts the READY verdict"
     return None
