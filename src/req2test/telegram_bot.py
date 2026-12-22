@@ -35,9 +35,9 @@ MAX_UPLOAD = 200_000  # bytes of requirements text we accept, checked on the rep
 MIN_TEXT = 20  # a shorter message is not a requirements document
 DECISION_TIMEOUT = 3600  # seconds a run waits for a button before it is cancelled
 MAX_PER_MINUTE = 20  # messages, commands and buttons served per chat in a minute when TELEGRAM_MAX_PER_MINUTE is unset
-# Injection policy of the bot when R2T_ON_INJECTION is unset: anyone in a chat can send a file, so high and critical
-# findings stop the run. The command line keeps `flag` as its default.
-BOT_DEFAULT_POLICY = "stop"
+# Injection policy of the bot when TELEGRAM_ON_INJECTION is unset: anyone in a chat can send a file, so findings of medium
+# severity stop the run too. R2T_ON_INJECTION is for the command line and never weakens the bot.
+BOT_DEFAULT_POLICY = "strict"
 
 # The command menu that Telegram shows next to the input field.
 COMMANDS = (
@@ -499,7 +499,7 @@ class Bot:
         try:
             result = run_pipeline(
                 session.requirements, self.provider, self.out_dir,
-                on_injection=policy_from_env(BOT_DEFAULT_POLICY), control=ChatControl(self, session),
+                on_injection=policy_from_env(BOT_DEFAULT_POLICY, "TELEGRAM_ON_INJECTION"), control=ChatControl(self, session),
                 source="telegram", intake=True,
             )
             text = _summary(result)

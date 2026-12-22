@@ -174,8 +174,8 @@ def run_pipeline(
 
     With `mask` (default) personal data and secrets are replaced before any model sees the text and before it is saved.
     `stop_after` ends the run successfully after the agent with that id (handy for cheap, focused evals).
-    `on_injection` is `flag` (findings are only reported) or `stop` (a high or critical finding ends the run with
-    status `stopped` before any agent is called; raises `InjectionStop`).
+    `on_injection` is `flag` (findings are only reported) `stop` (a high or critical finding ends the run with
+    status `stopped` before any agent is called; raises `InjectionStop`) or `strict` (a medium one does too).
     `control` lets a front end follow the steps, repeat one or cancel the run, see `RunControl`.
     `source` says where the run was started (`cli`, `telegram`): it ends the folder name and is stored in `run.json`.
     `intake` first asks the model whether the text is requirements at all and raises `NotRequirements` when it is not."""
@@ -202,10 +202,10 @@ def run_pipeline(
     if source:
         meta_extra["source"] = source
 
-    severe = blocking_findings(findings)
-    if on_injection == "stop" and severe:
+    severe = blocking_findings(findings, on_injection)
+    if severe:
         rules = ", ".join(sorted({f.rule for f in severe}))
-        reason = f"injection policy stop: high or critical findings ({rules}); see injection-report.json"
+        reason = f"injection policy {on_injection}: {', '.join(sorted({f.severity for f in severe}))} findings ({rules}); see injection-report.json"
         _write_meta(run_dir, provider, status="stopped", reason=reason, extra=meta_extra)
         stop = InjectionStop("injection", reason)
         stop.run_dir = run_dir

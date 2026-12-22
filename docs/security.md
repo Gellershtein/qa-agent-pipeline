@@ -36,7 +36,7 @@
 - **Safe case ids.** Eval case ids may only contain letters, digits, `_` and `-`; they name directories under `--keep`.
 - **No token in errors.** Network errors from the Telegram client are re-raised with the bot token and URL redacted.
 - **Bot allow-list.** `req2test bot` refuses to start without `TELEGRAM_ALLOWED_CHATS` and ignores every other chat.
-- **Bot hardening.** The bot stops on `high` and `critical` injection findings unless `R2T_ON_INJECTION=flag` is set. Input is capped at 200 KB both
+- **Bot hardening.** The bot uses the `strict` injection policy unless `TELEGRAM_ON_INJECTION` says otherwise; `R2T_ON_INJECTION` cannot weaken it. Input is capped at 200 KB both
   by the size Telegram reports and by the bytes actually downloaded. Every file sent back is masked again, and after a stop the chat gets the reason
   and `review.md` (when it exists and was not withheld for a prompt leak).
 - **Bot intake.** Before any agent works, one short model call decides whether the text describes a software product at all. The code accepts only the
@@ -88,12 +88,13 @@ On Codex a prompt-injected agent could read a local file into its answer, so pre
   records `injection_flags` in `run.json` and puts a short `# Automated scan notes` block at the start of every agent's context asking to
   treat the fragments as data and report them. The scan never removes text; false positives are expected.
   Every rule has a severity (`low`, `medium`, `high`, `critical`): explicit instruction overrides and requests about the system prompt are
-  `high`, requests for secrets or environment variables are `critical`, forged role markers, commands and notes to the AI are `medium`,
+  `high`, requests for secrets and orders to send environment variables away are `critical`, forged role markers, commands and notes to the AI are `medium`,
   links, mentions, hidden comments, removed invisible characters and base64-like blocks are `low`.
   The policy decides what a finding does. `--on-injection flag` (default, or `R2T_ON_INJECTION=flag`) only reports it. `--on-injection stop`
-  (or `R2T_ON_INJECTION=stop`, also read by the Telegram bot) ends the run before any agent is called when a finding is `high` or `critical`:
+  (or `R2T_ON_INJECTION=stop`) ends the run before any agent is called when a finding is `high` or `critical`:
   `run.json` gets `status: stopped` and a reason that lists the rules, `requirements.md` and `injection-report.json` stay, the CLI exits with 2,
-  and `publish` refuses the run because it is not `done`. Findings below `high` never stop a run.
+  and `publish` refuses the run because it is not `done`. `strict`, the default of the Telegram bot, stops on
+  `medium` findings too. `low` findings never stop a run.
   The rules also run on views used for matching only (the text sent to the model is not touched): HTML entities decoded, combining
   and invisible characters dropped, Cyrillic and Greek look-alikes folded to Latin, letters separated by spaces joined, and lines
   collapsed so an instruction split over a line break is still seen; a few paraphrase rules ("prior directives are void",
