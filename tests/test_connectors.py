@@ -259,6 +259,13 @@ def test_publish_defaults_to_mcp_for_both_and_rest_is_selectable(tmp_path, monke
 
 # --- the publishing agent runs confined ---------------------------------------------------------
 
+def stream(answer, tools=(), called=()):
+    """The event stream of the CLI: session start with its tools, tool calls, final answer."""
+    events = [{"type": "system", "subtype": "init", "tools": list(tools)}]
+    events += [{"type": "assistant", "message": {"content": [{"type": "tool_use", "name": name}]}} for name in called]
+    return "\n".join(json.dumps(e) for e in [*events, {"type": "result", "result": answer}])
+
+
 def test_agent_tool_allow_list_accepts_only_create_tools():
     from req2test.connectors.agent import validate_tools
 
@@ -283,7 +290,7 @@ def test_claude_runner_is_confined_and_sees_only_the_publishing_server(monkeypat
 
     def fake_run_cli(argv, stdin_text, timeout=600, env=None):
         seen.update(argv=argv, env=env, config=Path(argv[argv.index("--mcp-config") + 1]).read_text())
-        return "PROJ-1 | a"
+        return stream("PROJ-1 | a", ["mcp__atlassian__createJiraIssue"])
 
     monkeypatch.setattr(agent, "run_cli", fake_run_cli)
     monkeypatch.setenv("JIRA_API_TOKEN", "secret")
@@ -318,7 +325,7 @@ def test_publishing_agent_has_no_builtin_tools_and_denies_each_by_name(monkeypat
     import req2test.connectors.agent as agent
 
     seen = {}
-    monkeypatch.setattr(agent, "run_cli", lambda argv, stdin, timeout=600, env=None: seen.update(argv=argv) or "PROJ-1 | a")
+    monkeypatch.setattr(agent, "run_cli", lambda argv, stdin, timeout=600, env=None: seen.update(argv=argv) or stream("PROJ-1 | a", ["mcp__atlassian__createJiraIssue"]))
     monkeypatch.delenv("R2T_MCP_CONFIG", raising=False)
     agent.claude_runner("R2T_NONE", "mcp__atlassian__createJiraIssue", mcp_server=("atlassian", "https://x.example/mcp"))("p")
     argv = seen["argv"]
@@ -346,7 +353,7 @@ def test_qase_agent_gets_a_minimal_generated_config_from_its_url(monkeypatch):
 
     def fake_run_cli(argv, stdin, timeout=600, env=None):
         seen.update(argv=argv, config=Path(argv[argv.index("--mcp-config") + 1]).read_text())
-        return "DEMO-1 | a"
+        return stream("DEMO-1 | a", ["mcp__qase__qase_case_create"])
 
     monkeypatch.setattr(agent, "run_cli", fake_run_cli)
     monkeypatch.delenv("R2T_MCP_CONFIG", raising=False)
@@ -393,3 +400,40 @@ def test_qase_uses_the_hosted_server_unless_a_url_is_set(monkeypatch):
     assert mcp_server() == ("qase", "https://mcp.qase.io/mcp") and validate_tools(DEFAULT_TOOLS)
     monkeypatch.setenv("R2T_QASE_MCP_URL", "https://qase.example/mcp")
     assert mcp_server() == ("qase", "https://qase.example/mcp")
+
+
+def run_agent(monkeypatch, *outputs):
+    """Run the publishing agent on prepared event streams; returns (answer or error, number of CLI calls)."""
+    import req2test.connectors.agent as agent
+    from req2test.providers.base import ProviderError
+
+    calls = []
+    monkeypatch.setattr(agent, "run_cli", lambda *a, **k: calls.append(1) or outputs[min(len(calls), len(outputs)) - 1])
+    monkeypatch.setattr(agent.time, "sleep", lambda s: None)
+    try:
+        return agent.claude_runner("R2T_NONE", TOOL, mcp_server=("atlassian", "https://x.example/mcp"))("p"), len(calls)
+    except ProviderError as exc:
+        return exc, len(calls)
+
+
+TOOL = "mcp__atlassian__createJiraIssue"
+
+
+def test_a_call_without_loaded_tools_is_repeated(monkeypatch):
+    assert run_agent(monkeypatch, stream("no tool here"), stream("PROJ-1 | a", [TOOL], [TOOL])) == ("PROJ-1 | a", 2)
+
+
+def test_repeats_are_limited_and_end_in_a_clear_error(monkeypatch):
+    error, calls = run_agent(monkeypatch, stream("no tool here"))
+    assert calls == 3 and "nothing was created" in str(error)
+
+
+@pytest.mark.parametrize("output", [stream("FAILED | a | no Jira tool", [TOOL]), stream("FAILED | a | dropped", [], [TOOL])])
+def test_a_call_that_could_have_created_something_is_never_repeated(monkeypatch, output):
+    answer, calls = run_agent(monkeypatch, output)
+    assert calls == 1 and answer.startswith("FAILED")
+
+
+def test_an_unreadable_stream_is_an_error_not_a_repeat(monkeypatch):
+    error, calls = run_agent(monkeypatch, "PROJ-1 | a")
+    assert calls == 1 and "check the remote project" in str(error)

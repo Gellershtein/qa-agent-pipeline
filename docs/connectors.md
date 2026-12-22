@@ -58,6 +58,9 @@ two Qase tools that create a case or a suite; it cannot edit or delete. Connect 
 (`claude mcp add --transport http qase https://mcp.qase.io/mcp`, then sign in with `/mcp`). The hosted server signs in with a Qase account and
 needs no API token, but Qase serves it only on paid plans and during a trial. REST mode calls the API with `QASE_API_TOKEN`.
 
+If the MCP tools do not load because the connection dropped, the call is repeated up to three times. It is repeated only when the event stream
+shows that no tool was available and none was called, so a repeat cannot create duplicates.
+
 ## Publishing
 
 ```bash
