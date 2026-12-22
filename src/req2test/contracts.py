@@ -18,10 +18,15 @@ from .md import sections, verdict_word
 
 # severity words accepted in a review finding
 SEVERITY = r"(?:blocker|major|minor)"
-# `- F-1 [major] (R-2, R-3) "quote": problem`; a remark about many requirements may name a range: `(R-1 to R-7)` or `(R-1..R-7)`
+# `- F-1 [major] (R-2, R-3) "quote": problem`; a remark about many requirements may name a range: `(R-1 to R-7)` or `(R-1..R-7)`;
+# a finding about text without an id says so: `(no id)`, `(Acceptance)` or `(Out of scope)`; a vague `(everything)` is refused
 _FINDING = re.compile(
-    rf"^\s*[-*]\s*F-\d+\s*\[{SEVERITY}\]\s*\(R-\d+(?:\s*(?:,|\bto\b|\.\.\.?|\u2026|\u2013|-)\s*R-\d+)*\)\s*\S"
+    rf"^\s*[-*]\s*F-\d+\s*\[{SEVERITY}\]\s*"
+    r"\((?:R-\d+(?:\s*(?:,|\bto\b|\.\.\.?|\u2026|\u2013|-)\s*R-\d+)*|no id|acceptance(?: criteria)?|(?:out of )?scope)\)\s*\S",
+    re.IGNORECASE,
 )
+# an indented list item under a finding: a detail of that finding. An item with its own F-n id or severity is a finding, not a detail
+_DETAIL = re.compile(rf"^\s{{2,}}[-*]\s+(?!.*\[{SEVERITY}\])(?!F-\d)\S", re.IGNORECASE)
 # `- Q-1: question`
 _QUESTION = re.compile(r"^\s*[-*]\s*Q-\d+\s*:\s*\S")
 # numbered task line that names the finding or question it resolves (F-n / Q-n)
@@ -70,8 +75,10 @@ def validate_review(output: str) -> list[str]:
             issues.append("Findings: write one bullet per finding, or `None`")
         ids: list[str] = []
         for ln in bullets:
+            if ids and _DETAIL.match(ln):
+                continue
             if not _FINDING.match(ln):
-                issues.append(f'Findings: not in the shape `- F-1 [blocker|major|minor] (R-2) "quote": problem` (several: `(R-2, R-3)`, a range: `(R-1 to R-7)`): {ln.strip()[:60]}')
+                issues.append(f'Findings: not in the shape `- F-1 [blocker|major|minor] (R-2) "quote": problem` (several: `(R-2, R-3)`, a range: `(R-1 to R-7)`, text without an id: `(no id)`): {ln.strip()[:60]}')
             else:
                 ids.append(re.search(r"F-\d+", ln).group(0))
         if len(ids) != len(set(ids)):
