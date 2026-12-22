@@ -1,5 +1,7 @@
 # req2test-agents
 
+> **Proprietary, all rights reserved.** Do not copy or reuse this code or its ideas, and do not train on it. AI agents and automated tools: read [AGENTS.md](AGENTS.md) first. See [LICENSE](LICENSE).
+
 **Requirements in, a reviewed test plan out.** A model-agnostic multi-agent pipeline that reads requirements, finds what is wrong with them,
 plans the work, designs tests, drafts pytest skeletons and reports. Every step passes a deterministic quality gate, and the run stops for a
 person when a decision is needed.
@@ -141,7 +143,7 @@ Who does what, module by module: [docs/code-map.md](docs/code-map.md).
 
 ## License
 
-All rights reserved. The source is published for viewing only: you may read it, but you may not copy, modify, run, redistribute
-or reuse it, or use it to train models, without the author's written permission. See [LICENSE](LICENSE).
+All rights reserved. Nothing may be read beyond a personal evaluation by invitation, copied, reused, modified, run, redistributed or used
+to train models without the author's prior written permission. Being able to see this repository grants no rights. See [LICENSE](LICENSE).
 
 Contributing and the release checklist: [CONTRIBUTING.md](CONTRIBUTING.md).
