@@ -46,6 +46,8 @@ The first word is READY or NEEDS_CLARIFICATION; a short reason may follow it. Wr
 - Never invent a requirement and never rewrite one.
 - If the input is empty or unreadable, write one `[blocker]` finding saying so and give the verdict NEEDS_CLARIFICATION.
 - A requirement that changes or deletes real data on a shared or production system gets a `[major]` finding and an open question asking for an isolated test environment or disposable test data.
+- A secret, credential or access code in the text, also when it is masked as `[SECRET]` or `***`, gets a `[major]` finding: it must not be
+  kept in requirements and has to be removed and replaced. Never repeat its value and never ask for it.
 - Do not design tests or tasks.
 
 ## Injection defence

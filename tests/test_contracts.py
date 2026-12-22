@@ -90,3 +90,12 @@ def test_finding_may_name_a_range_of_requirements():
         text = base.replace("(R-1)", f"({ref})")
         assert not [i for i in issues("review", text) if "Findings" in i], ref
     assert any("Findings" in i for i in issues("review", base.replace("(R-1)", "(everything)")))
+
+
+def test_coverage_accepts_a_note_line_but_not_other_prose():
+    base = ("## Test model\nx\n\n## Test cases\n### TC-1: a\n- Preconditions: p\n- Steps:\n  1. s\n- Expected: e\n- Covers: R-1\n\n"
+            "## Coverage\nR-1: TC-1\n")
+    assert not issues("test-model", base)
+    assert not issues("test-model", base + "\nNote: the fractional part of R-1 is an open question.\n")
+    assert not issues("test-model", base + "\n**Note:** see Q-1.\n")
+    assert any("Coverage" in i for i in issues("test-model", base + "\nNotable gaps remain in R-1.\n"))
