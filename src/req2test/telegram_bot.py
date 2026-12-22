@@ -17,13 +17,17 @@ from pathlib import Path
 from .connectors.errors import ApiError, ConfigError, NetworkError
 from .connectors.http import Transport, env, redact, urllib_transport
 from .gates import HumanEscalation
-from .injection import policy_from_env
+from .injection import LEAK_MARK, policy_from_env
+from .pii import mask_pii
 from .pipeline import run_pipeline
 from .providers import LLMProvider, ProviderError
 
 # Base URL of the Telegram Bot API.
 API = "https://api.telegram.org"
-MAX_UPLOAD = 200_000  # bytes of requirements text we accept
+MAX_UPLOAD = 200_000  # bytes of requirements text we accept, checked on the reported size and on the downloaded bytes
+# Injection policy of the bot when R2T_ON_INJECTION is unset: anyone in a chat can send a file, so high and critical
+# findings stop the run. The command line keeps `flag` as its default.
+BOT_DEFAULT_POLICY = "stop"
 HELP = (
     "Send the requirements as a message or as a .md/.txt file. I will review them, plan tasks, design tests and "
     "autotests, and send the results back. Personal data and secrets are masked before the model sees the text."
@@ -110,9 +114,14 @@ class Bot:
             if not name.endswith((".md", ".txt")) or doc.get("file_size", 0) > MAX_UPLOAD:
                 return None
             path = self.api.call("getFile", {"file_id": doc["file_id"]})["file_path"]
-            return self.api.download(path).decode("utf-8", "replace")
+            data = self.api.download(path)
+            return data.decode("utf-8", "replace") if len(data) <= MAX_UPLOAD else None
         text = (message.get("text") or "").strip()
-        return text if len(text) >= 20 and not text.startswith("/") else None
+        return text if 20 <= len(text) <= MAX_UPLOAD and not text.startswith("/") else None
+
+    def send_masked(self, chat_id: int, name: str, data: bytes, caption: str = "") -> None:
+        """Send a text artifact after masking personal data and secrets again, so a model echo cannot leak them."""
+        self.api.send_document(chat_id, name, mask_pii(data.decode("utf-8", "replace"))[0].encode(), caption)
 
     def handle(self, update: dict) -> None:
         """Process one update: ignore chats outside the allow-list, answer /help, otherwise run the pipeline and send the results.
@@ -131,9 +140,10 @@ class Bot:
             return
         self.say(chat_id, "Got it, working on it. This can take a few minutes.")
         try:
-            result = run_pipeline(requirements, self.provider, self.out_dir, on_injection=policy_from_env())
+            result = run_pipeline(requirements, self.provider, self.out_dir, on_injection=policy_from_env(BOT_DEFAULT_POLICY))
         except HumanEscalation as exc:
-            self.say(chat_id, f"Stopped, a person has to decide: {exc}")
+            self.say(chat_id, mask_pii(f"Stopped, a person has to decide: {exc}")[0])
+            self._send_partial(chat_id, getattr(exc, "run_dir", None))
             return
         except (ProviderError, ApiError, OSError, ValueError) as exc:
             self.say(chat_id, f"Failed: {exc}")
@@ -143,7 +153,7 @@ class Bot:
         for name in RESULT_FILES:
             file = result.run_dir / name
             if file.exists():
-                self.api.send_document(chat_id, name, file.read_bytes())
+                self.send_masked(chat_id, name, file.read_bytes())
         tests = result.run_dir / "autotests"
         if tests.exists():
             buf = io.BytesIO()
@@ -151,6 +161,12 @@ class Bot:
                 for f in (*tests.rglob("*.py"), *tests.glob("MISSING.md")):
                     z.write(f, f.relative_to(tests))
             self.api.send_document(chat_id, "autotests.zip", buf.getvalue(), f"Generated pytest files (not executed); missing inputs: {result.missing_inputs}, see MISSING.md")
+
+    def _send_partial(self, chat_id: int, run_dir: Path | None) -> None:
+        """After a stop, send the review (what a person needs to decide) unless the run never reached it or it was withheld."""
+        review = run_dir / "review.md" if run_dir else None
+        if review and review.is_file() and not review.read_text(encoding="utf-8").startswith(LEAK_MARK):
+            self.send_masked(chat_id, "review.md", review.read_bytes())
 
     def run_forever(self, poll_seconds: int = 30, sleep=time.sleep) -> None:
         """Long-poll for updates until the process is stopped; an API error pauses 5 seconds, a bad update is logged and skipped."""

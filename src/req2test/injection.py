@@ -125,11 +125,11 @@ def blocking_findings(findings: list["Finding"]) -> list["Finding"]:
     return [f for f in findings if f.severity in STOP_SEVERITIES]
 
 
-def policy_from_env() -> str:
-    """The injection policy from R2T_ON_INJECTION (`flag` when unset). Raises ConfigError for any other value."""
+def policy_from_env(default: str = "flag") -> str:
+    """The injection policy from R2T_ON_INJECTION (`default` when unset). Raises ConfigError for any other value."""
     raw = os.environ.get("R2T_ON_INJECTION", "").strip().lower()
     if not raw:
-        return "flag"
+        return default
     if raw not in POLICIES:
         raise _config_error(f"R2T_ON_INJECTION must be one of {', '.join(POLICIES)}, got {raw!r}")
     return raw

@@ -140,7 +140,9 @@ def run_pipeline(
         rules = ", ".join(sorted({f.rule for f in severe}))
         reason = f"injection policy stop: high or critical findings ({rules}); see injection-report.json"
         _write_meta(run_dir, provider, status="stopped", reason=reason, extra=meta_extra)
-        raise InjectionStop("injection", reason)
+        stop = InjectionStop("injection", reason)
+        stop.run_dir = run_dir
+        raise stop
 
     # `context` grows by each agent's output, so later agents see everything earlier ones concluded
     context = f"{scan_notes(findings)}# Requirements\n\n{requirements}"
@@ -174,7 +176,8 @@ def run_pipeline(
             context += f"\n\n# {spec.role} output ({spec.id})\n\n{output}"
             if spec.id == stop_after:
                 break
-    except HumanEscalation:
+    except HumanEscalation as exc:
+        exc.run_dir = run_dir  # lets a front end find the partial artifacts of a stopped run
         raise
     except Exception as exc:
         _write_meta(run_dir, provider, status="error", reason=f"{type(exc).__name__}: {exc}", extra=meta_extra)

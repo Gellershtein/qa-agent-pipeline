@@ -34,6 +34,9 @@
 - **Safe case ids.** Eval case ids may only contain letters, digits, `_` and `-`; they name directories under `--keep`.
 - **No token in errors.** Network errors from the Telegram client are re-raised with the bot token and URL redacted.
 - **Bot allow-list.** `req2test bot` refuses to start without `TELEGRAM_ALLOWED_CHATS` and ignores every other chat.
+- **Bot hardening.** The bot stops on `high` and `critical` injection findings unless `R2T_ON_INJECTION=flag` is set. Input is capped at 200 KB both
+  by the size Telegram reports and by the bytes actually downloaded. Every file sent back is masked again, and after a stop the chat gets the reason
+  and `review.md` (when it exists and was not withheld for a prompt leak).
 
 ## Injection scan, limits and canary
 
