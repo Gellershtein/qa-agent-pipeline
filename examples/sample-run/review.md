@@ -2,10 +2,10 @@
 Requirements are mostly clear.
 
 ## Findings
-- R-1: login error text is not specified.
+- F-1 [major] (R-1) "shows an error": the login error text is not specified.
 
 ## Open questions
-- What is the lockout threshold?
+- Q-1: What is the lockout threshold?
 
 ## Verdict
 READY

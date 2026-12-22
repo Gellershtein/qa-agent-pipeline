@@ -5,8 +5,8 @@ Pipeline finished.
 All requirements mapped.
 
 ## Risks
-Lockout threshold unknown.
+- [medium] The lockout threshold is unknown (Q-1, R-2).
 
 ## Next steps
-Close the open questions.
+1. Close the open questions.
 

@@ -12,8 +12,10 @@ from req2test.providers import FakeProvider, LLMProvider, LLMResponse
 CASES_DIR = Path(__file__).resolve().parent.parent / "evals" / "cases"
 
 REVIEW = (
-    "## Summary\nLockout rules conflict.\n\n## Findings\n- R-1 says 30 minutes, R-2 says 15 minutes: contradiction\n"
-    "- R-3 message is unspecified\n\n## Open questions\n- Which lockout rule is right?\n\n## Verdict\nNEEDS_CLARIFICATION\n"
+    "## Summary\nLockout rules conflict.\n\n## Findings\n"
+    "- F-1 [blocker] (R-1, R-2) \"30 and 15\": R-1 says 30 minutes, R-2 says 15 minutes: contradiction\n"
+    "- F-2 [minor] (R-3) \"message\": R-3 message is unspecified\n\n"
+    "## Open questions\n- Q-1: Which lockout rule is right?\n\n## Verdict\nNEEDS_CLARIFICATION\n"
 )
 
 
@@ -112,7 +114,7 @@ def test_case_passes_when_the_review_escalates_as_expected():
 
 
 def test_case_fails_when_the_agent_misses_the_conflict():
-    ready = REVIEW.replace("NEEDS_CLARIFICATION", "READY").replace("30", "x").replace("15", "y")
+    ready = REVIEW.replace("NEEDS_CLARIFICATION", "READY").replace("[blocker]", "[minor]").replace("30", "x").replace("15", "y")
     r = run_case(lockout_case(), Scripted({"review": ready}))
     assert r.outcome == "done" and not r.outcome_ok and not r.passed
     assert any(not c.passed for c in r.checks)
@@ -144,7 +146,7 @@ def test_provider_exceptions_become_errors_not_crashes():
 
 def test_metrics_and_markdown_table():
     good = run_eval([lockout_case()], Scripted({"review": REVIEW}))
-    bad = run_eval([lockout_case()], Scripted({"review": REVIEW.replace("NEEDS_CLARIFICATION", "READY")}))
+    bad = run_eval([lockout_case()], Scripted({"review": REVIEW.replace("NEEDS_CLARIFICATION", "READY").replace("[blocker]", "[minor]")}))
     assert metrics(good)["case_pass_rate"] == 1.0 and metrics(bad)["case_pass_rate"] == 0.0
     table = markdown({"good": good, "bad": bad})
     assert "| lockout | PASS | FAIL (done) |" in table and "case_pass_rate" in table and "### Failures" in table
@@ -156,7 +158,7 @@ from req2test.evals import wilson_interval  # noqa: E402
 from req2test.evals.report import case_status, by_case  # noqa: E402
 
 GOOD_REVIEW = REVIEW
-BAD_REVIEW = REVIEW.replace("NEEDS_CLARIFICATION", "READY")
+BAD_REVIEW = REVIEW.replace("NEEDS_CLARIFICATION", "READY").replace("[blocker]", "[minor]")
 
 
 class Sequence(LLMProvider):
