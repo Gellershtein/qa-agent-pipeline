@@ -95,3 +95,18 @@ def _count(what: str, artifacts: dict[str, str]) -> int:
     if what == "test_cases":
         return len(parse_test_cases(artifacts.get("test-model", "")))
     raise ValueError(f"unknown count target {what!r}")
+
+
+def found_defects(defects: tuple[dict, ...] | list[dict], artifacts: dict[str, str]) -> list[str]:
+    """Ids of the seeded defects the review reports: one finding or question that names an anchor and a keyword."""
+    review = artifacts.get("review", "")
+    parts = sections(review)
+    body = "\n".join(parts.get(name, "") for name in ("findings", "open questions")) if parts else ""
+    lines = [ln.lower() for ln in (body or review).splitlines() if ln.strip()]
+    found = []
+    for d in defects:
+        anchors = [a.lower() for a in d.get("anchors", [])]
+        words = [w.lower() for w in d.get("keywords", [])]
+        if any((not anchors or any(re.search(re.escape(a) + r'(?!\d)', ln) for a in anchors)) and (not words or any(w in ln for w in words)) for ln in lines):
+            found.append(d["id"])
+    return found

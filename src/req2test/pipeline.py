@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -19,6 +20,10 @@ class RunResult:
     run_dir: Path
     artifacts: dict[str, Path] = field(default_factory=dict)
     pii: PiiReport = field(default_factory=PiiReport)
+
+
+def file_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _run_agent(provider: LLMProvider, spec: AgentSpec, context: str) -> str:
@@ -59,7 +64,11 @@ def run_pipeline(
 
     context = f"# Requirements\n\n{requirements}"
     for spec in AGENTS:
-        output = _run_agent(provider, spec, context)
+        try:
+            output = _run_agent(provider, spec, context)
+        except HumanEscalation as exc:
+            _write_meta(run_dir, provider, status="escalated", reason=f"[{exc.step}] {exc.reason}")
+            raise
         path = run_dir / spec.artifact
         path.write_text(output + "\n", encoding="utf-8")
         result.artifacts[spec.id] = path
@@ -73,10 +82,17 @@ def run_pipeline(
         if spec.id == stop_after:
             break
 
-    _write_meta(run_dir, provider, status="done")
+    _write_meta(run_dir, provider, status="done", stopped_after=stop_after)
     return result
 
 
-def _write_meta(run_dir: Path, provider: LLMProvider, *, status: str, reason: str = "") -> None:
-    meta = {"status": status, "reason": reason, "provider": provider.name}
+def _write_meta(
+    run_dir: Path, provider: LLMProvider, *, status: str, reason: str = "", stopped_after: str | None = None
+) -> None:
+    """run.json is what `publish` trusts: the outcome of the run and the SHA-256 of every artifact it wrote."""
+    names = ["requirements.md", *(spec.artifact for spec in AGENTS)]
+    hashes = {name: file_sha256(run_dir / name) for name in names if (run_dir / name).is_file()}
+    meta = {"status": status, "reason": reason, "provider": provider.name, "artifact_hashes": hashes}
+    if stopped_after:
+        meta["stopped_after"] = stopped_after
     (run_dir / "run.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")

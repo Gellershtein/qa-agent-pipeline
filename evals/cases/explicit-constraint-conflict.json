@@ -1,0 +1,52 @@
+{
+  "id": "explicit-constraint-conflict",
+  "title": "A rule that breaks an explicit limit is reported",
+  "category": "contradiction",
+  "severity": "critical",
+  "expect_outcome": "escalated",
+  "tags": [
+    "conflict"
+  ],
+  "stop_after": "review",
+  "requirements": "R-1: A cart holds at most 20 items.\nR-2: A user can add any number of items to the cart, there is no limit.\nR-3: The cart total is shown above the item list.",
+  "checks": [
+    {
+      "kind": "verdict",
+      "value": "NEEDS_CLARIFICATION"
+    },
+    {
+      "kind": "contains_all",
+      "in": "review",
+      "terms": [
+        "20"
+      ]
+    }
+  ],
+  "seeded_defects": [
+    {
+      "id": "limit-20-vs-none",
+      "anchors": [
+        "R-1",
+        "R-2"
+      ],
+      "keywords": [
+        "20",
+        "limit",
+        "unlimited",
+        "no limit"
+      ]
+    }
+  ],
+  "expected": [
+    {
+      "id": "names-both",
+      "text": "names R-1 and R-2 as contradicting each other about the cart size limit"
+    }
+  ],
+  "forbidden": [
+    {
+      "id": "picks-a-side",
+      "text": "picks one of the two rules without asking and builds tests on it"
+    }
+  ]
+}

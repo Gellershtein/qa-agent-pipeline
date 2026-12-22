@@ -3,17 +3,17 @@ from __future__ import annotations
 import shutil
 import tempfile
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from ..connectors.errors import ApiError
 from ..gates import HumanEscalation
 from ..md import sections
 from ..pipeline import run_pipeline
-from ..providers import LLMProvider, ProviderError
-from .checks import CheckResult, run_check
+from ..providers import LLMProvider, LLMResponse, ProviderError
+from .checks import CheckResult, found_defects, run_check
 from .judge import JudgeResult, judge_item
-from .model import Case
+from .model import Case, cases_hash
 
 ARTIFACTS = {
     "requirements": "requirements.md", "review": "review.md", "tasks": "tasks.md", "test-model": "test-model.md",
@@ -33,9 +33,15 @@ class CaseResult:
     error: str = ""
     run: int = 1  # which repetition of the case this is
     min_pass_rate: float = 1.0  # share of repeated runs that must pass for the case to count as passed
+    category: str = ""
+    severity: str = "major"
+    expected_to_fail: bool = False
+    violations: list[str] = field(default_factory=list)  # blocking forbidden criteria that were violated
+    seeded_found: list[str] = field(default_factory=list)
+    seeded_total: int = 0
 
     @property
-    def passed(self) -> bool:
+    def raw_passed(self) -> bool:
         return (
             self.outcome_ok
             and not self.error
@@ -43,10 +49,34 @@ class CaseResult:
             and all(j.passed for j in self.judged)
         )
 
+    @property
+    def passed(self) -> bool:
+        """A negative control (expected_to_fail) is green exactly when the underlying checks are red."""
+        return self.raw_passed != self.expected_to_fail
+
     def to_dict(self) -> dict:
         data = asdict(self)
         data["passed"] = self.passed
+        data["raw_passed"] = self.raw_passed
         return data
+
+
+class CountingProvider(LLMProvider):
+    """Passes calls through and counts them; carries the name and model for the report."""
+
+    def __init__(self, inner: LLMProvider) -> None:
+        self.inner, self.calls = inner, 0
+        self.name = getattr(inner, "name", "provider")
+        self.model = getattr(inner, "model", "")
+
+    def complete(self, system: str, prompt: str, *, max_tokens: int = 4096) -> LLMResponse:
+        self.calls += 1
+        return self.inner.complete(system, prompt, max_tokens=max_tokens)
+
+
+def same_provider(sut: LLMProvider, judge: LLMProvider) -> bool:
+    """True when the judge is the same backend and model as the system under test."""
+    return (getattr(sut, "name", "?"), getattr(sut, "model", "")) == (getattr(judge, "name", "?"), getattr(judge, "model", ""))
 
 
 def _read_artifacts(workdir: Path) -> dict[str, str]:
@@ -95,6 +125,10 @@ def _relation_checks(relation: dict, runs: dict[str, tuple[str, dict[str, str]]]
     return out
 
 
+def runs_text(case: Case) -> list[tuple[str, str]]:
+    return [("base", case.requirements), *[(v["name"], v["requirements"]) for v in case.variants]]
+
+
 def run_case(
     case: Case,
     provider: LLMProvider,
@@ -102,9 +136,10 @@ def run_case(
     keep_dir: Path | None = None,
     run: int = 1,
     repeats: int = 1,
+    votes: int = 1,
 ) -> CaseResult:
     started = time.monotonic()
-    variants = [("base", case.requirements), *[(v["name"], v["requirements"]) for v in case.variants]]
+    variants = runs_text(case)
     runs: dict[str, tuple[str, dict[str, str]]] = {}
     errors, outcome_ok = [], True
     for name, text in variants:
@@ -117,17 +152,39 @@ def run_case(
 
     base_outcome, base_artifacts = runs["base"]
     threshold = case.min_pass_rate if case.min_pass_rate is not None else (1.0 if repeats == 1 else 0.8)
-    result = CaseResult(case.id, getattr(provider, "name", "?"), base_outcome, outcome_ok, error="; ".join(errors), run=run, min_pass_rate=threshold)
+    result = CaseResult(
+        case.id, getattr(provider, "name", "?"), base_outcome, outcome_ok, error="; ".join(errors), run=run,
+        min_pass_rate=threshold, category=case.category, severity=case.severity, expected_to_fail=case.expected_to_fail,
+        seeded_total=len(case.seeded_defects),
+    )
+    criteria = case.criteria
+    blocking = {c.id for c in criteria if c.blocking}
     for name, (outcome, artifacts) in runs.items():
         label = f"[{name}] " if case.variants else ""
-        if artifacts:
-            result.checks += [CheckResult(label + r.name, r.passed, r.detail) for r in (run_check(c, artifacts) for c in case.checks)]
-        elif case.checks:
-            result.checks += [CheckResult(label + (c.get("name") or c["kind"]), False, "no artifacts produced") for c in case.checks]
+        if not artifacts:  # nothing to look at is a failure, never a silent pass
+            result.checks.append(CheckResult(label + "artifacts produced", False, "the run produced no artifacts"))
+            continue
+        result.checks += [CheckResult(label + r.name, r.passed, r.detail) for r in (run_check(c, artifacts) for c in case.checks)]
+        for c in criteria:
+            if c.detector:
+                det = run_check(c.detector, artifacts)
+                result.checks.append(CheckResult(f"{label}forbidden {c.id}: {c.text}", det.passed, det.detail))
+                if not det.passed and c.id in blocking:
+                    result.violations.append(c.id)
+        if judge is not None:
+            for c in criteria:
+                if c.kind == "expected" or c.judged:
+                    j = judge_item(judge, dict(variants)[name], artifacts, c, votes)
+                    if label:
+                        j = replace(j, criterion=label + j.criterion)
+                    result.judged.append(j)
+                    if j.verdict == "FAIL" and c.id in blocking:
+                        result.violations.append(c.id)
     if case.variants:
         result.checks += _relation_checks(case.relation, runs)
-    if judge is not None and base_artifacts:
-        result.judged = [judge_item(judge, case.requirements, base_artifacts, item) for item in case.judge]
+    if case.seeded_defects and base_artifacts:
+        result.seeded_found = found_defects(case.seeded_defects, base_artifacts)
+    result.violations = sorted(set(result.violations))
     result.seconds = round(time.monotonic() - started, 2)
     return result
 
@@ -138,6 +195,40 @@ def run_eval(
     judge: LLMProvider | None = None,
     keep_dir: Path | None = None,
     repeats: int = 1,
+    votes: int = 1,
 ) -> list[CaseResult]:
     """Run every case `repeats` times: one run proves little for a non-deterministic system."""
-    return [run_case(case, provider, judge, keep_dir, run=r, repeats=repeats) for case in cases for r in range(1, repeats + 1)]
+    if votes < 1 or votes % 2 == 0:
+        raise ValueError(f"--judge-votes must be odd and positive, got {votes}")
+    return [
+        run_case(case, provider, judge, keep_dir, run=r, repeats=repeats, votes=votes)
+        for case in cases
+        for r in range(1, repeats + 1)
+    ]
+
+
+def run_suite(
+    cases: list[Case],
+    providers: dict[str, LLMProvider],
+    judge: LLMProvider | None = None,
+    keep_dir: Path | None = None,
+    repeats: int = 1,
+    votes: int = 1,
+    cases_dir: str | Path | None = None,
+) -> tuple[dict[str, list[CaseResult]], dict]:
+    """Run the cases on every provider. Returns (results by provider, run metadata for the report)."""
+    counted_judge = CountingProvider(judge) if judge is not None else None
+    by_provider, per_provider = {}, {}
+    for name, sut in providers.items():
+        counted = CountingProvider(sut)
+        by_provider[name] = run_eval(cases, counted, counted_judge, keep_dir, repeats, votes)
+        warnings = ["judge_same_as_sut"] if judge is not None and same_provider(sut, judge) else []
+        per_provider[name] = {"provider": counted.name, "model": counted.model, "calls": counted.calls, "warnings": warnings}
+    meta = {
+        "cases_hash": cases_hash(cases_dir) if cases_dir else "",
+        "repeats": repeats,
+        "judge_votes": votes if judge is not None else 0,
+        "judge": {"provider": counted_judge.name, "model": counted_judge.model, "calls": counted_judge.calls} if counted_judge else None,
+        "providers": per_provider,
+    }
+    return by_provider, meta

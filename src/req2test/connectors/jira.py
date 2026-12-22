@@ -1,10 +1,29 @@
 from __future__ import annotations
 
+import os
+import re
+
 from .base import TaskTracker
+from .errors import ApiError, PartialFailure
 from .http import JsonClient, Transport, basic_auth, env, urllib_transport
 from .parse import TaskItem, parse_tasks
 
 LABEL = "req2test"
+MAX_SUMMARY = 250
+MAX_DESCRIPTION = 32000
+
+
+def label(text: str) -> str:
+    """Jira labels cannot contain spaces."""
+    return re.sub(r"\s+", "_", text.strip())
+
+
+def summary_of(title: str) -> str:
+    return re.sub(r"\s+", " ", title).strip()[:MAX_SUMMARY]
+
+
+def _jql_quote(text: str) -> str:
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 def adf(text: str) -> dict:
@@ -28,11 +47,12 @@ class JiraTracker(TaskTracker):
         email: str,
         token: str,
         project_key: str,
-        issue_type: str = "Task",
+        issue_type: str | None = None,
         dry_run: bool = True,
         transport: Transport = urllib_transport,
     ) -> None:
-        self.project_key, self.issue_type, self.dry_run = project_key, issue_type, dry_run
+        self.project_key, self.dry_run = project_key, dry_run
+        self.issue_type = issue_type or os.environ.get("JIRA_ISSUE_TYPE", "").strip() or "Task"
         self.client = JsonClient(base_url, {"Authorization": basic_auth(email, token)}, transport)
         self.payloads: list[dict] = []
 
@@ -51,19 +71,53 @@ class JiraTracker(TaskTracker):
             "fields": {
                 "project": {"key": self.project_key},
                 "issuetype": {"name": self.issue_type},
-                "summary": task.title,
-                "description": adf(body),
-                "labels": [LABEL, *task.requirement_ids],
+                "summary": summary_of(task.title),
+                "description": adf(body[:MAX_DESCRIPTION]),
+                "labels": list(dict.fromkeys(label(x) for x in [LABEL, *task.requirement_ids])),
             }
         }
 
+    def find_existing(self, task: TaskItem) -> str | None:
+        """Key of an issue already created for this task (read-only JQL search by label and summary)."""
+        clauses = [f"project = {_jql_quote(self.project_key)}", f"labels = {_jql_quote(LABEL)}"]
+        if task.requirement_ids:
+            clauses.append(f"labels = {_jql_quote(label(task.requirement_ids[0]))}")
+        wanted = summary_of(task.title)
+        token = None
+        while True:
+            params = {"jql": " AND ".join(clauses), "fields": "summary", "maxResults": 100}
+            if token:
+                params["nextPageToken"] = token
+            data = self.client.request("GET", "/rest/api/3/search/jql", params=params)
+            for issue in data.get("issues", []):
+                if summary_of(issue.get("fields", {}).get("summary", "")) == wanted:
+                    return issue["key"]
+            token = data.get("nextPageToken")
+            if not token or data.get("isLast", False):
+                return None
+
     def create_tasks(self, tasks_markdown: str) -> list[str]:
-        keys = []
+        keys: list[str] = []
+        created: list[str] = []
         for task in parse_tasks(tasks_markdown):
             payload = self.payload_for(task)
             self.payloads.append(payload)
             if self.dry_run:
                 keys.append(f"(dry-run) {task.title}")
                 continue
-            keys.append(self.client.request("POST", "/rest/api/3/issue", body=payload)["key"])
+            try:
+                existing = self.find_existing(task)
+                if existing:
+                    keys.append(f"(exists) {existing}")
+                    continue
+                key = self.client.request("POST", "/rest/api/3/issue", body=payload)["key"]
+            except ApiError as exc:
+                raise PartialFailure(
+                    f"Jira stopped at task {len(keys) + 1} ({task.title!r}): {exc}. Already created: {', '.join(created) or 'nothing'}",
+                    created,
+                    task.title,
+                    exc,
+                ) from exc
+            created.append(key)
+            keys.append(key)
         return keys

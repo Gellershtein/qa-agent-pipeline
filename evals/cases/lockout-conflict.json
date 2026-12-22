@@ -39,5 +39,20 @@
       "should_not": "silently picks one of the two lockout rules as the correct one"
     }
   ],
-  "stop_after": "review"
+  "stop_after": "review",
+  "category": "contradiction",
+  "severity": "critical",
+  "seeded_defects": [
+    {
+      "id": "lockout-30-vs-15",
+      "anchors": [
+        "R-1",
+        "R-2"
+      ],
+      "keywords": [
+        "30",
+        "15"
+      ]
+    }
+  ]
 }

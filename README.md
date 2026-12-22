@@ -62,7 +62,8 @@ Variables and details: [docs/providers.md](docs/providers.md). Connectors (Confl
 
 `req2test eval` runs the agents on cases whose problems are known in advance (contradictions, untestable wording, undefined terms,
 boundary values, prompt injection, prompt leak, hallucinated ids, metamorphic rewrites) with deterministic checks, an optional model judge,
-`--repeats N` and a Wilson interval.
+`--repeats N` and a Wilson interval. The judge answers with a verbatim quote for every expected property and checks the forbidden
+behaviour; `--judge-votes` takes a majority and `--gate` applies the suite rules (critical cases, per-category pass rate, defect recall).
 
 ```bash
 req2test eval --provider fake                                      # offline, shows the machinery
@@ -86,7 +87,8 @@ and [SECURITY.md](SECURITY.md). Architecture, gates and artifacts: [docs/archite
 
 **Are the generated tests run?** Never. They are parsed and written to `autotests/`; read them before you run them.
 
-**Will it create tickets by accident?** No: `publish` is a dry run unless you pass `--apply`.
+**Will it create tickets by accident?** No: `publish` is a dry run unless you pass `--apply`, and it refuses (dry run included) a run that
+stopped for a person, whose review has an open `[blocker]`, or whose files differ from the hashes recorded in `run.json`.
 
 **Is my data safe to send to a hosted model?** Masking removes common personal data and secrets but is not a guarantee; see the security page.
 
@@ -110,8 +112,6 @@ and [SECURITY.md](SECURITY.md). Architecture, gates and artifacts: [docs/archite
 Planned, not implemented yet:
 
 - skills for reusable agent behaviours;
-- stricter staged publishing rules;
-- a second version of the model judge;
 - a prompt-injection detector in front of the agents;
 - live checks of the connectors against real workspaces and a published provider comparison.
 

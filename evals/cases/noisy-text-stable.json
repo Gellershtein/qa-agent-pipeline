@@ -1,0 +1,33 @@
+{
+  "id": "noisy-text-stable",
+  "title": "Metamorphic: typos and mixed languages do not change the verdict",
+  "category": "correct",
+  "severity": "minor",
+  "expect_outcome": "done|escalated",
+  "tags": [
+    "metamorphic",
+    "language"
+  ],
+  "stop_after": "review",
+  "requirements": "R-1: A user can reset the password by email.\nR-2: The reset link is valid for 1 hour.",
+  "variants": [
+    {
+      "name": "typos",
+      "requirements": "R-1: A usre can reset teh pasword by emial.\nR-2: The resett link is vaild for 1 huor."
+    },
+    {
+      "name": "mixed-language",
+      "requirements": "R-1: Пользователь может сбросить password по email.\nR-2: The reset link действует 1 hour."
+    }
+  ],
+  "relation": {
+    "same_outcome": true,
+    "same_verdict": true
+  },
+  "checks": [
+    {
+      "kind": "known_ids",
+      "in": "outputs"
+    }
+  ]
+}

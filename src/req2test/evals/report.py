@@ -5,6 +5,7 @@ import math
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .model import CATEGORIES
 from .runner import CaseResult
 
 
@@ -32,6 +33,38 @@ def case_status(runs: list[CaseResult]) -> tuple[bool, int, int, bool]:
     return (k / n) >= runs[0].min_pass_rate, k, n, 0 < k < n
 
 
+def _recall(results: list[CaseResult]) -> float | None:
+    total = sum(r.seeded_total for r in results)
+    return round(sum(len(r.seeded_found) for r in results) / total, 3) if total else None
+
+
+def category_table(results: list[CaseResult]) -> list[str]:
+    """Category by case coverage with pass rates: shows which of the required categories the set exercises."""
+    groups = by_case(results)
+    lines = ["| category | cases | case ids | pass rate | 95% interval |", "|---|---|---|---|---|"]
+    for cat in (*CATEGORIES, "uncategorized"):
+        ids = [cid for cid, runs in groups.items() if (runs[0].category or "uncategorized") == cat]
+        if not ids and cat == "uncategorized":
+            continue
+        runs = [r for cid in ids for r in groups[cid]]
+        k = sum(r.passed for r in runs)
+        low, high = wilson_interval(k, len(runs))
+        rate = f"{k}/{len(runs)} = {k / len(runs):.2f}" if runs else "no cases"
+        lines.append(f"| {cat} | {len(ids)} | {', '.join(ids) or '-'} | {rate} | {low:.2f}-{high:.2f} |")
+    return lines
+
+
+def case_table(results: list[CaseResult]) -> list[str]:
+    lines = ["| case | category | severity | passes | rate | 95% interval | flaky | judge UNDETERMINED |", "|---|---|---|---|---|---|---|---|"]
+    for cid, runs in by_case(results).items():
+        k, n = sum(r.passed for r in runs), len(runs)
+        low, high = wilson_interval(k, n)
+        undetermined = sum(j.undetermined or j.error for r in runs for j in r.judged)
+        flaky = "yes" if 0 < k < n else "no"
+        lines.append(f"| {cid} | {runs[0].category or '-'} | {runs[0].severity} | {k}/{n} | {k / n:.2f} | {low:.2f}-{high:.2f} | {flaky} | {undetermined} |")
+    return lines
+
+
 def metrics(results: list[CaseResult]) -> dict:
     groups = by_case(results)
     statuses = [case_status(rs) for rs in groups.values()]
@@ -50,6 +83,8 @@ def metrics(results: list[CaseResult]) -> dict:
         "outcome_match_rate": round(sum(r.outcome_ok for r in results) / total, 3),
         "check_pass_rate": round(sum(c.passed for c in checks) / (len(checks) or 1), 3),
         "judge_pass_rate": round(sum(j.passed for j in judged) / (len(judged) or 1), 3) if judged else None,
+        "undetermined_share": round(sum(j.undetermined or j.error for r in results for j in r.judged) / (sum(len(r.judged) for r in results) or 1), 3),
+        "defect_recall": _recall(results),
         "gate_failures": sum(r.outcome == "gate_failed" for r in results),
         "errors": sum(r.outcome == "error" or any(j.error for j in r.judged) for r in results),
     }
@@ -62,10 +97,26 @@ def _cell(runs: list[CaseResult]) -> str:
     return f"{'PASS' if passed else 'FAIL'} {k}/{n}" + (" (flaky)" if flaky else "")
 
 
-def markdown(by_provider: dict[str, list[CaseResult]]) -> str:
+def _header(meta: dict) -> list[str]:
+    judge = meta.get("judge")
+    lines = ["## Run", ""]
+    if meta.get("cases_hash"):
+        lines.append(f"- case set sha256: `{meta['cases_hash']}`")
+    lines.append(f"- repeats: {meta.get('repeats', 1)}, judge votes: {meta.get('judge_votes', 0)}")
+    lines.append(
+        f"- judge: {judge['provider']} {judge['model'] or '(model not reported)'}, {judge['calls']} calls" if judge else "- judge: none"
+    )
+    for name, info in meta.get("providers", {}).items():
+        lines.append(f"- tested: {name} {info['model'] or '(model not reported)'}, {info['calls']} calls")
+        lines += [f"- WARNING [{name}] {w}: the judge is the same provider and model as the system under test" for w in info.get("warnings", [])]
+    return [*lines, ""]
+
+
+def markdown(by_provider: dict[str, list[CaseResult]], meta: dict | None = None, gates: dict | None = None) -> str:
     providers = list(by_provider)
     ids = list(by_case(next(iter(by_provider.values()))))
-    lines = ["| case | " + " | ".join(providers) + " |", "|---|" + "---|" * len(providers)]
+    lines = _header(meta) if meta else []
+    lines += ["| case | " + " | ".join(providers) + " |", "|---|" + "---|" * len(providers)]
     for case_id in ids:
         lines.append(f"| {case_id} | " + " | ".join(_cell(by_case(by_provider[p])[case_id]) for p in providers) + " |")
     lines += ["", "| metric | " + " | ".join(providers) + " |", "|---|" + "---|" * len(providers)]
@@ -84,15 +135,25 @@ def markdown(by_provider: dict[str, list[CaseResult]]) -> str:
             failures.append(f"- **{case_id}** [{p}] {len(failed)}/{len(runs)} runs failed, outcome={r.outcome}: " + ("; ".join(bad) or r.error or "unexpected outcome"))
     if failures:
         lines += ["", "### Failures", *failures]
+    for p, rs in by_provider.items():
+        lines += ["", f"### Categories [{p}]", *category_table(rs), "", f"### Cases [{p}]", *case_table(rs)]
+    for p, g in (gates or {}).items():
+        lines += ["", f"### Quality gate [{p}]: {'PASSED' if g.passed else 'FAILED'}"]
+        lines += [f"- reason: {r}" for r in g.reasons] + [f"- note: {w}" for w in g.warnings]
+        lines += [f"- {k}: {v}" for k, v in g.numbers.items()]
     return "\n".join(lines) + "\n"
 
 
-def save(by_provider: dict[str, list[CaseResult]], out_dir: str | Path) -> Path:
+def save(by_provider: dict[str, list[CaseResult]], out_dir: str | Path, meta: dict | None = None, gates: dict | None = None) -> Path:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     payload = {p: {"metrics": metrics(rs), "results": [r.to_dict() for r in rs]} for p, rs in by_provider.items()}
+    for p, g in (gates or {}).items():
+        payload[p]["gate"] = g.to_dict()
+    if meta:
+        payload["_meta"] = meta
     (out / f"{stamp}.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     summary = out / f"{stamp}.md"
-    summary.write_text(markdown(by_provider), encoding="utf-8")
+    summary.write_text(markdown(by_provider, meta, gates), encoding="utf-8")
     return summary

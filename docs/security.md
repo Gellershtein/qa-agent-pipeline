@@ -8,9 +8,14 @@
 - **Data, not instructions.** Every agent prompt starts with a rule that requirements and document text are material to analyse;
   instruction-like text is to be reported as a finding. Text passed to publishing agents is wrapped in a data block.
 - **Isolated model call.** The Claude CLI provider runs without the user's configuration, tools or MCP servers.
+  The agent that publishes through MCP runs confined too: only create-style tools (a validated allow-list, no wildcards),
+  no shell, file or web tools, no user settings, a single MCP server from a temporary minimal config (or `R2T_MCP_CONFIG`),
+  no Jira, Qase or Telegram credentials in its environment, and a random delimiter around the data it copies.
 - **Generated code is never executed.** Autotests are only parsed (syntax, safe `tests/test_*.py` names, at least one `test_*` function)
   and written to `runs/<ts>/autotests/`.
-- **Dry run by default.** `publish` sends nothing without `--apply`. Publishing agents are allowed only the create tools.
+- **Dry run by default, and a guard in code.** `publish` sends nothing without `--apply`. It also refuses, dry run included, a run
+  whose `run.json` is not `done`, whose review has an open `[blocker]` finding or an unreadable verdict, or whose `tasks.md` /
+  `test-model.md` differ from the SHA-256 recorded when the run finished. The verdict written by the model is not trusted alone.
 - **Bot allow-list.** `req2test bot` refuses to start without `TELEGRAM_ALLOWED_CHATS` and ignores every other chat.
 
 ## Tokens
