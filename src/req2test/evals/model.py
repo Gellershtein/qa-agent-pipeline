@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -104,6 +105,8 @@ def load_cases(directory: str | Path) -> list[Case]:
         for key in ("id", "title", "requirements"):
             if not raw.get(key):
                 raise ValueError(f"{path.name}: missing '{key}'")
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", str(raw["id"])):
+            raise ValueError(f"{path.name}: case id {raw['id']!r} may only contain letters, digits, '_' and '-'")
         if raw.get("stop_after") not in (None, *agent_ids):
             raise ValueError(f"{path.name}: unknown stop_after {raw['stop_after']!r}")
         for v in raw.get("variants", []):

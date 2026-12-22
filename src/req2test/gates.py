@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass, field
 
 from .agents import AgentSpec
+from .md import duplicate_headings, verdict_word
 from .md import sections as _sections
 
 
@@ -26,7 +27,11 @@ def check_gate(spec: AgentSpec, output: str) -> GateResult:
     """Deterministic quality gate: every required section exists and is not empty."""
     sections = _sections(output)
     issues = []
+    repeated = set(duplicate_headings(output))
     for heading in spec.required_headings:
+        if heading.lower() in repeated:
+            issues.append(f"section '## {heading}' appears more than once")
+            continue
         body = sections.get(heading.lower())
         if body is None:
             issues.append(f"missing section '## {heading}'")
@@ -50,10 +55,10 @@ def needs_human(spec: AgentSpec, output: str) -> str | None:
     if not spec.blocking_heading:
         return None
     sections = _sections(output)
-    verdict = sections.get(spec.blocking_heading.lower(), "").split("\n", 1)[0].strip().upper()
-    if verdict.startswith("NEEDS_CLARIFICATION"):
+    verdict = verdict_word(sections.get(spec.blocking_heading.lower(), ""))
+    if verdict == "NEEDS_CLARIFICATION":
         return f"{spec.id}: verdict is NEEDS_CLARIFICATION"
-    if not re.match(r"READY\b", verdict):
+    if verdict != "READY":
         return f"{spec.id}: the verdict is missing or is neither READY nor NEEDS_CLARIFICATION"
     if spec.blocker_heading and _BLOCKER.search(sections.get(spec.blocker_heading.lower(), "")):
         return f"{spec.id}: an open [blocker] finding contradicts the READY verdict"

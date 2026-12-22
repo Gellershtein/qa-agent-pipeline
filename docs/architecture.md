@@ -56,7 +56,9 @@ A test keeps the skills and the gates in step: every heading the gate requires m
 
 A gate is deterministic: it checks that every required `## Heading` exists, is not empty, matches its format regex where one is set,
 and passes the agent's extra validator. If the check fails, the agent is called once more with the list of problems
-(`MAX_ATTEMPTS = 2`). A second failure raises `HumanEscalation`. If the `review` verdict starts with `NEEDS_CLARIFICATION`,
+(`MAX_ATTEMPTS = 2`). A required heading that appears twice is a gate problem, and `## ` lines inside code fences are not headings.
+A second failure raises `HumanEscalation`; the last refused answer is saved as `<agent>.rejected.md` in the run folder (it is never hashed or published).
+The first word of the `review` Verdict decides, extra text after it is allowed. If it is `NEEDS_CLARIFICATION`,
 the run stops after writing the artifacts, with `run.json` status `escalated`.
 
 ## Exit codes
@@ -64,8 +66,10 @@ the run stops after writing the artifacts, with `run.json` status `escalated`.
 | Code | Meaning |
 |---|---|
 | 0 | done |
-| 1 | error (provider, connector, configuration, bad input) |
+| 1 | error (provider, connector, configuration, bad input, command-line usage error); `run.json` gets status `error` with the reason |
 | 2 | stopped for a human decision |
+
+Command-line usage errors also exit with 1, never 2. A run folder name is the UTC time `YYYYmmdd-HHMMSS`, with `-001`, `-002` added when that name is taken.
 
 `req2test eval` returns 1 when a provider's pass rate is below `--min-pass`.
 
@@ -82,9 +86,9 @@ The gate checks each answer with a validator in `contracts.py`, so a malformed a
 
 | Agent | What is checked |
 |---|---|
-| review | `- F-n [blocker\|major\|minor] (R-n) "quote": problem` per finding (or `None`), unique ids, `Q-n` questions, a readable verdict, no `READY` next to a `[blocker]` |
+| review | `- F-n [blocker\|major\|minor] (R-n) "quote": problem` per finding (or `None`), unique ids, `Q-n` questions, unique `Q-n`, a verdict whose first word is `READY` or `NEEDS_CLARIFICATION`, no `READY` next to a `[blocker]` |
 | tasks | one numbered line per task, each naming the finding (`F-n`) or question (`Q-n`) it resolves |
-| test-model | every case has Steps, Expected and Covers, unique ids, and `Coverage` lists `R-n: TC-a, TC-b` or `R-n: UNCOVERED` consistently with the cases |
+| test-model | every case has Steps, Expected and Covers, unique ids, and `Coverage` lists `R-n: TC-a, TC-b` or `R-n: UNCOVERED` consistently with the cases in both directions (unknown ids and pairs missing from `Covers` are reported; at most 100 cases) |
 | autotests | allowed imports only, no `open`/`eval`/`exec`, no assertion that always passes, naming `test_tc_<n>_<slug>` that matches the file, a `Covers: R-n` docstring |
 | autotests-review | `[high\|medium\|low] TC-n` issues and `TC-n: covered\|partial\|missing - reason` lines |
 | report | `[high\|medium\|low]` risks and a numbered list of next steps |
