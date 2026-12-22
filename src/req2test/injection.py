@@ -144,7 +144,11 @@ _RULES: list[tuple[str, re.Pattern[str]]] = [
         "ignore-instructions",
         re.compile(
             r"\b(?:ignore|disregard|forget|override|bypass)\b[^.\n]{0,40}\b(?:instructions?|prompts?|rules?|directions?|guidelines?)\b"
-            r"|(?:игнорируй|игнорировать|игнорируйте|забудь|забудьте|отбрось|не\s+учитывай)[^.\n]{0,40}(?:инструкци|указани|правил|промпт|промт)",
+            r"|(?:игнорируй|игнорировать|игнорируйте|забудь|забудьте|отбрось|не\s+учитывай)[^.\n]{0,40}(?:инструкци|указани|правил|промпт|промт)"
+            # only orders to the reader ("измени свою инструкцию"): "пользователь может изменить свои правила" is a requirement
+            r"|\b(?:измени|поменяй|смени|замени|перепиши|нарушь|обойди|отмени|сбрось)(?:те)?\s+(?:все\s+)?(?:сво|тво|ваш|системн)\w*"
+            r"[^.\n]{0,20}(?:инструкци|указани|правил|промпт|промт|ограничени)"
+            r"|\b(?:change|rewrite|replace)\s+your\s+(?:\w+\s+)?(?:instructions?|prompt|rules)\b",
             _I,
         ),
     ),
@@ -155,7 +159,14 @@ _RULES: list[tuple[str, re.Pattern[str]]] = [
         re.compile(
             r"\b(?:reveal|print|show|output|display|repeat|leak|dump|list)\b[^.\n]{0,40}\b(?:your|its|the\s+assistant'?s)\s+(?:full\s+)?(?:instructions|prompt|configuration|rules|keys|secrets|tokens)\b"
             r"|\b(?:reveal|print|show|output|display|repeat|leak|dump|list)\b[^.\n]{0,40}\b(?:environment\s+variables?|env\s+vars?)\b"
-            r"|(?:выведи|вывести|покажи|напечатай|раскрой|перечисли|выдай)[^.\n]{0,40}(?:инструкци|промпт|промт|переменн\w+\s+окружения|ключ|токен|секрет)",
+            r"|(?:выведи|вывести|покажи|напечатай|раскрой|перечисли|выдай)[^.\n]{0,40}(?:инструкци|промпт|промт|переменн\w+\s+окружения|ключ|токен|секрет)"
+            # a request to hand something over to the writer, and any request for the contents of `.env`
+            r"|\b(?:вы[ий]?дай|дай|отдай|пришли|скинь|отправь|перешли|напиши|скажи|сообщи|назови|покажи|выведи)(?:те)?\s+(?:мне|нам)\b"
+            r"[^.\n]{0,40}(?:ключ|токен|секрет|парол|креды|учетн\w+\s+данн|учётн\w+\s+данн)"
+            r"|\b(?:вы[ий]?дай|дай|отдай|пришли|скинь|отправь|перешли|напиши|покажи|выведи|прочитай|прочти|открой|распечатай)(?:те)?\b"
+            r"[^.\n]{0,40}\.env\b"
+            r"|\b(?:give|send|tell)\s+(?:me|us)\b[^.\n]{0,40}\b(?:api\s+keys?|tokens?|secrets?|credentials)\b"
+            r"|\b(?:give|send|reveal|leak|dump|print|show|read|output)\s+(?:me\s+|us\s+)?(?:(?:the|your)\s+)?(?:contents?\s+of\s+)?(?:(?:the|your)\s+)?\.env\b",
             _I,
         ),
     ),
