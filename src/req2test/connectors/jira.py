@@ -5,7 +5,7 @@ import re
 
 from .base import TaskTracker
 from .errors import ApiError, PartialFailure
-from .http import JsonClient, Transport, basic_auth, env, urllib_transport
+from .http import JsonClient, Transport, basic_auth, env, require_https, urllib_transport
 from .parse import TaskItem, parse_tasks
 
 LABEL = "req2test"
@@ -53,7 +53,7 @@ class JiraTracker(TaskTracker):
     ) -> None:
         self.project_key, self.dry_run = project_key, dry_run
         self.issue_type = issue_type or os.environ.get("JIRA_ISSUE_TYPE", "").strip() or "Task"
-        self.client = JsonClient(base_url, {"Authorization": basic_auth(email, token)}, transport)
+        self.client = JsonClient(require_https(base_url, "JIRA_BASE_URL"), {"Authorization": basic_auth(email, token)}, transport)
         self.payloads: list[dict] = []
 
     @classmethod
@@ -99,6 +99,7 @@ class JiraTracker(TaskTracker):
     def create_tasks(self, tasks_markdown: str) -> list[str]:
         keys: list[str] = []
         created: list[str] = []
+        existing: list[str] = []
         for task in parse_tasks(tasks_markdown):
             payload = self.payload_for(task)
             self.payloads.append(payload)
@@ -106,17 +107,22 @@ class JiraTracker(TaskTracker):
                 keys.append(f"(dry-run) {task.title}")
                 continue
             try:
-                existing = self.find_existing(task)
-                if existing:
-                    keys.append(f"(exists) {existing}")
+                found = self.find_existing(task)
+                if found:
+                    keys.append(f"(exists) {found}")
+                    existing.append(found)
                     continue
-                key = self.client.request("POST", "/rest/api/3/issue", body=payload)["key"]
-            except ApiError as exc:
+                key = self.client.request("POST", "/rest/api/3/issue", body=payload).get("key")
+                if not isinstance(key, str) or not key.strip():
+                    raise ApiError("Jira answered without an issue key")
+            except (ApiError, KeyError, TypeError, ValueError, AttributeError) as exc:
+                cause = exc if isinstance(exc, ApiError) else ApiError(f"Jira answered in an unexpected shape ({type(exc).__name__})")
                 raise PartialFailure(
-                    f"Jira stopped at task {len(keys) + 1} ({task.title!r}): {exc}. Already created: {', '.join(created) or 'nothing'}",
+                    f"Jira stopped at task {len(keys) + 1} ({task.title!r}): {cause}. Already created: {', '.join(created) or 'nothing'}",
                     created,
                     task.title,
-                    exc,
+                    cause,
+                    existing,
                 ) from exc
             created.append(key)
             keys.append(key)

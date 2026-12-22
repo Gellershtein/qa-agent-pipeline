@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from .base import LLMProvider, LLMResponse, ProviderError
@@ -15,7 +16,12 @@ class OpenAICompatProvider(LLMProvider):
     def __init__(self, base_url: str, model: str, api_key: str = "") -> None:
         if not model:
             raise ValueError("R2T_OPENAI_MODEL is required for the openai-compatible provider")
-        self.base_url = base_url.rstrip("/")
+        parts = urllib.parse.urlsplit(base_url.strip())
+        host = (parts.hostname or "").lower()
+        loopback = host in {"localhost", "127.0.0.1", "::1"}
+        if not host or not (parts.scheme == "https" or (parts.scheme == "http" and loopback)):
+            raise ValueError("R2T_OPENAI_BASE_URL must start with https:// (http:// is allowed only for localhost)")
+        self.base_url = base_url.strip().rstrip("/")
         self.model = model
         self.api_key = api_key
 

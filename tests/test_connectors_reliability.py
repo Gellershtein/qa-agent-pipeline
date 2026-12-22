@@ -278,7 +278,7 @@ def test_qase_search_paginates_to_the_next_page():
 
 def test_qase_suite_is_created_once_and_attached():
     t = Script(
-        listing(), listing(), (200, {"result": {"id": 3}}), (200, {"result": {"id": 7}}),
+        listing(), (200, {"result": {"id": 3}}), listing(), (200, {"result": {"id": 7}}),
         listing(), (200, {"result": {"id": 8}}),
     )
     assert qase(t, suite_title="req2test run-1").publish(CASES) == ["DEMO-7", "DEMO-8"]

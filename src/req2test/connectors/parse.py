@@ -71,7 +71,7 @@ def parse_test_cases(markdown: str) -> list[TestCaseItem]:
                 fields[current] = [key.group(2)] if key.group(2).strip() else []
             elif current and line.strip():
                 fields[current].append(line.strip())
-        steps = tuple(re.sub(r"^\d+[.)]\s*", "", s) for s in fields.get("steps", []) if s.strip())
+        steps = tuple(re.sub(r"^(?:[-*]\s+|\d+[.)]\s*)+", "", s.strip()) for s in fields.get("steps", []) if s.strip())
         cases.append(
             TestCaseItem(
                 id=m.group(1),
