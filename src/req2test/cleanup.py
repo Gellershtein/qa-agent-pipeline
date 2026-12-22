@@ -78,5 +78,5 @@ def cleanup_run(run_dir: str | Path, targets: tuple[str, ...], apply: bool = Fal
         except PermissionDenied as exc:
             if target != "qase":
                 raise
-            raise ConfigError(f"{exc}\nDelete the cases by hand in Qase: {', '.join(keys_to_delete(_receipt(run), target))}") from exc
+            raise ConfigError(f"{exc}\nDelete the suite of this run (`req2test {run.name}`) or these cases by hand in Qase: {', '.join(keys_to_delete(_receipt(run), target))}") from exc
     return plan

@@ -137,3 +137,25 @@ def test_a_publish_failure_tells_what_was_already_created(tmp_path, capsys):
     code = main(["publish", str(run), "--apply", "--jira-mode", "rest", "--qase-mode", "rest"])
     err = capsys.readouterr().err
     assert code == 1 and "DEMO-1" in err and "published.json" in err
+
+
+def test_the_mcp_agent_is_told_to_put_the_cases_into_a_suite_named_after_the_run(tmp_path, monkeypatch):
+    monkeypatch.setenv("QASE_PROJECT", "DEMO")
+    monkeypatch.delenv("QASE_SUITE_TITLE", raising=False)
+    prompts = []
+
+    def runner(prompt):
+        prompts.append(prompt)
+        return "DEMO-1 | TC-1\nDEMO-2 | TC-2"
+
+    monkeypatch.setattr(publish_mod.QaseMcpManagement, "from_env", classmethod(
+        lambda cls, dry_run=True: cls("DEMO", runner, dry_run)))
+    run = finished_run(tmp_path)
+    assert publish_run(run, ("qase",), apply=True) == {"qase": ["DEMO-1", "DEMO-2"]}
+    assert f"one suite named exactly `req2test {run.name}`" in prompts[0]
+
+
+def test_the_suite_name_can_be_set_for_the_mcp_mode(monkeypatch):
+    monkeypatch.setenv("QASE_PROJECT", "DEMO")
+    monkeypatch.setenv("QASE_SUITE_TITLE", "Sign-in")
+    assert publish_mod.QaseMcpManagement.from_env(runner=lambda prompt: "").suite_title == "Sign-in"
