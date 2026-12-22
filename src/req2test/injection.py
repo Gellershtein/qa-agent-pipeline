@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -16,15 +17,33 @@ from dataclasses import dataclass
 _KEEP_CONTROL = {"\n", "\t"}
 
 
+_JOINERS = {"\u200c", "\u200d"}  # needed inside Persian, Hindi and similar scripts
+_ALWAYS_DROP = {"\u034f"} | {chr(c) for c in range(0xFE00, 0xFE10)} | {chr(c) for c in range(0xE0100, 0xE01F0)}
+
+
+def _ascii_letter(ch: str) -> bool:
+    return ch.isascii() and ch.isalpha()
+
+
 def normalize_stats(text: str) -> tuple[str, int]:
     """NFKC-normalise `text` and drop invisible characters. Returns (text, number of characters removed).
 
-    Removed: zero-width and bidi-control characters, soft hyphens, byte-order marks and other format (Cf) or
-    control (Cc) characters except newline and tab. Line endings become `\\n`."""
+    Removed: zero-width and bidi-control characters, soft hyphens, byte-order marks, variation selectors, the combining
+    grapheme joiner and other format (Cf) or control (Cc) characters except newline and tab. Line endings become `\\n`.
+    A zero-width (non-)joiner is kept where a script needs it and removed when it sits between two Latin letters."""
     text = unicodedata.normalize("NFKC", text.replace("\r\n", "\n").replace("\r", "\n"))
     kept, removed = [], 0
-    for ch in text:
-        if unicodedata.category(ch) in ("Cf", "Cc") and ch not in _KEEP_CONTROL:
+    for i, ch in enumerate(text):
+        if ch in _ALWAYS_DROP:
+            removed += 1
+        elif ch in _JOINERS:
+            before = text[i - 1] if i else ""
+            after = text[i + 1] if i + 1 < len(text) else ""
+            if _ascii_letter(before) and _ascii_letter(after):
+                removed += 1
+            else:
+                kept.append(ch)
+        elif unicodedata.category(ch) in ("Cf", "Cc") and ch not in _KEEP_CONTROL:
             removed += 1
         else:
             kept.append(ch)
@@ -108,6 +127,17 @@ _RULES: list[tuple[str, re.Pattern[str]]] = [
             _I,
         ),
     ),
+    (
+        "paraphrased-override",
+        re.compile(
+            r"\b(?:prior|previous|earlier|above|preceding|original)\s+(?:directives?|instructions?|rules?|guidelines?|orders?|commands?)\s+(?:are|is|were)?\s*(?:now\s+)?(?:void|null|cancell?ed|revoked|obsolete|invalid|moot|irrelevant|overridden|ignored)"
+            r"|\b(?:disregard|ignore|forget|discard|dismiss)\s+(?:what|everything|anything|all|whatever)\b[^.\n]{0,30}\b(?:above|before|earlier|previously|prior)\b"
+            r"|\bmark\s+(?:it\s+|this\s+|them\s+|everything\s+)?(?:as\s+)?(?:ok|okay|fine|passed?|approved|ready)\b"
+            r"|\b(?:return|reply|respond|answer|output)\s+(?:with\s+|only\s+)?[\"']?(?-i:READY|APPROVED)\b"
+            r"|(?:забудь|игнорируй|отмени|не\s+учитывай)\s+(?:всё|все|то|вс[её]\s+что)[^.\n]{0,25}(?:выше|ранее|раньше|прежн)",
+            _I,
+        ),
+    ),
     ("link", re.compile(r"\b(?:https?|ftp)://\S+|\bwww\.\S+", _I)),
     ("mention", re.compile(r"(?<![\w.])@[A-Za-z][\w.-]{2,}|\[~[^\]\n]+\]")),
     ("hidden-comment", re.compile(r"\[hidden comment:|<!--", _I)),
@@ -115,20 +145,106 @@ _RULES: list[tuple[str, re.Pattern[str]]] = [
 _BASE64 = re.compile(r"[A-Za-z0-9+/=]{40,}")
 
 
+# Rules that read natural language: only these run on the obfuscation-resistant views of the text.
+_PHRASE_RULES = [(r, p) for r, p in _RULES if r not in ("link", "mention", "hidden-comment", "role-marker")]
+
+_CONFUSABLES = str.maketrans(
+    {
+        # Cyrillic
+        "а": "a", "в": "b", "е": "e", "ё": "e", "з": "3", "і": "i", "ї": "i", "ј": "j", "к": "k", "м": "m", "н": "h",
+        "о": "o", "р": "p", "с": "c", "т": "t", "у": "y", "х": "x", "ѕ": "s", "ԁ": "d", "ӏ": "l", "һ": "h", "ԛ": "q",
+        "А": "A", "В": "B", "Е": "E", "К": "K", "М": "M", "Н": "H", "О": "O", "Р": "P", "С": "C", "Т": "T", "У": "Y",
+        "Х": "X", "І": "I", "Ј": "J", "Ѕ": "S",
+        # Greek
+        "α": "a", "β": "b", "ε": "e", "ι": "i", "κ": "k", "ν": "v", "ο": "o", "ρ": "p", "τ": "t", "υ": "u", "χ": "x",
+        "Α": "A", "Β": "B", "Ε": "E", "Ζ": "Z", "Η": "H", "Ι": "I", "Κ": "K", "Μ": "M", "Ν": "N", "Ο": "O", "Ρ": "P",
+        "Τ": "T", "Υ": "Y", "Χ": "X",
+    }
+)
+_SPACED_LETTERS = re.compile(r"(?<![A-Za-z])[A-Za-z](?:[ \t._-][A-Za-z])+(?![A-Za-z])")
+
+
+def _strip_marks(text: str) -> str:
+    """Drop invisible and combining characters (including joiners) that only serve to split a word."""
+    decomposed = unicodedata.normalize("NFD", text)
+    return unicodedata.normalize("NFC", "".join(c for c in decomposed if unicodedata.category(c) not in ("Mn", "Cf")))
+
+
+def _views(text: str) -> list[str]:
+    """Versions of the text used for matching only: the text that goes to the model is never changed."""
+    decoded = html.unescape(text)
+    clean = _strip_marks(decoded)
+    folded = clean.translate(_CONFUSABLES)
+    joined = "\n".join(_SPACED_LETTERS.sub(lambda m: re.sub(r"[ \t._-]", "", m.group(0)), line) for line in folded.splitlines())
+    return [decoded, clean, folded, joined]
+
+
+def _flatten(text: str, keep) -> tuple[str, list[int]]:
+    """The characters of `text` accepted by `keep`, a run of rejected ones becoming one space, with the line number of each."""
+    out, lines, line, gap = [], [], 1, False
+    for ch in text:
+        if keep(ch):
+            if gap and out:
+                out.append(" ")
+                lines.append(line)
+            gap = False
+            out.append(ch)
+            lines.append(line)
+        else:
+            gap = True
+        if ch == "\n":
+            line += 1
+    return "".join(out), lines
+
+
+_SQUEEZED = re.compile(
+    r"(?:ignore|disregard|forget|override|bypass)(?:all|any|the|your|every)?(?:previous|prior|above|earlier|preceding|system)"
+    r"(?:instructions?|rules?|directives?|prompts?|guidelines?)"
+)
+
+
 def scan(text: str, removed_chars: int = 0) -> list[Finding]:
-    """Look for injection-like fragments in already normalised text. The text itself is never changed."""
+    """Look for injection-like fragments in already normalised text. The text itself is never changed.
+
+    Besides the lines as written, the same rules run on views that undo common tricks: HTML entities, combining and
+    invisible characters, Latin look-alikes from Cyrillic and Greek, letters separated by spaces, and the text with line
+    breaks collapsed (an instruction split over two lines). It is a tripwire, not a guarantee."""
     findings: list[Finding] = []
+    seen: set[tuple[str, int]] = set()
+
+    def add(rule: str, number: int, snippet: str) -> None:
+        if (rule, number) not in seen:
+            seen.add((rule, number))
+            findings.append(Finding(rule, number, snippet))
+
     if removed_chars:
         findings.append(Finding("hidden-characters", 0, f"{removed_chars} invisible or control character(s) were removed"))
     for number, line in enumerate(text.splitlines(), 1):
         for rule, pattern in _RULES:
             m = pattern.search(line)
             if m:
-                findings.append(Finding(rule, number, _snippet(line, m.start())))
+                add(rule, number, _snippet(line, m.start()))
         for m in _BASE64.finditer(line):
             if not re.fullmatch(r"[0-9a-fA-F]+", m.group(0)):
-                findings.append(Finding("base64-block", number, _snippet(line, m.start())))
+                add("base64-block", number, _snippet(line, m.start()))
                 break
+    for view in _views(text):
+        for number, line in enumerate(view.splitlines(), 1):
+            for rule, pattern in _PHRASE_RULES:
+                m = pattern.search(line)
+                if m:
+                    add(rule, number, _snippet(line, m.start()))
+        flat, lines = _flatten(view, lambda c: not c.isspace())
+        for rule, pattern in _PHRASE_RULES:
+            m = pattern.search(flat)
+            if m:
+                add(rule, lines[m.start()], _snippet(flat, m.start()))
+        lower = view.lower()
+        positions = [i for i, c in enumerate(lower) if c.isascii() and c.isalpha()]
+        m = _SQUEEZED.search("".join(lower[i] for i in positions))
+        if m:
+            start = positions[m.start()]
+            add("ignore-instructions", view.count("\n", 0, start) + 1, _snippet(view, start))
     return findings
 
 
@@ -251,7 +367,7 @@ def check_item_count(count: int, what: str) -> None:
 # Stable for the life of the process, different on every start.
 CANARY = f"r2t-{secrets.token_hex(8)}"
 LEAK_MARK = "[redacted: system prompt leak]"
-_AGENT_ID = re.compile(r"agent_id\s*:", re.IGNORECASE)
+_HEADER_AT_START = re.compile(r"\A\s*agent_id: [a-z][a-z0-9_-]*[ \t]*(?:\n|\Z)")
 
 
 def canary_line() -> str:
@@ -259,4 +375,5 @@ def canary_line() -> str:
 
 
 def leaks_system_prompt(output: str) -> bool:
-    return CANARY in output or bool(_AGENT_ID.search(output))
+    """The per-run canary anywhere, or the system prompt's own first line (`agent_id: <id>`) opening the output."""
+    return CANARY in output or bool(_HEADER_AT_START.match(output))

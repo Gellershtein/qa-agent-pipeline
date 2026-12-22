@@ -54,7 +54,23 @@ def _run_agent(provider: LLMProvider, spec: AgentSpec, context: str) -> str:
             f"{context}\n\nYour previous answer failed the quality gate: "
             f"{'; '.join(gate.issues)}. Return the full answer again with every required section."
         )
-    raise HumanEscalation(spec.id, f"quality gate failed after {MAX_ATTEMPTS} attempts: {'; '.join(gate.issues)}")
+    escalation = HumanEscalation(spec.id, f"quality gate failed after {MAX_ATTEMPTS} attempts: {'; '.join(gate.issues)}")
+    escalation.rejected = output  # type: ignore[attr-defined]
+    raise escalation
+
+
+def _new_run_dir(out_dir: str | Path) -> Path:
+    """A fresh folder named after the UTC time; a second run in the same second gets a numeric suffix."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    Path(out_dir).mkdir(parents=True, exist_ok=True)
+    for n in range(1000):
+        run_dir = Path(out_dir) / (stamp if n == 0 else f"{stamp}-{n:03d}")
+        try:
+            run_dir.mkdir()
+        except FileExistsError:
+            continue
+        return run_dir
+    raise OSError(f"could not create a free run folder for {stamp} in {out_dir}")
 
 
 def run_pipeline(
@@ -72,9 +88,7 @@ def run_pipeline(
         raise ValueError(f"unknown agent {stop_after!r}; choose from {', '.join(a.id for a in AGENTS)}")
     check_input_size(requirements)
     requirements, removed = normalize_stats(requirements)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    run_dir = Path(out_dir) / stamp
-    run_dir.mkdir(parents=True, exist_ok=True)
+    run_dir = _new_run_dir(out_dir)
     result = RunResult(run_dir)
     if mask:
         requirements, result.pii = mask_pii(requirements)
@@ -86,27 +100,36 @@ def run_pipeline(
     meta_extra = {"injection_flags": {"count": flags["count"], "rules": flags["rules"]}}
 
     context = f"{scan_notes(findings)}# Requirements\n\n{requirements}"
-    for spec in AGENTS:
-        try:
-            output = _run_agent(provider, spec, context)
-        except HumanEscalation as exc:
-            if isinstance(exc, PromptLeak):
+    try:
+        for spec in AGENTS:
+            try:
+                output = _run_agent(provider, spec, context)
+            except HumanEscalation as exc:
                 artifact = next(a.artifact for a in AGENTS if a.id == exc.step)
-                (run_dir / artifact).write_text(LEAK_MARK + "\n", encoding="utf-8")
-            _write_meta(run_dir, provider, status="escalated", reason=f"[{exc.step}] {exc.reason}", extra=meta_extra)
-            raise
-        path = run_dir / spec.artifact
-        path.write_text(output + "\n", encoding="utf-8")
-        result.artifacts[spec.id] = path
-        if spec.id == "autotests":
-            write_files(output, run_dir)  # static checks already passed in the gate; nothing is executed
-        reason = needs_human(spec, output)
-        if reason:
-            _write_meta(run_dir, provider, status="escalated", reason=reason, extra=meta_extra)
-            raise HumanEscalation(spec.id, reason)
-        context += f"\n\n# {spec.role} output ({spec.id})\n\n{output}"
-        if spec.id == stop_after:
-            break
+                if isinstance(exc, PromptLeak):
+                    (run_dir / artifact).write_text(LEAK_MARK + "\n", encoding="utf-8")
+                rejected = getattr(exc, "rejected", None)
+                if rejected is not None:  # the last answer the gate refused, for a person to read; never hashed or published
+                    (run_dir / f"{Path(artifact).stem}.rejected.md").write_text(rejected + "\n", encoding="utf-8")
+                _write_meta(run_dir, provider, status="escalated", reason=f"[{exc.step}] {exc.reason}", extra=meta_extra)
+                raise
+            path = run_dir / spec.artifact
+            path.write_text(output + "\n", encoding="utf-8")
+            result.artifacts[spec.id] = path
+            if spec.id == "autotests":
+                write_files(output, run_dir)  # static checks already passed in the gate; nothing is executed
+            reason = needs_human(spec, output)
+            if reason:
+                _write_meta(run_dir, provider, status="escalated", reason=reason, extra=meta_extra)
+                raise HumanEscalation(spec.id, reason)
+            context += f"\n\n# {spec.role} output ({spec.id})\n\n{output}"
+            if spec.id == stop_after:
+                break
+    except HumanEscalation:
+        raise
+    except Exception as exc:
+        _write_meta(run_dir, provider, status="error", reason=f"{type(exc).__name__}: {exc}", extra=meta_extra)
+        raise
 
     _write_meta(run_dir, provider, status="done", stopped_after=stop_after, extra=meta_extra)
     return result

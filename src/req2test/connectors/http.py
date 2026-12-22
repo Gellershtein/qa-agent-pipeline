@@ -58,6 +58,7 @@ def http_retries() -> int:
 _AUTH_HEADER = re.compile(r"(?i)(authorization['\"]?\s*[:=]\s*['\"]?)(?:(?:basic|bearer|token)\s+)?[A-Za-z0-9+/=._~-]{6,}")
 _SCHEME = re.compile(r"(?i)\b(basic|bearer)\s+[A-Za-z0-9+/=._~-]{6,}")
 _KEYED = re.compile(r"(?i)(['\"]?(?:token|api[_-]?key|password|secret)['\"]?\s*[:=]\s*['\"]?)[^\s'\",;&}]{4,}")
+_BOT_URL = re.compile(r"(?i)(/(?:file/)?bot)\d{5,}:[A-Za-z0-9_-]{8,}")
 _QUERY = re.compile(r"(?i)([?&](?:token|api[_-]?key|access_token)=)[^&\s]+")
 
 
@@ -66,6 +67,7 @@ def redact(text: str, secrets: tuple[str, ...] = ()) -> str:
     for secret in secrets:
         if secret and len(secret) >= 4:
             text = text.replace(secret, "***")
+    text = _BOT_URL.sub(lambda m: m.group(1) + "***", text)
     text = _AUTH_HEADER.sub(lambda m: m.group(1) + "***", text)
     text = _SCHEME.sub(lambda m: m.group(1) + " ***", text)
     text = _KEYED.sub(lambda m: m.group(1) + "***", text)

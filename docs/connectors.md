@@ -12,6 +12,7 @@ One Atlassian site and one personal API token serve Confluence (read) and Jira. 
 | `QASE_PROJECT` | Qase | project code, for example `DEMO` |
 | `QASE_API_TOKEN` | Qase REST mode only | |
 | `R2T_QASE_MCP_TOOLS` | Qase MCP mode | override the allowed MCP tool names |
+| `R2T_QASE_MCP_URL` | Qase MCP mode | HTTP endpoint of the Qase MCP server (or set `R2T_MCP_CONFIG` to a config file) |
 
 ## Confluence (source)
 

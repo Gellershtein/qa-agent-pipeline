@@ -8,8 +8,8 @@ import uuid
 import zipfile
 from pathlib import Path
 
-from .connectors.errors import ApiError, ConfigError
-from .connectors.http import Transport, env, urllib_transport
+from .connectors.errors import ApiError, ConfigError, NetworkError
+from .connectors.http import Transport, env, redact, urllib_transport
 from .gates import HumanEscalation
 from .pipeline import run_pipeline
 from .providers import LLMProvider, ProviderError
@@ -27,9 +27,15 @@ class TelegramApi:
     def __init__(self, token: str, transport: Transport = urllib_transport) -> None:
         self.token, self.transport = token, transport
 
+    def _send(self, *args) -> tuple:
+        try:
+            return self.transport(*args)
+        except NetworkError as exc:
+            raise ApiError(f"Telegram request failed: {redact(str(exc), (self.token,))}") from None
+
     def call(self, method: str, params: dict | None = None) -> dict:
         body = json.dumps(params or {}).encode()
-        status, raw = self.transport(
+        status, raw = self._send(
             "POST", f"{API}/bot{self.token}/{method}", {"Content-Type": "application/json"}, body
         )
         data = json.loads(raw or b"{}")
@@ -38,7 +44,7 @@ class TelegramApi:
         return data["result"]
 
     def download(self, file_path: str) -> bytes:
-        status, raw = self.transport("GET", f"{API}/file/bot{self.token}/{urllib.parse.quote(file_path)}", {}, None)
+        status, raw = self._send("GET", f"{API}/file/bot{self.token}/{urllib.parse.quote(file_path)}", {}, None)
         if status >= 400:
             raise ApiError(f"Telegram file download failed: HTTP {status}", status)
         return raw
@@ -53,7 +59,7 @@ class TelegramApi:
             f'--{boundary}\r\nContent-Disposition: form-data; name="document"; filename="{name}"\r\n'
             "Content-Type: application/octet-stream\r\n\r\n"
         ).encode() + data + f"\r\n--{boundary}--\r\n".encode()
-        status, raw = self.transport(
+        status, raw = self._send(
             "POST", f"{API}/bot{self.token}/sendDocument",
             {"Content-Type": f"multipart/form-data; boundary={boundary}"}, body,
         )

@@ -97,3 +97,41 @@ def test_the_review_is_rechecked_at_publish_time(tmp_path):
 def test_dry_run_is_refused_too(tmp_path):
     with pytest.raises(PublishBlocked):
         publish_run(tmp_path, ("jira",), apply=False)
+
+
+def test_a_done_run_without_its_review_is_refused(tmp_path):
+    run = fake_run(tmp_path)
+    (run / "review.md").unlink()
+    with pytest.raises(PublishBlocked, match="review.md is missing"):
+        check_publishable(run, FILES)
+
+
+def test_the_text_that_is_hashed_is_the_text_that_is_published(tmp_path, monkeypatch):
+    run = fake_run(tmp_path)
+    texts = check_publishable(run, FILES)
+    assert texts == {name: (run / name).read_text("utf-8") for name in FILES}
+
+    sent = []
+
+    class Spy:
+        @classmethod
+        def from_env(cls, dry_run=True):
+            return cls()
+
+        def create_tasks(self, markdown):
+            sent.append(markdown)
+            return ["PROJ-1"]
+
+    import req2test.publish as publish_mod
+
+    real = publish_mod.check_publishable
+
+    def swap_after_check(r, files):
+        out = real(r, files)
+        (r / "tasks.md").write_text("## Tasks\n1. Something else - (R-1).\n", encoding="utf-8")
+        return out
+
+    monkeypatch.setattr(publish_mod, "check_publishable", swap_after_check)
+    monkeypatch.setattr(publish_mod, "JiraMcpTracker", Spy)
+    publish_run(run, ("jira",), apply=True)
+    assert sent == [texts["tasks.md"]]
