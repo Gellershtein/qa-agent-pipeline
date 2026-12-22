@@ -46,7 +46,9 @@ Jira tasks, Qase cases
 | `export.py` | writes the agents and skills as Claude Code subagents and skills | `cli.py` |
 | `doctor.py` | `doctor` and `init`: environment check and `.env` creation | `cli.py` |
 | `config.py` | settings from the environment and a local `.env` | `providers/`, `cli.py` |
-| `telegram_bot.py` | long-polling Telegram interface with an allow-list | `cli.py` |
+| `intake.py` | one-word model check that a text is requirements at all; anything else is refused | `pipeline.py` (for the bot) |
+| `telegram_bot.py` | long-polling Telegram bot: allow-list, rate limit, command menu, buttons that steer a run | `cli.py` |
+| `telegram_api.py` | the Bot API client: JSON calls, file download and upload, no token in errors | `telegram_bot.py` |
 
 ### `providers/`
 

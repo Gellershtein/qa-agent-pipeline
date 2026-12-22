@@ -114,10 +114,10 @@ def test_two_answers_without_the_section_escalate_and_write_no_tests(tmp_path):
 
 
 def test_the_telegram_archive_contains_missing_md(tmp_path):
-    from test_telegram import FakeTelegram, make_bot
+    from test_telegram import FakeTelegram, make_bot, send_and_run
 
     t = FakeTelegram()
-    make_bot(tmp_path, t).handle({"message": {"chat": {"id": 1}, "text": "Users can log in with email and password."}})
+    send_and_run(make_bot(tmp_path, t), t, {"text": "Users can log in with email and password."})
     archive = next(d for d in t.sent("sendDocument") if b"autotests.zip" in d)
     body = archive.split(b"\r\n\r\n", 2)[-1]
     start = body.index(b"PK")

@@ -52,7 +52,8 @@ Every run also writes these files next to the agent artifacts:
 
 | Field | Meaning |
 |---|---|
-| `status` | `done` or `escalated` (a person has to decide) |
+| `status` | `done`, `escalated` (a person has to decide), `stopped` (injection policy), `cancelled` (by a person in the chat) or `error` |
+| `source` | where the run was started, `cli` or `telegram`; the folder name ends with it too |
 | `reason` | why the run stopped, with the agent id in brackets; empty when `done` |
 | `provider` | the provider name |
 | `artifact_hashes` | SHA-256 of `requirements.md` and every agent artifact that was written; `publish` compares them with the files on disk |

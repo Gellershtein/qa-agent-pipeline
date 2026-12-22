@@ -1,112 +1,315 @@
-"""Telegram front end: requirements arrive as a message or file, pipeline artifacts go back as documents.
+"""Telegram front end: requirements arrive as a message or file, a menu and buttons steer the run, artifacts go back as files.
 
-It adds no analysis of its own; it calls `run_pipeline` and relays results. Only chats on the allow-list are served,
-so a stranger cannot spend the owner's model quota, and masking happens inside the pipeline before any model call.
-Started from the CLI; the HTTP transport is injectable for tests."""
+It adds no analysis of its own; it calls `run_pipeline` in a background thread and follows it through a `RunControl`.
+Only chats on the allow-list are served, so a stranger cannot spend the owner's model quota, and masking happens inside
+the pipeline before any model call. A button can repeat a step or cancel a run, never skip a gate or a blocker.
+Started from the CLI; the HTTP transport is injectable for tests. The texts for people are in Russian."""
 
 from __future__ import annotations
 
 import io
-import json
+import os
+import queue
+import re
+import threading
 import time
-import urllib.parse
 import uuid
 import zipfile
+from collections import deque
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from .connectors.errors import ApiError, ConfigError, NetworkError
-from .connectors.http import Transport, env, redact, urllib_transport
+from .agents import AGENTS, AgentSpec
+from .connectors.errors import ApiError, ConfigError
+from .connectors.http import Transport, env, http_timeout, redact, urllib_transport
+from .contracts import missing_inputs
 from .gates import HumanEscalation
 from .injection import LEAK_MARK, policy_from_env
+from .md import sections
 from .pii import mask_pii
-from .pipeline import run_pipeline
+from .pipeline import InjectionStop, NotRequirements, RunCancelled, RunControl, RunResult, run_pipeline
 from .providers import LLMProvider, ProviderError
+from .telegram_api import TelegramApi
 
-# Base URL of the Telegram Bot API.
-API = "https://api.telegram.org"
 MAX_UPLOAD = 200_000  # bytes of requirements text we accept, checked on the reported size and on the downloaded bytes
-# Injection policy of the bot when R2T_ON_INJECTION is unset: anyone in a chat can send a file, so high and critical
-# findings stop the run. The command line keeps `flag` as its default.
-BOT_DEFAULT_POLICY = "stop"
-HELP = (
-    "Send the requirements as a message or as a .md/.txt file. I will review them, plan tasks, design tests and "
-    "autotests, and send the results back. Personal data and secrets are masked before the model sees the text."
+MIN_TEXT = 20  # a shorter message is not a requirements document
+DECISION_TIMEOUT = 3600  # seconds a run waits for a button before it is cancelled
+MAX_PER_MINUTE = 20  # messages, commands and buttons served per chat in a minute when TELEGRAM_MAX_PER_MINUTE is unset
+# Injection policy of the bot when TELEGRAM_ON_INJECTION is unset: anyone in a chat can send a file, so findings of medium
+# severity stop the run too. R2T_ON_INJECTION is for the command line and never weakens the bot.
+BOT_DEFAULT_POLICY = "strict"
+
+# The command menu that Telegram shows next to the input field.
+COMMANDS = (
+    ("start", "Что умеет бот"),
+    ("example", "Пример требований"),
+    ("status", "Как идёт прогон"),
+    ("cancel", "Отменить прогон"),
+    ("help", "Как пользоваться"),
 )
-# Artifacts sent back to the chat, in this order (those that exist).
-RESULT_FILES = ("review.md", "tasks.md", "test-model.md", "autotests-review.md", "report.md")
+HELP = (
+    "Пришлите требования сообщением или файлом .md / .txt (до 200 КБ). Можно частями: файл, пояснение, адрес сайта. "
+    "Я соберу их в один документ.\n\n"
+    "Я проверю их, составлю задачи, тест-модель с тест-кейсами, автотесты и отчёт. Файлы присылаю после каждого шага.\n"
+    "Если в требованиях есть блокер, остановлюсь и задам вопросы.\n\n"
+    "Сайт я не открываю: его адрес попадёт в тест-кейсы и автотесты.\n"
+    "Персональные данные и секреты маскируются до обращения к модели. Автотесты не запускаются, "
+    "в Jira и Qase ничего не публикуется.\n\n"
+    "/example - пример требований\n/status - как идёт прогон\n/cancel - отменить прогон"
+)
+SEND_GUIDE = "Пришлите требования текстом (от 20 символов) или файлом .md / .txt до 200 КБ."
+REFUSAL = (
+    "Не принято. Я работаю только с требованиями к программам: сайту, приложению, API. "
+    "Просьбы, вопросы, инструкции и команды не выполняю.\n\nПример подходящего текста: /example"
+)
+EXAMPLE = """# Item quantity in an order
+
+R-1. The quantity of one item in an order is a whole number from 1 to 20, both bounds included.
+R-2. A new item is added to the order with quantity 1.
+R-3. When the user enters a fraction, text, an empty value or a number outside the range 1 to 20, the previous quantity stays and the page shows "Quantity must be a whole number from 1 to 20".
+R-4. The line total of an item is its unit price multiplied by its quantity. The order total is the sum of all line totals. Both are shown in dollars with two decimals.
+R-5. After every accepted change of quantity the page shows the new line total and the new order total without a reload.
+"""
+# What a person reads instead of an agent id.
+STEP_NAMES = {
+    "review": "Ревью требований",
+    "tasks": "Задачи",
+    "test-model": "Тест-модель и тест-кейсы",
+    "autotests": "Автотесты",
+    "autotests-review": "Ревью автотестов",
+    "report": "Отчёт",
+}
+_URL = re.compile(r"https?://\S+")
+MARKS = {"wait": "▫️", "run": "⏳", "done": "✅", "failed": "⚠️"}
 
 
-class TelegramApi:
-    """Minimal Telegram Bot API client: JSON calls, file download and multipart document upload."""
+def step_name(spec: AgentSpec) -> str:
+    """The name of a step for the chat; the id when a new agent has no name yet."""
+    return STEP_NAMES.get(spec.id, spec.id)
 
-    def __init__(self, token: str, transport: Transport = urllib_transport) -> None:
-        self.token, self.transport = token, transport
 
-    def _send(self, *args) -> tuple:
-        """Run the transport; a network failure becomes an ApiError with the bot token masked (it sits in the URL)."""
+def questions_from(review: str) -> str:
+    """What a person has to answer after a blocker: the `[blocker]` findings and the open questions of a review."""
+    parts = sections(review)
+    blockers = [ln.strip() for ln in parts.get("findings", "").splitlines() if "[blocker]" in ln.lower()]
+    questions = parts.get("open questions", "").strip()
+    text = ""
+    if blockers:
+        text += "Блокеры:\n" + "\n".join(blockers)
+    if questions:
+        text += ("\n\n" if text else "") + "Вопросы:\n" + questions
+    return text
+
+
+@dataclass
+class Session:
+    """One requirements document in one chat, from its arrival to the end of its run."""
+
+    chat_id: int
+    parts: list[tuple[str, str]]  # (what the chat sees, text): a file, a message or a link, in the order of arrival
+    is_example: bool = False  # the example is replaced by the first own message, not extended by it
+    menu_id: int | None = None  # the message with the start buttons; there is only one at a time
+    id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
+    by_step: bool = False  # wait for a button after every step
+    thread: threading.Thread | None = None  # set when the run has started
+    cancelled: threading.Event = field(default_factory=threading.Event)
+    waiting: str = ""  # token of the question that is open now; a button with another token is out of date
+    decisions: queue.Queue = field(default_factory=queue.Queue)
+    marks: dict[str, str] = field(default_factory=lambda: {a.id: "wait" for a in AGENTS})
+    progress_id: int | None = None  # the message that is edited as the run goes on
+
+    @property
+    def requirements(self) -> str:
+        """All parts as one document."""
+        return "\n\n".join(text for _, text in self.parts)
+
+    def only_links(self) -> bool:
+        """True while there is nothing to review yet, for example only the address of a site."""
+        return len(_URL.sub("", self.requirements).strip()) < MIN_TEXT
+
+    def progress(self) -> str:
+        """The list of steps with their state."""
+        return "Прогон\n\n" + "\n".join(f"{MARKS[self.marks[a.id]]} {step_name(a)}" for a in AGENTS)
+
+
+class RateLimit:
+    """Counts the updates of every chat in a sliding window of one minute."""
+
+    def __init__(self, per_minute: int, clock=time.monotonic) -> None:
+        if per_minute < 1:
+            raise ConfigError("TELEGRAM_MAX_PER_MINUTE must be a whole number, 1 or more")
+        self.per_minute, self.clock = per_minute, clock
+        self.seen: dict[int, deque[float]] = {}
+        self.warned: set[int] = set()
+
+    def allow(self, chat_id: int) -> tuple[bool, bool]:
+        """(serve this update, tell the chat about the limit). The chat is told once, then ignored until it slows down."""
+        now = self.clock()
+        times = self.seen.setdefault(chat_id, deque())
+        while times and now - times[0] >= 60:
+            times.popleft()
+        if len(times) < self.per_minute:
+            times.append(now)
+            self.warned.discard(chat_id)
+            return True, False
+        first = chat_id not in self.warned
+        self.warned.add(chat_id)
+        return False, first
+
+
+def _limit_from_env() -> int:
+    """TELEGRAM_MAX_PER_MINUTE, or the default when unset. Raises ConfigError for anything but a whole number."""
+    value = os.environ.get("TELEGRAM_MAX_PER_MINUTE", "").strip()
+    try:
+        return int(value) if value else MAX_PER_MINUTE
+    except ValueError:
+        raise ConfigError("TELEGRAM_MAX_PER_MINUTE must be a whole number, 1 or more") from None
+
+
+class ChatControl(RunControl):
+    """Connects a pipeline run with its chat: progress, files after each step, and the buttons. Runs in the run's thread."""
+
+    def __init__(self, bot: "Bot", session: Session) -> None:
+        self.bot, self.session = bot, session
+
+    def _check_cancelled(self, spec: AgentSpec) -> None:
+        """End the run if a person asked for it."""
+        if self.session.cancelled.is_set():
+            raise RunCancelled(spec.id, "cancelled by a person")
+
+    def before_step(self, spec: AgentSpec) -> None:
+        """Mark the step as running."""
+        self._check_cancelled(spec)
+        self.session.marks[spec.id] = "run"
+        self.bot.show_progress(self.session)
+
+    def after_step(self, spec: AgentSpec, path: Path) -> bool:
+        """Send the files of the step; in the step-by-step mode wait for the next button."""
+        self.session.marks[spec.id] = "done"
+        self.bot.show_progress(self.session)
+        self.bot.send_step(self.session.chat_id, spec, path)
+        self._check_cancelled(spec)
+        following = AGENTS[AGENTS.index(spec) + 1:]
+        if not self.session.by_step or not following:
+            return False
+        return self._ask(
+            spec, f"Готово: {step_name(spec)}. Дальше: {step_name(following[0])}.",
+            [("▶️ Дальше", "next"), ("⏩ Всё до конца", "rest"), ("🔁 Повторить шаг", "retry")],
+        ) == "retry"
+
+    def step_failed(self, spec: AgentSpec, error: Exception) -> bool:
+        """Offer to repeat a step after a model failure or an answer that the gate refused twice."""
+        self._check_cancelled(spec)
+        self.session.marks[spec.id] = "failed"
+        self.bot.show_progress(self.session)
+        return self._ask(spec, f"Шаг «{step_name(spec)}» не удался: {redact(str(error))}", [("🔁 Повторить шаг", "retry")]) == "retry"
+
+    def _ask(self, spec: AgentSpec, text: str, choices: list[tuple[str, str]]) -> str:
+        """Show buttons and block until one is pressed. Raises `RunCancelled` on a cancel or after `DECISION_TIMEOUT`."""
+        session = self.session
+        token = uuid.uuid4().hex[:8]
+        with self.bot.lock:
+            session.waiting = token
         try:
-            return self.transport(*args)
-        except NetworkError as exc:
-            raise ApiError(f"Telegram request failed: {redact(str(exc), (self.token,))}") from None
-
-    def call(self, method: str, params: dict | None = None) -> dict:
-        """Call a Bot API method and return its `result`. Raises ApiError on an HTTP error or `ok: false`."""
-        body = json.dumps(params or {}).encode()
-        status, raw = self._send(
-            "POST", f"{API}/bot{self.token}/{method}", {"Content-Type": "application/json"}, body
-        )
-        data = json.loads(raw or b"{}")
-        if status >= 400 or not data.get("ok", False):
-            raise ApiError(f"Telegram {method} failed: {data.get('description', status)}", status)
-        return data["result"]
-
-    def download(self, file_path: str) -> bytes:
-        """Download a file by the path returned from `getFile`. Raises ApiError on an HTTP error."""
-        status, raw = self._send("GET", f"{API}/file/bot{self.token}/{urllib.parse.quote(file_path)}", {}, None)
-        if status >= 400:
-            raise ApiError(f"Telegram file download failed: HTTP {status}", status)
-        return raw
-
-    def send_document(self, chat_id: int, name: str, data: bytes, caption: str = "") -> None:
-        """Upload `data` as a document named `name` (multipart/form-data built by hand, no extra dependency)."""
-        boundary = uuid.uuid4().hex
-        parts = [("chat_id", str(chat_id)), ("caption", caption)]
-        body = b""
-        for key, value in parts:
-            body += f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
-        body += (
-            f'--{boundary}\r\nContent-Disposition: form-data; name="document"; filename="{name}"\r\n'
-            "Content-Type: application/octet-stream\r\n\r\n"
-        ).encode() + data + f"\r\n--{boundary}--\r\n".encode()
-        status, raw = self._send(
-            "POST", f"{API}/bot{self.token}/sendDocument",
-            {"Content-Type": f"multipart/form-data; boundary={boundary}"}, body,
-        )
-        if status >= 400:
-            raise ApiError(f"Telegram sendDocument failed: HTTP {status}: {raw[:200]!r}", status)
+            rows = [[(label, f"{action}:{session.id}:{token}")] for label, action in choices]
+            self.bot.say(session.chat_id, text, [*rows, [("✖️ Отменить", f"cancel:{session.id}")]])
+            self._check_cancelled(spec)  # a cancel that arrived just before `waiting` was set
+            decision = session.decisions.get(timeout=self.bot.decision_timeout)
+        except queue.Empty:
+            raise RunCancelled(spec.id, "no answer from a person in time") from None
+        finally:
+            with self.bot.lock:
+                session.waiting = ""
+        self._check_cancelled(spec)
+        if decision == "rest":
+            session.by_step = False
+        return decision
 
 
 class Bot:
-    """Long-polling bot: requirements in, pipeline artifacts out. Only chats on the allow-list are served."""
+    """Long-polling bot. The polling thread answers commands and buttons, one background thread runs the pipeline."""
 
-    def __init__(self, api: TelegramApi, provider: LLMProvider, allowed_chats: set[int], out_dir: str | Path = "runs") -> None:
+    def __init__(self, api: TelegramApi, provider: LLMProvider, allowed_chats: set[int], out_dir: str | Path = "runs",
+                 per_minute: int = MAX_PER_MINUTE) -> None:
         if not allowed_chats:
             raise ConfigError("TELEGRAM_ALLOWED_CHATS is empty: refusing to serve everyone with your model")
         self.api, self.provider, self.allowed, self.out_dir = api, provider, allowed_chats, Path(out_dir)
+        self.sessions: dict[int, Session] = {}  # chat id -> its current document
+        self.lock = threading.Lock()  # guards `sessions` and `Session.waiting`
+        self.limit = RateLimit(per_minute)
+        self.decision_timeout: float = DECISION_TIMEOUT
 
     @classmethod
     def from_env(cls, provider: LLMProvider, transport: Transport = urllib_transport) -> "Bot":
         """Build a bot from TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_CHATS (comma-separated chat ids)."""
         allowed = {int(x) for x in env("TELEGRAM_ALLOWED_CHATS").replace(" ", "").split(",") if x}
-        return cls(TelegramApi(env("TELEGRAM_BOT_TOKEN"), transport), provider, allowed)
+        return cls(TelegramApi(env("TELEGRAM_BOT_TOKEN"), transport), provider, allowed, per_minute=_limit_from_env())
 
-    def say(self, chat_id: int, text: str) -> None:
-        """Send a text message, cut to fit Telegram's length limit."""
-        self.api.call("sendMessage", {"chat_id": chat_id, "text": text[:4000]})
+    # --- messages to the chat ---
 
-    def requirements_from(self, message: dict) -> str | None:
-        """Requirements text from a message: a small .md/.txt attachment, or plain text of at least 20 characters.
+    def say(self, chat_id: int, text: str, buttons: list[list[tuple[str, str]]] | None = None) -> int | None:
+        """Send a masked plain-text message with optional rows of (label, callback data) buttons; returns the message id."""
+        params: dict = {"chat_id": chat_id, "text": mask_pii(text)[0][:4000], "link_preview_options": {"is_disabled": True}}
+        if buttons:
+            params["reply_markup"] = _keyboard(buttons)
+        sent = self.api.call("sendMessage", params)
+        return sent.get("message_id") if isinstance(sent, dict) else None
 
+    def show_progress(self, session: Session) -> None:
+        """Create or edit the progress message. A failure here never stops the run."""
+        buttons = [[("✖️ Отменить", f"cancel:{session.id}")]]
+        try:
+            if session.progress_id is None:
+                session.progress_id = self.say(session.chat_id, session.progress(), buttons)
+            else:
+                self.api.call("editMessageText", {
+                    "chat_id": session.chat_id, "message_id": session.progress_id, "text": session.progress(),
+                    "reply_markup": _keyboard(buttons),
+                })
+        except ApiError as exc:
+            print(f"progress message failed: {exc}", flush=True)
+
+    def _drop_buttons(self, chat_id: int, message_id: int | None) -> None:
+        """Remove the buttons of a message that needs no more answers. Cosmetic, so a failure is ignored."""
+        if message_id is None:
+            return
+        try:
+            self.api.call("editMessageReplyMarkup", {"chat_id": chat_id, "message_id": message_id})
+        except ApiError:
+            pass
+
+    def send_masked(self, chat_id: int, name: str, data: bytes, caption: str = "") -> None:
+        """Send a text artifact after masking personal data and secrets again, so a model echo cannot leak them."""
+        self.api.send_document(chat_id, name, mask_pii(data.decode("utf-8", "replace"))[0].encode(), caption)
+
+    def send_step(self, chat_id: int, spec: AgentSpec, path: Path) -> None:
+        """Send the result of one step. The autotests go as an archive. A failed upload is reported and the run goes on."""
+        try:
+            if spec.id != "autotests":
+                self.send_masked(chat_id, spec.artifact, path.read_bytes())
+                return
+            gaps = len(missing_inputs(path.read_text(encoding="utf-8")) or [])
+            self.api.send_document(
+                chat_id, "autotests.zip", _zip_tests(path.parent / "autotests"),
+                f"Автотесты на pytest, не запускались. Не хватает данных: {gaps}, список в MISSING.md",
+            )
+        except ApiError as exc:
+            print(f"sending {spec.artifact} failed: {exc}", flush=True)
+            self._say_quietly(chat_id, f"Не удалось отправить файл шага «{step_name(spec)}». Он сохранён в папке прогона.")
+
+    def _say_quietly(self, chat_id: int, text: str, buttons: list[list[tuple[str, str]]] | None = None) -> None:
+        """`say` for a background thread: a Telegram failure is logged instead of raised."""
+        try:
+            self.say(chat_id, text, buttons)
+        except ApiError as exc:
+            print(f"message failed: {exc}", flush=True)
+
+    # --- incoming updates ---
+
+    def requirements_from(self, message: dict, more: bool = False) -> tuple[str, str] | None:
+        """(name for the chat, text) of a message: a small .md/.txt attachment with its caption, or plain text.
+
+        The first message needs at least 20 characters or a link; with `more` a short addition is accepted too.
         Returns None for anything else (commands, short text, other file types, oversized files)."""
         doc = message.get("document")
         if doc:
@@ -115,66 +318,261 @@ class Bot:
                 return None
             path = self.api.call("getFile", {"file_id": doc["file_id"]})["file_path"]
             data = self.api.download(path)
-            return data.decode("utf-8", "replace") if len(data) <= MAX_UPLOAD else None
+            if len(data) > MAX_UPLOAD:
+                return None
+            text, caption = data.decode("utf-8", "replace").strip(), (message.get("caption") or "").strip()
+            if caption and name not in caption.lower():  # a caption that only repeats the file name says nothing
+                text = f"{caption}\n\n{text}"
+            return doc["file_name"], text
         text = (message.get("text") or "").strip()
-        return text if 20 <= len(text) <= MAX_UPLOAD and not text.startswith("/") else None
-
-    def send_masked(self, chat_id: int, name: str, data: bytes, caption: str = "") -> None:
-        """Send a text artifact after masking personal data and secrets again, so a model echo cannot leak them."""
-        self.api.send_document(chat_id, name, mask_pii(data.decode("utf-8", "replace"))[0].encode(), caption)
+        if not text or text.startswith("/") or not (more or len(text) >= MIN_TEXT or _URL.search(text)):
+            return None
+        return "ссылка" if not _URL.sub("", text).strip() else "сообщение", text
 
     def handle(self, update: dict) -> None:
-        """Process one update: ignore chats outside the allow-list, answer /help, otherwise run the pipeline and send the results.
-
-        Pipeline failures are reported to the chat, not raised."""
-        message = update.get("message") or {}
+        """Process one update. Everything from a chat outside the allow-list is ignored without an answer."""
+        query = update.get("callback_query")
+        message = (query or {}).get("message") or update.get("message") or {}
         chat_id = message.get("chat", {}).get("id")
         if chat_id is None or chat_id not in self.allowed:
-            return  # silently ignore everyone else
-        if (message.get("text") or "").split("@")[0] in ("/start", "/help"):
-            self.say(chat_id, HELP)
             return
-        requirements = self.requirements_from(message)
-        if requirements is None:
-            self.say(chat_id, "Send the requirements as text (at least 20 characters) or a .md/.txt file up to 200 KB.")
+        serve, warn = self.limit.allow(chat_id)
+        if not serve:
+            if warn:
+                self.say(chat_id, f"Слишком много сообщений: не больше {self.limit.per_minute} в минуту. Подождите немного.")
             return
-        self.say(chat_id, "Got it, working on it. This can take a few minutes.")
-        try:
-            result = run_pipeline(requirements, self.provider, self.out_dir, on_injection=policy_from_env(BOT_DEFAULT_POLICY))
-        except HumanEscalation as exc:
-            self.say(chat_id, mask_pii(f"Stopped, a person has to decide: {exc}")[0])
-            self._send_partial(chat_id, getattr(exc, "run_dir", None))
+        if query:
+            self._on_button(chat_id, query, message)
             return
-        except (ProviderError, ApiError, OSError, ValueError) as exc:
-            self.say(chat_id, f"Failed: {exc}")
-            return
-        masked = f" Masked {result.pii.total} personal-data/secret item(s) first." if result.pii.total else ""
-        self.say(chat_id, f"Done.{masked}")
-        for name in RESULT_FILES:
-            file = result.run_dir / name
-            if file.exists():
-                self.send_masked(chat_id, name, file.read_bytes())
-        tests = result.run_dir / "autotests"
-        if tests.exists():
-            buf = io.BytesIO()
-            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-                for f in (*tests.rglob("*.py"), *tests.glob("MISSING.md")):
-                    z.write(f, f.relative_to(tests))
-            self.api.send_document(chat_id, "autotests.zip", buf.getvalue(), f"Generated pytest files (not executed); missing inputs: {result.missing_inputs}, see MISSING.md")
+        text = message.get("text") or ""
+        if text.startswith("/"):
+            self._on_command(chat_id, text.split()[0].split("@")[0].lower())
+        else:
+            self._on_requirements(chat_id, message)
 
-    def _send_partial(self, chat_id: int, run_dir: Path | None) -> None:
-        """After a stop, send the review (what a person needs to decide) unless the run never reached it or it was withheld."""
+    def _on_command(self, chat_id: int, command: str) -> None:
+        """Answer a command of the menu."""
+        if command in ("/start", "/help"):
+            self.say(chat_id, HELP, [[("📄 Показать пример", "example")]])
+        elif command == "/example":
+            self._offer_example(chat_id)
+        elif command == "/status":
+            session = self._running(chat_id)
+            if not session:
+                self.say(chat_id, "Сейчас ничего не запущено. " + SEND_GUIDE)
+            else:
+                self.say(chat_id, session.progress() + ("\n\nЖду вашего решения, кнопки выше." if session.waiting else ""))
+        elif command == "/cancel":
+            self._cancel(chat_id)
+        else:
+            self.say(chat_id, "Не знаю такой команды. " + SEND_GUIDE)
+
+    def _on_requirements(self, chat_id: int, message: dict) -> None:
+        """Add the message to the document that is being collected, or start a new one, and ask how to run it."""
+        if self._running(chat_id):
+            self.say(chat_id, "Прогон уже идёт. Дождитесь конца или отмените его: /cancel")
+            return
+        pending = self.sessions.get(chat_id)
+        if pending and pending.is_example:
+            pending = None
+        part = self.requirements_from(message, more=pending is not None)
+        if part is None:
+            self.say(chat_id, SEND_GUIDE)
+            return
+        parts = [*(pending.parts if pending else []), part]
+        if sum(len(text.encode()) for _, text in parts) > MAX_UPLOAD:
+            self.say(chat_id, "Вместе получается больше 200 КБ, это сообщение не добавлено.")
+            return
+        self._offer(chat_id, parts)
+
+    def _offer(self, chat_id: int, parts: list[tuple[str, str]], is_example: bool = False) -> None:
+        """Remember a document that has not started yet and show its start buttons. The previous menu is removed.
+
+        Telegram delivers a link, a file and a comment as separate messages, so all of them end up in one document."""
+        old = self.sessions.get(chat_id)
+        session = Session(chat_id, parts, is_example)
+        with self.lock:
+            self.sessions[chat_id] = session
+        if old and old.menu_id is not None:
+            try:
+                self.api.call("deleteMessage", {"chat_id": chat_id, "message_id": old.menu_id})
+            except ApiError:
+                self._drop_buttons(chat_id, old.menu_id)  # too old to delete
+        cancel = [("✖️ Отменить", f"cancel:{session.id}")]
+        start = [[("▶️ Запустить всё", f"all:{session.id}")], [("👣 По шагам", f"steps:{session.id}")]]
+        names = ", ".join(name for name, _ in parts)
+        if is_example:
+            session.menu_id = self.say(chat_id, "Можно запустить этот пример или прислать свои требования.", [*start, cancel])
+        elif session.only_links():
+            session.menu_id = self.say(chat_id, f"Получено: {names}. Теперь пришлите сами требования.", [cancel])
+        else:
+            session.menu_id = self.say(chat_id, f"Получено: {names}. Можно прислать ещё или запускать.", [*start, cancel])
+
+    def _offer_example(self, chat_id: int) -> None:
+        """Send the example document and offer to run it."""
+        if self._running(chat_id):
+            self.say(chat_id, "Прогон уже идёт. Дождитесь конца или отмените его: /cancel")
+            return
+        self.api.send_document(chat_id, "example.md", EXAMPLE.encode(), "Так могут выглядеть требования")
+        self._offer(chat_id, [("example.md", EXAMPLE)], is_example=True)
+
+    def _on_button(self, chat_id: int, query: dict, message: dict) -> None:
+        """Act on a button. A button of a finished run or of an answered question only says that it is out of date."""
+        action, _, rest = (query.get("data") or "").partition(":")
+        session_id, _, token = rest.partition(":")
+        note = ""
+        if action == "example":
+            self._offer_example(chat_id)
+        elif action == "fix":
+            self.say(chat_id, "Ответьте на вопросы в тексте требований и пришлите исправленный документ целиком: сообщением или файлом.")
+            self._drop_buttons(chat_id, message.get("message_id"))
+        elif action == "stop":  # the run has already ended at the blocker; this closes the question in the chat
+            self.say(chat_id, "Прогон остановлен, дальше ничего не запускается. Новые требования можно прислать в любой момент.")
+            self._drop_buttons(chat_id, message.get("message_id"))
+        else:
+            session = self.sessions.get(chat_id)
+            if not session or session.id != session_id:
+                note = "Эта кнопка уже не действует"
+            elif action in ("all", "steps"):
+                if not self._start(session, by_step=action == "steps"):
+                    note = "Сейчас идёт другой прогон. Попробуйте, когда он закончится"
+            elif action == "cancel":
+                self._cancel(chat_id)
+            elif not self._decide(session, token, action):
+                note = "Эта кнопка уже не действует"
+            if not note.startswith("Сейчас"):  # the start buttons stay usable while the bot is busy
+                self._drop_buttons(chat_id, message.get("message_id"))
+        try:
+            self.api.call("answerCallbackQuery", {"callback_query_id": query.get("id"), "text": note})
+        except ApiError:
+            pass  # Telegram accepts the answer only for a short time; the action itself is done
+
+    # --- the run ---
+
+    def _running(self, chat_id: int) -> Session | None:
+        """The session of the chat if its run has started and not finished."""
+        session = self.sessions.get(chat_id)
+        return session if session and session.thread else None
+
+    def _decide(self, session: Session, token: str, action: str) -> bool:
+        """Hand a decision to the waiting run. Returns False when the question is not open any more (a second press)."""
+        with self.lock:
+            if not token or session.waiting != token or action not in ("next", "rest", "retry"):
+                return False
+            session.waiting = ""
+        session.decisions.put(action)
+        return True
+
+    def _cancel(self, chat_id: int) -> None:
+        """Cancel the run of a chat or forget a document that has not started. A model call that is under way is not cut off."""
+        with self.lock:
+            session = self.sessions.get(chat_id)
+            if session and not session.thread:
+                del self.sessions[chat_id]
+            waiting = bool(session and session.waiting)
+            if session:
+                session.cancelled.set()
+        if not session:
+            self.say(chat_id, "Отменять нечего: прогон не запущен.")
+        elif not session.thread:
+            self.say(chat_id, "Отменено. " + SEND_GUIDE)
+        elif waiting:
+            session.decisions.put("cancel")
+        else:
+            self.say(chat_id, "Останавливаю: текущий шаг закончится, следующий не начнётся.")
+
+    def _start(self, session: Session, by_step: bool) -> bool:
+        """Start the run in a background thread. Returns False while any run is active: the bot serves one at a time,
+        because parallel runs would only slow each other down on a local model."""
+        with self.lock:
+            if any(s.thread for s in self.sessions.values()):
+                return False
+            session.by_step = by_step
+            session.thread = threading.Thread(target=self._work, args=(session,), daemon=True)
+        session.thread.start()
+        return True
+
+    def _work(self, session: Session) -> None:
+        """Body of the run's thread: run the pipeline and tell the chat how it ended. Never raises."""
+        text, buttons = "", None
+        self._say_quietly(session.chat_id, "Проверяю, что это требования к программе...")
+        try:
+            result = run_pipeline(
+                session.requirements, self.provider, self.out_dir,
+                on_injection=policy_from_env(BOT_DEFAULT_POLICY, "TELEGRAM_ON_INJECTION"), control=ChatControl(self, session),
+                source="telegram", intake=True,
+            )
+            text = _summary(result)
+        except RunCancelled:
+            text = "Прогон отменён. Готовые шаги сохранены."
+        except (NotRequirements, InjectionStop):  # no details: they would only help to rephrase an attack
+            text = REFUSAL
+        except HumanEscalation as exc:
+            text = self._explain_stop(session.chat_id, exc)
+            buttons = [[("✏️ Прислать исправленные требования", "fix")], [("⏹ Остановить прогон", "stop")]]
+        except (ProviderError, ApiError, OSError, ValueError) as exc:
+            text = f"Прогон не удался: {redact(str(exc))}"
+        except Exception as exc:  # the chat must learn that the run is over; the details stay on the owner's screen
+            print(f"run failed: {type(exc).__name__}: {exc}", flush=True)
+            text = "Прогон не удался из-за внутренней ошибки."
+        finally:
+            with self.lock:
+                if self.sessions.get(session.chat_id) is session:
+                    del self.sessions[session.chat_id]
+        self._drop_buttons(session.chat_id, session.progress_id)
+        self._say_quietly(session.chat_id, text, buttons)
+
+    def _explain_stop(self, chat_id: int, exc: HumanEscalation) -> str:
+        """The message after a stop: the reason and the questions of the review, which is sent as a file too.
+
+        The review is left out when the run never reached it or when it was withheld after a prompt leak."""
+        text = f"Остановился, нужно решение человека: {exc}"
+        run_dir = getattr(exc, "run_dir", None)
         review = run_dir / "review.md" if run_dir else None
-        if review and review.is_file() and not review.read_text(encoding="utf-8").startswith(LEAK_MARK):
-            self.send_masked(chat_id, "review.md", review.read_bytes())
+        if exc.step != "review" or not review or not review.is_file():
+            return text
+        content = review.read_text(encoding="utf-8")
+        if content.startswith(LEAK_MARK):
+            return text
+        try:
+            self.send_masked(chat_id, "review.md", content.encode())
+        except ApiError as error:
+            print(f"sending review.md failed: {error}", flush=True)
+        questions = questions_from(content)
+        return f"{text}\n\n{questions}" if questions else text
+
+    # --- polling ---
+
+    def prepare(self) -> str:
+        """Check the token and publish the command menu; returns the bot's user name.
+
+        Raises ConfigError when Telegram rejects the token. Any other failure is left to the polling loop, which retries."""
+        name = ""
+        try:
+            name = self.api.call("getMe").get("username", "")
+            self.api.call("setMyCommands", {"commands": [{"command": c, "description": d} for c, d in COMMANDS]})
+        except ApiError as exc:
+            if exc.status in (401, 404):
+                raise ConfigError("Telegram rejected TELEGRAM_BOT_TOKEN: check it with @BotFather") from None
+            print(f"warning: {exc}", flush=True)
+        return name
 
     def run_forever(self, poll_seconds: int = 30, sleep=time.sleep) -> None:
         """Long-poll for updates until the process is stopped; an API error pauses 5 seconds, a bad update is logged and skipped."""
+        # the poll must end before the HTTP timeout, otherwise every quiet period looks like a network failure
+        timeout = max(1, min(poll_seconds, int(http_timeout()) - 5))
         offset = None
+        last_error = ""
         while True:
             try:
-                updates = self.api.call("getUpdates", {"offset": offset, "timeout": poll_seconds})
-            except ApiError:
+                updates = self.api.call(
+                    "getUpdates", {"offset": offset, "timeout": timeout, "allowed_updates": ["message", "callback_query"]}
+                )
+                last_error = ""
+            except ApiError as exc:
+                if str(exc) != last_error:  # once per problem, not every 5 seconds
+                    last_error = str(exc)
+                    print(f"Telegram is not available, trying again: {exc}", flush=True)
                 sleep(5)
                 continue
             for update in updates:
@@ -183,3 +581,27 @@ class Bot:
                     self.handle(update)
                 except Exception as exc:  # one bad message must not stop the bot
                     print(f"error handling update {update.get('update_id')}: {exc}", flush=True)
+
+
+def _keyboard(rows: list[list[tuple[str, str]]]) -> dict:
+    """An inline keyboard from rows of (label, callback data)."""
+    return {"inline_keyboard": [[{"text": label, "callback_data": data} for label, data in row] for row in rows]}
+
+
+def _summary(result: RunResult) -> str:
+    """The closing message of a finished run."""
+    text = "Готово, все шаги пройдены."
+    if result.pii.total:
+        text += f" До обращения к модели замаскировано персональных данных и секретов: {result.pii.total}."
+    if result.missing_inputs:
+        text += f" Автотестам не хватает данных: {result.missing_inputs}, список в MISSING.md."
+    return text
+
+
+def _zip_tests(folder: Path) -> bytes:
+    """The generated test files and `MISSING.md` as a zip archive."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in (*sorted(folder.rglob("*.py")), *folder.glob("MISSING.md")):
+            z.write(f, f.relative_to(folder))
+    return buf.getvalue()

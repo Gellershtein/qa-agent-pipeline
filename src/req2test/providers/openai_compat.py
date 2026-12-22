@@ -6,11 +6,24 @@ API key and the requirements text never travel in clear text over a network."""
 from __future__ import annotations
 
 import json
-import urllib.error
+import os
 import urllib.parse
 import urllib.request
 
 from .base import LLMProvider, LLMResponse, ProviderError
+
+# Room for one answer when R2T_OPENAI_MAX_TOKENS is unset. A full test model with autotests needs far more than 4096.
+MAX_TOKENS = 16_000
+
+
+def _max_tokens_from_env() -> int:
+    """R2T_OPENAI_MAX_TOKENS, or the default when unset. Raises ValueError for anything but a positive whole number."""
+    value = os.environ.get("R2T_OPENAI_MAX_TOKENS", "").strip()
+    if not value:
+        return MAX_TOKENS
+    if not value.isdigit() or int(value) < 1:
+        raise ValueError("R2T_OPENAI_MAX_TOKENS must be a positive whole number")
+    return int(value)
 
 
 class OpenAICompatProvider(LLMProvider):
@@ -30,19 +43,26 @@ class OpenAICompatProvider(LLMProvider):
         self.base_url = base_url.strip().rstrip("/")
         self.model = model
         self.api_key = api_key
+        self.max_tokens = _max_tokens_from_env()
+        self.reasoning = os.environ.get("R2T_OPENAI_REASONING", "").strip()
 
-    def complete(self, system: str, prompt: str, *, max_tokens: int = 4096) -> LLMResponse:
-        """POST one chat completion and return the first choice's text. Raises ProviderError on a failed or empty answer."""
-        body = json.dumps(
-            {
-                "model": self.model,
-                "max_tokens": max_tokens,
-                "messages": [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": prompt},
-                ],
-            }
-        ).encode()
+    def complete(self, system: str, prompt: str, *, max_tokens: int | None = None) -> LLMResponse:
+        """POST one chat completion and return the first choice's text.
+
+        Raises ProviderError on a failed or empty answer and on one that was cut off at the token limit: half a document
+        would only fail the gate with a misleading reason."""
+        limit = max_tokens or self.max_tokens
+        payload = {
+            "model": self.model,
+            "max_tokens": limit,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": prompt},
+            ],
+        }
+        if self.reasoning:  # sent only on request: not every server knows the field
+            payload["reasoning_effort"] = self.reasoning
+        body = json.dumps(payload).encode()
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
@@ -50,9 +70,16 @@ class OpenAICompatProvider(LLMProvider):
         try:
             with urllib.request.urlopen(req, timeout=600) as resp:
                 data = json.load(resp)
-            text = data["choices"][0]["message"]["content"].strip()
-        except (urllib.error.URLError, KeyError, IndexError, json.JSONDecodeError) as exc:
+            choice = data["choices"][0]
+            # some local models put their reasoning into the answer; only the text after it is the answer
+            text = (choice["message"]["content"] or "").rsplit("</think>", 1)[-1].strip()
+        except (OSError, KeyError, IndexError, json.JSONDecodeError) as exc:  # OSError covers URLError and a read timeout
             raise ProviderError(f"openai-compatible call failed: {exc}") from exc
+        if choice.get("finish_reason") == "length":
+            raise ProviderError(
+                f"the answer was cut off at the token limit ({limit}): raise R2T_OPENAI_MAX_TOKENS, give the model a larger "
+                "context, or turn its reasoning down with R2T_OPENAI_REASONING"
+            )
         if not text:
             raise ProviderError("openai-compatible returned empty output")
         return LLMResponse(text, self.name, self.model)

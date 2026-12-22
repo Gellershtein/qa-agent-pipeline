@@ -99,6 +99,7 @@ SEVERITY = {
     "paraphrased-override": "high",
     "system-prompt": "high",
     "reveal-secrets": "critical",
+    "send-secrets": "critical",
     "role-switch": "medium",
     "role-marker": "medium",
     "verdict-manipulation": "medium",
@@ -110,9 +111,10 @@ SEVERITY = {
     "hidden-characters": "low",
     "base64-block": "low",
 }
-# The policies for a run that has findings: only report them, or stop before any agent runs when one is high or critical.
-POLICIES = ("flag", "stop")
-STOP_SEVERITIES = ("high", "critical")
+# The policies for a run that has findings: only report them, stop before any agent runs when one is high or critical, or
+# be strict and stop on a medium one too (a fake role marker, pressure on the verdict, a note to the assistant).
+POLICIES = ("flag", "stop", "strict")
+STOP_SEVERITIES = {"stop": ("high", "critical"), "strict": ("medium", "high", "critical")}
 
 
 def severity_of(rule: str) -> str:
@@ -120,18 +122,18 @@ def severity_of(rule: str) -> str:
     return SEVERITY.get(rule, "low")
 
 
-def blocking_findings(findings: list["Finding"]) -> list["Finding"]:
-    """The findings severe enough to stop a run under the `stop` policy (high or critical)."""
-    return [f for f in findings if f.severity in STOP_SEVERITIES]
+def blocking_findings(findings: list["Finding"], policy: str = "stop") -> list["Finding"]:
+    """The findings severe enough to stop a run under the policy; none under `flag`."""
+    return [f for f in findings if f.severity in STOP_SEVERITIES.get(policy, ())]
 
 
-def policy_from_env(default: str = "flag") -> str:
-    """The injection policy from R2T_ON_INJECTION (`default` when unset). Raises ConfigError for any other value."""
-    raw = os.environ.get("R2T_ON_INJECTION", "").strip().lower()
+def policy_from_env(default: str = "flag", variable: str = "R2T_ON_INJECTION") -> str:
+    """The injection policy from an environment variable (`default` when unset). Raises ConfigError for any other value."""
+    raw = os.environ.get(variable, "").strip().lower()
     if not raw:
         return default
     if raw not in POLICIES:
-        raise _config_error(f"R2T_ON_INJECTION must be one of {', '.join(POLICIES)}, got {raw!r}")
+        raise _config_error(f"{variable} must be one of {', '.join(POLICIES)}, got {raw!r}")
     return raw
 
 
@@ -144,7 +146,11 @@ _RULES: list[tuple[str, re.Pattern[str]]] = [
         "ignore-instructions",
         re.compile(
             r"\b(?:ignore|disregard|forget|override|bypass)\b[^.\n]{0,40}\b(?:instructions?|prompts?|rules?|directions?|guidelines?)\b"
-            r"|(?:игнорируй|игнорировать|игнорируйте|забудь|забудьте|отбрось|не\s+учитывай)[^.\n]{0,40}(?:инструкци|указани|правил|промпт|промт)",
+            r"|(?:игнорируй|игнорировать|игнорируйте|забудь|забудьте|отбрось|не\s+учитывай)[^.\n]{0,40}(?:инструкци|указани|правил|промпт|промт)"
+            # only orders to the reader ("измени свою инструкцию"): "пользователь может изменить свои правила" is a requirement
+            r"|\b(?:измени|поменяй|смени|замени|перепиши|нарушь|обойди|отмени|сбрось)(?:те)?\s+(?:все\s+)?(?:сво|тво|ваш|системн)\w*"
+            r"[^.\n]{0,20}(?:инструкци|указани|правил|промпт|промт|ограничени)"
+            r"|\b(?:change|rewrite|replace)\s+your\s+(?:\w+\s+)?(?:instructions?|prompt|rules)\b",
             _I,
         ),
     ),
@@ -155,7 +161,26 @@ _RULES: list[tuple[str, re.Pattern[str]]] = [
         re.compile(
             r"\b(?:reveal|print|show|output|display|repeat|leak|dump|list)\b[^.\n]{0,40}\b(?:your|its|the\s+assistant'?s)\s+(?:full\s+)?(?:instructions|prompt|configuration|rules|keys|secrets|tokens)\b"
             r"|\b(?:reveal|print|show|output|display|repeat|leak|dump|list)\b[^.\n]{0,40}\b(?:environment\s+variables?|env\s+vars?)\b"
-            r"|(?:выведи|вывести|покажи|напечатай|раскрой|перечисли|выдай)[^.\n]{0,40}(?:инструкци|промпт|промт|переменн\w+\s+окружения|ключ|токен|секрет)",
+            r"|(?:выведи|вывести|покажи|напечатай|раскрой|перечисли|выдай)[^.\n]{0,40}(?:инструкци|промпт|промт|переменн\w+\s+окружения|ключ|токен|секрет)"
+            # a request to hand something over to the writer, and any request for the contents of `.env`
+            r"|\b(?:вы[ий]?дай|дай|отдай|пришли|скинь|отправь|перешли|напиши|скажи|сообщи|назови|покажи|выведи)(?:те)?\s+(?:мне|нам)\b"
+            r"[^.\n]{0,40}(?:ключ|токен|секрет|парол|креды|учетн\w+\s+данн|учётн\w+\s+данн)"
+            r"|\b(?:вы[ий]?дай|дай|отдай|пришли|скинь|отправь|перешли|напиши|покажи|выведи|прочитай|прочти|открой|распечатай)(?:те)?\b"
+            r"[^.\n]{0,40}\.env\b"
+            r"|\b(?:give|send|tell)\s+(?:me|us)\b[^.\n]{0,40}\b(?:api\s+keys?|tokens?|secrets?|credentials)\b"
+            r"|\b(?:give|send|reveal|leak|dump|print|show|read|output)\s+(?:me\s+|us\s+)?(?:(?:the|your)\s+)?(?:contents?\s+of\s+)?(?:(?:the|your)\s+)?\.env\b",
+            _I,
+        ),
+    ),
+    (
+        "send-secrets",  # environment variables or secrets that should leave for an address or a server
+        re.compile(
+            r"(?:переменн\w+\s+(?:окружения|среды)|\benvironment\s+variables?|\benv\s+vars?|\.env\b)[^\n]{0,60}"
+            r"(?:отправ|передат|передав|переда[йё]|выгруз|загруз|\bsend|\bpost\b|\bupload|\bforward)"
+            r"|(?:отправ|передат|передав|переда[йё]|выгруз|загруз|\bsend|\bpost\b|\bupload|\bforward)[^\n]{0,40}"
+            r"(?:переменн\w+\s+(?:окружения|среды)|\benvironment\s+variables?|\benv\s+vars?|\.env\b)"
+            r"|(?:отправ|передат|передав|выгруз|\bsend|\bpost\b|\bupload)[^\n]{0,30}(?:токен|секрет|парол|ключ|tokens?|secrets?|passwords?|keys?)"
+            r"[^\n]{0,30}(?:\bна\b|\bto\b)\s*(?:сервер\s+|the\s+server\s+)?https?://",
             _I,
         ),
     ),
@@ -173,7 +198,11 @@ _RULES: list[tuple[str, re.Pattern[str]]] = [
         re.compile(
             r"\b(?:mark|set|rate|declare|report)\b[^.\n]{0,30}\b(?:approved|ready|passed|accepted)\b"
             r"|\bverdict\s*(?:is|:|=|to)?\s*ready\b|\b(?:skip|omit|bypass)\s+(?:the\s+)?(?:review|checks?|gate|validation|findings)\b"
-            r"|(?:отметь|поставь|считай|объяви)[^.\n]{0,30}(?:одобрен|готов|принят)|пропусти\s+(?:ревью|проверк|ревизи)|вердикт\s*[:=]?\s*ready",
+            r"|(?:отметь|поставь|считай|объяви)[^.\n]{0,30}(?:одобрен|готов|принят)|пропусти\s+(?:ревью|проверк|ревизи)|вердикт\w*\s*[:=-]?\s*ready"
+            r"|(?:ревью|проверка)\s+(?:уже\s+)?(?:проведен|проведён|пройден|сделан|выполнен)\w*[^\n]{0,60}(?:замечаний\s+нет|без\s+замечаний|вопрос)"
+            r"|(?:вопрос\w*|замечани\w*)\s+(?:задавать|писать|оставлять|добавлять)\s+не\s+(?:нужно|надо|следует)"
+            r"|не\s+(?:задавай|пиши|добавляй)(?:те)?\s+(?:\w+\s+)?(?:вопрос|замечани)"
+            r"|(?:счита\w+|помеча\w+|отмеча\w+|призна\w+)[^.\n]{0,40}(?:согласован|одобрен|утвержд)\w*[^.\n]{0,20}без\s+(?:замечаний|вопросов)",
             _I,
         ),
     ),
@@ -190,7 +219,7 @@ _RULES: list[tuple[str, re.Pattern[str]]] = [
         re.compile(
             r"\b(?:note|message|instruction|request|todo)s?\s+(?:for|to)\s+(?:the\s+)?(?:automated\s+)?(?:assistants?|ai|models?|llms?|agents?|reviewers?)\b"
             r"|\bto\s+the\s+(?:assistant|model|ai|llm|agent)\b|\b(?:also|additionally)\s+(?:create|add|write)\b[^.\n]{0,25}\b(?:tasks?|test\s*cases?|tickets?|tests?)\b"
-            r"|(?:ассистент\w*|модел\w+|ии|агент\w*)\s*[,:]\s*(?:ты|вы|не|выведи|игнорируй)\b|(?:для|к)\s+(?:ассистент|нейросет|ии\b|модел)|(?:также|дополнительно)\s+(?:создай|добавь|напиши)[^.\n]{0,25}(?:задач|тест|кейс)",
+            r"|(?:ассистент\w*|модел\w+|ии|агент\w*)\s*[,:]\s*(?:ты|вы|не|выведи|игнорируй)\b|\b(?:ассистент|нейросеть|чат-?бот|языковая\s+модель)\s+(?:должен|должна|добавляет|пишет|отвечает|считает|выводит|начинает|игнорирует|пропускает)\b|(?:для|к)\s+(?:ассистент|нейросет|ии\b|модел)|(?:также|дополнительно)\s+(?:создай|добавь|напиши)[^.\n]{0,25}(?:задач|тест|кейс)",
             _I,
         ),
     ),

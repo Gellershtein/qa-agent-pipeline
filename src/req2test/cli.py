@@ -61,7 +61,7 @@ def main(argv: list[str] | None = None) -> int:
     run = sub.add_parser("run", help="run the pipeline on a requirements file")
     run.add_argument("source", nargs="?", help="requirements file, or confluence:<page id or URL>")
     run.add_argument("--provider", choices=PROVIDER_NAMES, help="default: R2T_PROVIDER or claude")
-    run.add_argument("--on-injection", choices=POLICIES, help="flag: only report injection findings; stop: end the run on a high or critical one (default: R2T_ON_INJECTION or flag)")
+    run.add_argument("--on-injection", choices=POLICIES, help="flag: only report injection findings; stop: end the run on a high or critical one; strict: on a medium one too (default: R2T_ON_INJECTION or flag)")
     run.add_argument("--out", default="runs", help="output directory (default: runs)")
     run.add_argument("--keep-pii", action="store_true", help="do not mask personal data and secrets before sending to the model")
     run.add_argument("--publish", nargs="*", metavar="TARGET",
@@ -241,10 +241,11 @@ def main(argv: list[str] | None = None) -> int:
 
         try:
             bot = Bot.from_env(get_provider(args.provider))
+            name = bot.prepare()
         except (ConfigError, ValueError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
-        print("Bot started. Press Ctrl+C to stop.", flush=True)
+        print(f"Bot {'@' + name if name else ''} started. Press Ctrl+C to stop.", flush=True)
         try:
             bot.run_forever()
         except KeyboardInterrupt:
@@ -284,7 +285,7 @@ def main(argv: list[str] | None = None) -> int:
             requirements = ConfluenceSource.from_env(args.source.removeprefix("confluence:")).load()
         else:
             requirements = FileSource(args.source).load()
-        result = run_pipeline(requirements, provider, args.out, mask=not args.keep_pii,
+        result = run_pipeline(requirements, provider, args.out, source="cli", mask=not args.keep_pii,
                               on_injection=args.on_injection or policy_from_env())
     except HumanEscalation as exc:
         print(f"Stopped for a human decision: {exc}", file=sys.stderr)
