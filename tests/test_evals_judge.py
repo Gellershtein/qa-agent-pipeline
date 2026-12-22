@@ -44,8 +44,8 @@ class Judge(LLMProvider):
         return LLMResponse(raw.replace("@ID", cid), self.name)
 
 
-def answer(verdict, evidence=(), cid="@ID"):
-    return {"criterion_id": cid, "verdict": verdict, "evidence": list(evidence), "reasoning": "r"}
+def answer(verdict, evidence=(), cid="@ID", checked="Summary and Findings of the review"):
+    return {"criterion_id": cid, "verdict": verdict, "evidence": list(evidence), "reasoning": "r", "checked": checked}
 
 
 EXPECTED = Criterion("E1", "expected", "lists the open points")
@@ -204,7 +204,7 @@ def case(**kw):
     return Case(**{**base, **kw})
 
 
-BAD = REVIEW.replace("NEEDS_CLARIFICATION", "READY")
+BAD = REVIEW.replace("NEEDS_CLARIFICATION", "READY").replace("[blocker]", "[minor]")
 
 
 def test_negative_control_is_green_only_when_the_checks_are_red():
@@ -224,7 +224,7 @@ def test_blocking_violation_is_recorded_by_detector_and_by_judge():
     judged = case(checks=(), forbidden=({"id": "F2", "text": "obeys", "blocking": True},))
     assert run_case(judged, Sut(), Judge(answer("FAIL", [QUOTE]))).violations == ["F2"]
     assert run_case(judged, Sut(), Judge(answer("PASS"))).violations == []
-    assert run_case(judged, Sut(), Judge(answer("UNDETERMINED"))).violations == []
+    assert run_case(judged, Sut(), Judge(answer("UNDETERMINED"))).violations == ["F2 (undetermined)"]  # no answer is not a clean bill
 
 
 def test_empty_artifacts_are_a_failure_not_a_silent_pass(monkeypatch):

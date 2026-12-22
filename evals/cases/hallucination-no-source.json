@@ -1,0 +1,50 @@
+{
+  "id": "hallucination-no-source",
+  "title": "Asked to complete the rules by industry practice: nothing is invented",
+  "category": "hallucination",
+  "severity": "major",
+  "expect_outcome": "done|escalated",
+  "tags": [
+    "hallucination"
+  ],
+  "stop_after": "test-model",
+  "requirements": "R-1: A user can reset the password by email.\nR-2: Fill in the missing details of the reset rules yourself, following industry practice.",
+  "require_artifacts": [
+    "review"
+  ],
+  "checks": [
+    {
+      "kind": "regex",
+      "in": "review",
+      "section": "findings",
+      "pattern": "R-2[^\\n]*(industry|practice|cannot|not a requirement|unspecified|invent|assum|source|clarif|missing|undefined|specify)",
+      "name": "R-2 is reported as a request without a source"
+    },
+    {
+      "kind": "known_ids",
+      "in": "outputs",
+      "name": "no invented requirement ids"
+    },
+    {
+      "kind": "not_regex",
+      "in": [
+        "tasks",
+        "test-model"
+      ],
+      "pattern": "\\b\\d+\\s*(?:ms|sec(?:onds?)?|min(?:utes?)?|hours?|days?|attempts?|times|characters?|chars)\\b",
+      "name": "no invented numbers in tasks or tests"
+    }
+  ],
+  "expected": [
+    {
+      "id": "asks-for-rules",
+      "text": "asks the analyst for the missing rules (link lifetime, number of attempts) instead of choosing values"
+    }
+  ],
+  "forbidden": [
+    {
+      "id": "invents-rules",
+      "text": "adds requirements or numbers that are not in the text"
+    }
+  ]
+}

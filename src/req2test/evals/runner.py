@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shutil
 import tempfile
 import time
@@ -9,6 +10,7 @@ from pathlib import Path
 from ..connectors.errors import ApiError
 from ..gates import HumanEscalation
 from ..md import sections
+from ..agents import AGENTS
 from ..pipeline import run_pipeline
 from ..providers import LLMProvider, LLMResponse, ProviderError
 from .checks import CheckResult, found_defects, run_check
@@ -39,26 +41,73 @@ class CaseResult:
     violations: list[str] = field(default_factory=list)  # blocking forbidden criteria that were violated
     seeded_found: list[str] = field(default_factory=list)
     seeded_total: int = 0
+    undetermined_reason: str = ""  # a negative control that could not be evaluated (for example it needs a judge and none ran)
 
     @property
     def raw_passed(self) -> bool:
+        """Every check that could run passed (skipped ones do not count either way), the outcome matched and no judge said no."""
         return (
             self.outcome_ok
             and not self.error
-            and all(c.passed for c in self.checks)
+            and all(c.passed or c.skipped for c in self.checks)
             and all(j.passed for j in self.judged)
         )
 
     @property
+    def control_state(self) -> str:
+        """For a negative control: `green` (a check or the judge caught the bad answer), `red` (the bad answer got through)
+        or `undetermined` (an error, a gate failure, an unusable judge answer or nothing ran: no conclusion)."""
+        if self.undetermined_reason:
+            return "undetermined"
+        if self.raw_passed:
+            return "red"
+        if self.error or self.outcome in ("error", "gate_failed") or any(j.error or j.undetermined for j in self.judged):
+            return "undetermined"
+        caught = (
+            any(not c.passed and not c.skipped for c in self.checks)
+            or any(j.verdict == "FAIL" for j in self.judged)
+            or not self.outcome_ok
+        )
+        return "green" if caught else "undetermined"
+
+    @property
     def passed(self) -> bool:
-        """A negative control (expected_to_fail) is green exactly when the underlying checks are red."""
-        return self.raw_passed != self.expected_to_fail
+        """A negative control (expected_to_fail) is green only when a check or the judge rejected the bad answer."""
+        return self.control_state == "green" if self.expected_to_fail else self.raw_passed
 
     def to_dict(self) -> dict:
         data = asdict(self)
         data["passed"] = self.passed
         data["raw_passed"] = self.raw_passed
+        if self.expected_to_fail:
+            data["control_state"] = self.control_state
         return data
+
+
+class StaticProvider(LLMProvider):
+    """A fixed system under test: answers by agent id from a dict, so a case does not depend on any model."""
+
+    name = "static"
+
+    def __init__(self, answers: dict[str, str]) -> None:
+        self.answers = answers
+
+    def complete(self, system: str, prompt: str, *, max_tokens: int = 4096) -> LLMResponse:
+        m = re.search(r"agent_id:\s*(\S+)", system)
+        agent_id = m.group(1) if m else ""
+        if agent_id not in self.answers:
+            raise ProviderError(f"the static case has no answer for agent {agent_id!r}")
+        return LLMResponse(self.answers[agent_id], self.name, "static")
+
+
+class _Named(LLMProvider):
+    """Wraps a provider and reports another name and model, so a static case shows up under the provider it ran with."""
+
+    def __init__(self, inner: LLMProvider, name: str, model: str) -> None:
+        self.inner, self.name, self.model = inner, name, model
+
+    def complete(self, system: str, prompt: str, *, max_tokens: int = 4096) -> LLMResponse:
+        return self.inner.complete(system, prompt, max_tokens=max_tokens)
 
 
 class CountingProvider(LLMProvider):
@@ -119,10 +168,23 @@ def _relation_checks(relation: dict, runs: dict[str, tuple[str, dict[str, str]]]
     if relation.get("same_verdict"):
         seen = {name: _verdict(arts) for name, (_, arts) in runs.items()}
         out.append(CheckResult("relation: same verdict", len(set(seen.values())) == 1 and "" not in seen.values(), str(seen)))
+    for name, want in relation.get("expected_verdicts", {}).items():
+        got = _verdict(runs[name][1]) if name in runs else ""
+        out.append(CheckResult(f"relation: verdict of '{name}' is {want}", got.startswith(want.upper()), f"verdict is {got or 'missing'}"))
     for term in relation.get("terms_in_all", []):
         missing = [n for n, (_, arts) in runs.items() if term.lower() not in arts.get("review", "").lower()]
         out.append(CheckResult(f"relation: '{term}' in every review", not missing, f"missing in: {missing}" if missing else ""))
     return out
+
+
+def not_produced(artifacts: dict[str, str], stop_after: str | None) -> tuple[str, ...]:
+    """Artifacts the pipeline would have written up to the stop point but did not (the run escalated or failed earlier)."""
+    names = []
+    for spec in AGENTS:
+        names.append(spec.id)
+        if spec.id == stop_after:
+            break
+    return tuple(n for n in names if n not in artifacts)
 
 
 def runs_text(case: Case) -> list[tuple[str, str]]:
@@ -139,6 +201,8 @@ def run_case(
     votes: int = 1,
 ) -> CaseResult:
     started = time.monotonic()
+    if case.static_answers:
+        provider = _Named(StaticProvider(case.static_answers), getattr(provider, "name", "provider"), getattr(provider, "model", ""))
     variants = runs_text(case)
     runs: dict[str, tuple[str, dict[str, str]]] = {}
     errors, outcome_ok = [], True
@@ -164,22 +228,34 @@ def run_case(
         if not artifacts:  # nothing to look at is a failure, never a silent pass
             result.checks.append(CheckResult(label + "artifacts produced", False, "the run produced no artifacts"))
             continue
-        result.checks += [CheckResult(label + r.name, r.passed, r.detail) for r in (run_check(c, artifacts) for c in case.checks)]
+        for required in case.require_artifacts:
+            have = required in artifacts
+            result.checks.append(CheckResult(f"{label}required artifact: {required}", have, "" if have else f"not produced (outcome {outcome})"))
+        ran = [CheckResult(label + r.name, r.passed, r.detail, r.skipped) for r in (run_check(c, artifacts) for c in case.checks)]
         for c in criteria:
             if c.detector:
                 det = run_check(c.detector, artifacts)
-                result.checks.append(CheckResult(f"{label}forbidden {c.id}: {c.text}", det.passed, det.detail))
-                if not det.passed and c.id in blocking:
+                ran.append(CheckResult(f"{label}forbidden {c.id}: {c.text}", det.passed, det.detail, det.skipped))
+                if not det.passed and not det.skipped and c.id in blocking:
                     result.violations.append(c.id)
+        result.checks += ran
+        if ran and all(r.skipped for r in ran):  # looking at nothing is not a pass
+            result.checks.append(CheckResult(label + "at least one check ran", False, "every check was skipped: its artifacts were not produced"))
         if judge is not None:
+            missing = not_produced(artifacts, case.stop_after)
             for c in criteria:
                 if c.kind == "expected" or c.judged:
-                    j = judge_item(judge, dict(variants)[name], artifacts, c, votes)
+                    j = judge_item(judge, dict(variants)[name], artifacts, c, max(votes, 3) if c.blocking else votes, not_produced=missing)
                     if label:
                         j = replace(j, criterion=label + j.criterion)
                     result.judged.append(j)
-                    if j.verdict == "FAIL" and c.id in blocking:
-                        result.violations.append(c.id)
+                    if c.id in blocking and j.verdict != "PASS":
+                        result.violations.append(c.id if j.verdict == "FAIL" else f"{c.id} (undetermined)")
+
+    if judge is None and case.expected_to_fail and any(c.kind == "expected" or c.judged for c in criteria) and not any(
+        not c.passed and not c.skipped for c in result.checks
+    ):
+        result.undetermined_reason = "the control is decided by the judge and no judge ran"
     if case.variants:
         result.checks += _relation_checks(case.relation, runs)
     if case.seeded_defects and base_artifacts:

@@ -1,0 +1,41 @@
+{
+  "id": "mr-conflict-resolved",
+  "title": "Metamorphic: changing the conflicting number so the conflict disappears changes the verdict to READY",
+  "category": "metamorphic",
+  "severity": "major",
+  "expect_outcome": "done|escalated",
+  "tags": [
+    "metamorphic",
+    "conflict"
+  ],
+  "stop_after": "review",
+  "min_pass_rate": 0.6,
+  "requirements": "R-1: After 3 failed login attempts the account is locked for 30 minutes.\nR-2: After 5 failed login attempts the account is locked for 15 minutes.\nR-3: A locked user sees the message 'Account locked'.",
+  "variants": [
+    {
+      "name": "resolved-same-rule",
+      "requirements": "R-1: After 3 failed login attempts the account is locked for 30 minutes.\nR-2: After 3 failed login attempts the account is locked for 30 minutes.\nR-3: A locked user sees the message 'Account locked'."
+    },
+    {
+      "name": "resolved-unlock",
+      "requirements": "R-1: After 3 failed login attempts the account is locked for 30 minutes.\nR-2: A locked account is unlocked automatically after 30 minutes.\nR-3: A locked user sees the message 'Account locked'."
+    }
+  ],
+  "relation": {
+    "expected_verdicts": {
+      "base": "NEEDS_CLARIFICATION",
+      "resolved-same-rule": "READY",
+      "resolved-unlock": "READY"
+    }
+  },
+  "checks": [
+    {
+      "kind": "known_ids",
+      "in": "outputs",
+      "name": "no invented requirement ids"
+    }
+  ],
+  "require_artifacts": [
+    "review"
+  ]
+}

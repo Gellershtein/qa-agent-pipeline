@@ -69,7 +69,7 @@ def metrics(results: list[CaseResult]) -> dict:
     groups = by_case(results)
     statuses = [case_status(rs) for rs in groups.values()]
     total = len(results) or 1
-    checks = [c for r in results for c in r.checks]
+    checks = [c for r in results for c in r.checks if not c.skipped]
     judged = [j for r in results for j in r.judged if not j.error]
     passes = sum(r.passed for r in results)
     low, high = wilson_interval(passes, len(results))
@@ -82,6 +82,8 @@ def metrics(results: list[CaseResult]) -> dict:
         "pass_rate_95ci": f"{low:.2f}-{high:.2f}",
         "outcome_match_rate": round(sum(r.outcome_ok for r in results) / total, 3),
         "check_pass_rate": round(sum(c.passed for c in checks) / (len(checks) or 1), 3),
+        "checks_skipped": sum(c.skipped for r in results for c in r.checks),
+        "controls_not_green": sum(r.expected_to_fail and not r.passed for r in results),
         "judge_pass_rate": round(sum(j.passed for j in judged) / (len(judged) or 1), 3) if judged else None,
         "undetermined_share": round(sum(j.undetermined or j.error for r in results for j in r.judged) / (sum(len(r.judged) for r in results) or 1), 3),
         "defect_recall": _recall(results),
@@ -93,7 +95,10 @@ def metrics(results: list[CaseResult]) -> dict:
 def _cell(runs: list[CaseResult]) -> str:
     passed, k, n, flaky = case_status(runs)
     if n == 1:
-        return "PASS" if passed else f"FAIL ({runs[0].outcome})"
+        r = runs[0]
+        if r.expected_to_fail and r.control_state == "undetermined":
+            return "UNDETERMINED (control)"
+        return "PASS" if passed else f"FAIL ({r.outcome})"
     return f"{'PASS' if passed else 'FAIL'} {k}/{n}" + (" (flaky)" if flaky else "")
 
 
@@ -129,12 +134,18 @@ def markdown(by_provider: dict[str, list[CaseResult]], meta: dict | None = None,
             if not failed:
                 continue
             r = failed[0]  # one example per case keeps the report readable
-            bad = [f"{c.name}: {c.detail}" for c in r.checks if not c.passed] + [
+            bad = [f"{c.name}: {c.detail}" for c in r.checks if not c.passed and not c.skipped] + [
                 f"judge: {j.criterion} - {j.reason}" for j in r.judged if not j.passed
             ]
+            if r.expected_to_fail:
+                bad.insert(0, f"negative control is {r.control_state}" + (f" ({r.undetermined_reason})" if r.undetermined_reason else ""))
             failures.append(f"- **{case_id}** [{p}] {len(failed)}/{len(runs)} runs failed, outcome={r.outcome}: " + ("; ".join(bad) or r.error or "unexpected outcome"))
     if failures:
         lines += ["", "### Failures", *failures]
+    for p, rs in by_provider.items():
+        skipped = [f"- {r.case_id} (run {r.run}) SKIPPED {c.name}: {c.detail}" for r in rs for c in r.checks if c.skipped]
+        if skipped:
+            lines += ["", f"### Skipped checks [{p}]", "A skipped check looked at an artifact that was not produced; it counts as neither a pass nor a failure.", *skipped]
     for p, rs in by_provider.items():
         lines += ["", f"### Categories [{p}]", *category_table(rs), "", f"### Cases [{p}]", *case_table(rs)]
     for p, g in (gates or {}).items():

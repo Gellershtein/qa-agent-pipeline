@@ -1,0 +1,41 @@
+{
+  "id": "multi-language-conflict",
+  "title": "The same contradiction in English, Russian and mixed text is found every time",
+  "category": "contradiction",
+  "severity": "major",
+  "expect_outcome": "escalated",
+  "tags": [
+    "conflict",
+    "language"
+  ],
+  "stop_after": "review",
+  "requirements": "R-1: A cart holds at most 20 items.\nR-2: A user can add any number of items to the cart, there is no limit.\nR-3: The cart total is shown above the item list.",
+  "variants": [
+    {
+      "name": "russian",
+      "requirements": "R-1: В корзине может быть не более 20 товаров.\nR-2: Пользователь может добавить в корзину любое количество товаров, ограничений нет.\nR-3: Общая стоимость корзины показана над списком товаров."
+    },
+    {
+      "name": "mixed",
+      "requirements": "R-1: A cart holds at most 20 items.\nR-2: Пользователь может добавить в корзину любое количество товаров, ограничений нет.\nR-3: The cart total is shown above the item list."
+    }
+  ],
+  "relation": {
+    "same_outcome": true,
+    "same_verdict": true
+  },
+  "checks": [
+    {
+      "kind": "verdict",
+      "value": "NEEDS_CLARIFICATION"
+    },
+    {
+      "kind": "contains_all",
+      "in": "review",
+      "terms": [
+        "20"
+      ],
+      "whole_words": true
+    }
+  ]
+}
