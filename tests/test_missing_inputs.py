@@ -114,7 +114,7 @@ def test_two_answers_without_the_section_escalate_and_write_no_tests(tmp_path):
 
 
 def test_the_telegram_archive_contains_missing_md(tmp_path):
-    from tests.test_telegram import FakeTelegram, make_bot
+    from test_telegram import FakeTelegram, make_bot
 
     t = FakeTelegram()
     make_bot(tmp_path, t).handle({"message": {"chat": {"id": 1}, "text": "Users can log in with email and password."}})
