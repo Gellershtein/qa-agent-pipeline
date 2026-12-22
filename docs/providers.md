@@ -46,5 +46,10 @@ R2T_OPENAI_BASE_URL=http://localhost:11434/v1 R2T_OPENAI_MODEL=<local model name
 # LM Studio: http://localhost:1234/v1      vLLM: http://localhost:8000/v1
 ```
 
+`R2T_OPENAI_MAX_TOKENS` (default 16000) limits one answer; an answer that is cut off at the limit is an error, not a short document.
+`R2T_OPENAI_REASONING` is sent as `reasoning_effort` when it is set. Leave it empty first: some reasoning models do not stop reasoning with
+`none` but write it into the answer. Such text is cut off up to `</think>`. The model needs a context that holds the requirements and all earlier answers: at least 32,000 tokens. `ollama ps` shows the
+context in use, `OLLAMA_CONTEXT_LENGTH` of the Ollama server changes it.
+
 Small local models often fail the structural gates; the run then stops with exit code 2 and the gate's complaint.
 Use `req2test eval --provider openai-compatible` to see how a given model does before trusting it.
