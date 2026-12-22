@@ -44,6 +44,7 @@ def build_prompt(project_code: str, cases: list[TestCaseItem], tools: str = DEFA
         blocks.append(
             f"[{i}] title: {c.id}: {c.title}\n    preconditions: {c.preconditions or '(none)'}\n"
             f"    steps: {steps}\n    expected result (put it on the last step): {c.expected or '(none)'}\n"
+            f"    postconditions: {c.cleanup or '(none)'}\n"
             f"    tags: {', '.join([TAG, *c.covers])}"
         )
     return (

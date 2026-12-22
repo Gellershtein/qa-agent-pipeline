@@ -28,11 +28,13 @@ _CANNED = {
         "- Preconditions: user exists and is active\n"
         "- Steps:\n  1. Open the login page\n  2. Enter valid email and password\n  3. Press Sign in\n"
         "- Expected: the dashboard opens\n"
+        "- Postconditions: sign the user out\n"
         "- Covers: R-3\n\n"
         "### TC-2: Wrong password shows an error\n"
         "- Preconditions: user exists\n"
         "- Steps:\n  1. Open the login page\n  2. Enter a wrong password\n  3. Press Sign in\n"
         "- Expected: an error message is shown and the user stays on the login page\n"
+        "- Postconditions: none\n"
         "- Covers: R-1\n\n"
         "## Coverage\nR-1: TC-2\nR-3: TC-1\n"
     ),

@@ -23,7 +23,8 @@ class TaskItem:
 
 @dataclass(frozen=True)
 class TestCaseItem:
-    """One test case: `TC-n` id, title, preconditions, ordered steps, expected result and the requirements it covers."""
+    """One test case: `TC-n` id, title, preconditions, ordered steps, expected result, the requirements it covers and
+    postconditions (what to clean up; `none` when the test leaves nothing behind)."""
 
     __test__ = False  # not a pytest class
 
@@ -33,6 +34,12 @@ class TestCaseItem:
     steps: tuple[str, ...] = ()
     expected: str = ""
     covers: tuple[str, ...] = field(default_factory=tuple)
+    postconditions: str = ""
+
+    @property
+    def cleanup(self) -> str:
+        """The postconditions to publish: empty for an explicit `none`."""
+        return "" if self.postconditions.strip().lower().rstrip(".") == "none" else self.postconditions
 
 
 # A requirement id such as `R-12`.
@@ -67,7 +74,7 @@ def parse_tasks(markdown: str) -> list[TaskItem]:
 
 
 def parse_test_cases(markdown: str) -> list[TestCaseItem]:
-    """Parse `## Test cases`: blocks `### TC-n: title` with Preconditions / Steps / Expected / Covers bullets.
+    """Parse `## Test cases`: blocks `### TC-n: title` with Preconditions / Steps / Expected / Postconditions / Covers bullets.
 
     Blocks without a `TC-n:` heading are skipped. Step numbering and bullet marks are stripped, texts are sanitised,
     and ids in Covers are de-duplicated in order. Raises ConfigError when there are more cases than the limit allows."""
@@ -81,7 +88,7 @@ def parse_test_cases(markdown: str) -> list[TestCaseItem]:
         fields: dict[str, list[str]] = {}
         current = None
         for line in rest.splitlines():
-            key = re.match(r"^\s*[-*]\s*(Preconditions|Steps|Expected|Covers)\s*:\s*(.*)$", line, re.IGNORECASE)
+            key = re.match(r"^\s*[-*]\s*(Preconditions|Steps|Expected|Postconditions|Covers)\s*:\s*(.*)$", line, re.IGNORECASE)
             if key:
                 current = key.group(1).lower()
                 fields[current] = [key.group(2)] if key.group(2).strip() else []
@@ -96,6 +103,7 @@ def parse_test_cases(markdown: str) -> list[TestCaseItem]:
                 steps=tuple(sanitize_text(step, STEP_MAX) for step in steps),
                 expected=sanitize_text(" ".join(fields.get("expected", [])), STEP_MAX),
                 covers=tuple(dict.fromkeys(_REQ.findall(" ".join(fields.get("covers", []))))),
+                postconditions=sanitize_text(" ".join(fields.get("postconditions", [])), STEP_MAX),
             )
         )
     check_item_count(len(cases), "test cases")

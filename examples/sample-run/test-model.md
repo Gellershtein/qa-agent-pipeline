@@ -9,6 +9,7 @@ Feature: login. Partitions: valid, invalid, locked.
   2. Enter valid email and password
   3. Press Sign in
 - Expected: the dashboard opens
+- Postconditions: sign the user out
 - Covers: R-3
 
 ### TC-2: Wrong password shows an error
@@ -18,6 +19,7 @@ Feature: login. Partitions: valid, invalid, locked.
   2. Enter a wrong password
   3. Press Sign in
 - Expected: an error message is shown and the user stays on the login page
+- Postconditions: none
 - Covers: R-1
 
 ## Coverage

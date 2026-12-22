@@ -55,6 +55,7 @@ class QaseManagement(TestManagement):
         payload: dict = {
             "title": f"{case.id}: {case.title}",
             "preconditions": case.preconditions,
+            "postconditions": case.cleanup,
             "steps": steps,
             "tags": [TAG, *case.covers],
         }
