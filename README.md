@@ -99,6 +99,7 @@ stopped for a person, whose review has an open `[blocker]`, or whose files diffe
 | Path | Purpose |
 |---|---|
 | `src/req2test/providers/` | `LLMProvider` interface and backends |
+| `src/req2test/export.py` | `req2test export`: the agents and skills as Claude Code subagents and skills ([docs/runtimes.md](docs/runtimes.md)) |
 | `src/req2test/agents.py`, `agent_defs/`, `skills/` | the output contract of each agent, its role file and its skill (tasks, algorithm, limits) |
 | `src/req2test/gates.py`, `pipeline.py` | quality gates, escalation, orchestration |
 | `src/req2test/pii.py` | masking of personal data and secrets |
