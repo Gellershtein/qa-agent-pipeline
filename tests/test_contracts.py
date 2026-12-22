@@ -82,3 +82,11 @@ def test_autotests_review_issue_may_cover_several_cases():
     for ids in ("TC-1, TC-2", "TC-2\u2026TC-10", "TC-2..TC-10", "TC-1, TC-3, TC-5"):
         text = base.replace("## Issues", f"## Issues\n- [high] {ids}: the steps are commented out -> restore them")
         assert not [i for i in issues("autotests-review", text) if "Issues" in i], ids
+
+
+def test_finding_may_name_a_range_of_requirements():
+    base = canned("review")
+    for ref in ("R-1 to R-7", "R-1..R-7", "R-1\u2026R-7", "R-1, R-3"):
+        text = base.replace("(R-1)", f"({ref})")
+        assert not [i for i in issues("review", text) if "Findings" in i], ref
+    assert any("Findings" in i for i in issues("review", base.replace("(R-1)", "(everything)")))
