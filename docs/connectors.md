@@ -78,7 +78,7 @@ req2test publish runs/<timestamp> --apply --again               # repeat a targe
 ### Cleaning up after a run
 
 ```bash
-req2test evidence --sign-in                            # once: sign in to Jira and Qase in a browser window, then close it
+req2test evidence --sign-in                            # once: sign in to Jira and Qase in a Chrome window, then quit it
 req2test evidence runs/<timestamp>                     # a screenshot of every created item, into runs/<timestamp>/evidence
 req2test cleanup runs/<timestamp>                      # list what this run created, delete nothing
 req2test cleanup runs/<timestamp> --apply              # delete it from Jira and Qase; cannot be undone
@@ -91,8 +91,9 @@ before the first deletion. Both services are cleaned through their REST APIs, so
 run was published by an agent. An issue without the `req2test` label, or a case without that tag, is not deleted. The empty Qase suite of the
 run stays.
 
+After the first sign-in `publish --apply` and `run --publish --apply` take the screenshots by themselves; a failure there is a warning, the items stay published.
 `cleanup --apply` deletes nothing until every item has an intact screenshot; `--without-evidence` skips this check. Screenshots need
-`pip install '.[browser]'` and Chrome, or `playwright install chromium`. The command opens only the pages of the items in the receipt and never clicks or
+`pip install '.[browser]'` and Google Chrome. The command opens only the pages of the items in the receipt and never clicks or
 types. The signed-in session is kept in a browser profile outside the project (`R2T_BROWSER_PROFILE`, default `~/.req2test/browser`): whoever can read
 that folder can open the account, so delete it when it is no longer needed. The pictures show names and avatars of the project members; they stay in the run
 folder, which git ignores.

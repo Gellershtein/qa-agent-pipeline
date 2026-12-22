@@ -12,6 +12,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
+import subprocess
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -38,6 +40,11 @@ def profile_dir() -> Path:
     return Path(os.environ.get("R2T_BROWSER_PROFILE", "").strip() or Path.home() / ".req2test" / "browser").expanduser()
 
 
+def signed_in() -> bool:
+    """True when the sign-in window was used on this computer before; whether the session is still valid shows only on the page."""
+    return (profile_dir() / "Default").is_dir()
+
+
 def item_url(target: str, key: str) -> str:
     """Address of the page of one published item."""
     if target == "jira":
@@ -46,46 +53,62 @@ def item_url(target: str, key: str) -> str:
     return f"{require_https(base, 'QASE_APP_URL').rstrip('/')}/case/{key}"
 
 
+def _prepare_profile() -> Path:
+    """Create the profile folder; only its owner may read it, because the session in it opens the account without a password."""
+    profile = profile_dir()
+    profile.mkdir(parents=True, exist_ok=True)
+    profile.chmod(0o700)
+    return profile
+
+
 @contextmanager
-def _browser(headless: bool) -> Iterator:
-    """A browser with the saved profile. Chrome when it is installed, otherwise the Chromium of Playwright."""
+def _browser() -> Iterator:
+    """The installed Chrome without a window, with the saved profile."""
     try:
         from playwright.sync_api import Error, sync_playwright
     except ImportError:
-        raise ConfigError("screenshots need Playwright: pip install '.[browser]' and `playwright install chromium`") from None
-    profile = profile_dir()
-    profile.mkdir(parents=True, exist_ok=True)
-    profile.chmod(0o700)  # the session in it opens the account without a password
+        raise ConfigError("screenshots need Playwright: pip install '.[browser]'") from None
+    profile = _prepare_profile()
     with sync_playwright() as pw:
-        options = {"headless": headless, "viewport": {"width": 1440, "height": 1000}, "accept_downloads": False}
         try:
-            context = pw.chromium.launch_persistent_context(str(profile), channel="chrome", **options)
-        except Error:
-            try:
-                context = pw.chromium.launch_persistent_context(str(profile), **options)
-            except Error as exc:
-                raise ConfigError(f"the browser did not start: {str(exc).splitlines()[0]}") from None
+            context = pw.chromium.launch_persistent_context(
+                str(profile), channel="chrome", headless=True, viewport={"width": 1440, "height": 1000}, accept_downloads=False,
+                ignore_default_args=["--use-mock-keychain", "--password-store=basic"],  # read the session Chrome saved at the sign-in
+            )
+        except Error as exc:
+            raise ConfigError(f"Chrome did not start (is the sign-in window still open?): {str(exc).splitlines()[0]}") from None
         try:
             yield context
         finally:
             context.close()
 
 
-def sign_in(targets: tuple[str, ...]) -> None:
-    """Open the services in a visible browser window and wait until the person has signed in and closed it."""
+def _chrome() -> str:
+    """Path of the installed Chrome."""
+    mac = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    found = next((p for name in ("google-chrome", "google-chrome-stable", "chrome") if (p := shutil.which(name))), None)
+    if not found and Path(mac).is_file():
+        found = mac
+    if not found:
+        raise ConfigError("Google Chrome was not found: it is needed for the sign-in")
+    return found
+
+
+def sign_in(targets: tuple[str, ...], run: Callable = subprocess.run) -> None:
+    """Open the services in an ordinary Chrome window with the separate profile and wait until the person quits it.
+
+    Nothing controls this window: identity providers refuse a sign-in in an automated browser, and a person should not type
+    a password into one either."""
     pages = {"jira": item_url("jira", "").removesuffix("/browse/"), "qase": item_url("qase", "").removesuffix("/case/")}
-    with _browser(headless=False) as context:
-        for n, target in enumerate(targets):
-            page = context.pages[0] if n == 0 and context.pages else context.new_page()
-            page.goto(pages[target], wait_until="domcontentloaded")
-        while context.pages:
-            context.pages[0].wait_for_event("close", timeout=0)
+    profile = _prepare_profile()
+    run([_chrome(), f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", *(pages[t] for t in targets)],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 
 @contextmanager
 def browser_shots() -> Iterator[Shot]:
     """The real `Shot`: a browser without a window that uses the saved session."""
-    with _browser(headless=True) as context:
+    with _browser() as context:
         from playwright.sync_api import Error
 
         page = context.new_page()

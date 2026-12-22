@@ -104,3 +104,41 @@ def test_the_service_address_must_be_https(monkeypatch):
 
 def test_the_command_needs_a_run_or_a_sign_in(capsys):
     assert main(["evidence"]) == 1 and "--sign-in" in capsys.readouterr().err
+
+
+def test_the_sign_in_window_is_an_ordinary_chrome_with_a_private_profile(tmp_path, monkeypatch):
+    monkeypatch.setenv("R2T_BROWSER_PROFILE", str(tmp_path / "profile"))
+    monkeypatch.setattr(evidence, "_chrome", lambda: "chrome")
+    commands = []
+    evidence.sign_in(("jira", "qase"), run=lambda command, **k: commands.append(command))
+    assert commands[0][0] == "chrome" and commands[0][-2:] == ["https://x.atlassian.net", "https://app.qase.io"]
+    assert not any("remote-debugging" in part or "automation" in part for part in commands[0])
+    assert (tmp_path / "profile").stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.parametrize("signed, says", [(True, "Screenshots: 3"), (False, "sign in once")])
+def test_publishing_takes_the_screenshots_by_itself_after_the_first_sign_in(run, monkeypatch, capsys, signed, says):
+    from req2test import cli
+
+    monkeypatch.setenv("R2T_BROWSER_PROFILE", str(run / "profile"))
+    if signed:
+        (run / "profile" / "Default").mkdir(parents=True)
+    monkeypatch.setattr(evidence.capture, "__defaults__", (evidence.TARGETS, Camera()))
+    cli._capture_published(run, ("jira", "qase"), applied=True)
+    assert says in capsys.readouterr().out and (run / "evidence").exists() is signed
+
+
+def test_a_failed_screenshot_does_not_fail_the_publish(run, monkeypatch, capsys):
+    from req2test import cli
+
+    monkeypatch.setattr(evidence, "signed_in", lambda: True)
+    monkeypatch.setattr(evidence.capture, "__defaults__", (evidence.TARGETS, Camera(fail_on="PROJ-2")))
+    cli._capture_published(run, ("jira",), applied=True)
+    assert "published, but the screenshots are not complete" in capsys.readouterr().err
+
+
+def test_a_dry_run_takes_no_screenshots(run, capsys):
+    from req2test import cli
+
+    cli._capture_published(run, ("jira",), applied=False)
+    assert capsys.readouterr().out == "" and not (run / "evidence").exists()

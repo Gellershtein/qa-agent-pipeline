@@ -125,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
     evi = sub.add_parser("evidence", help="save screenshots of the Jira issues and Qase cases that a run published")
     evi.add_argument("run_dir", nargs="?", help="a runs/<timestamp> folder with published.json")
     evi.add_argument("--of", dest="targets", nargs="+", choices=TARGETS, default=list(TARGETS))
-    evi.add_argument("--sign-in", action="store_true", help="open a browser window to sign in once; close it when you are done")
+    evi.add_argument("--sign-in", action="store_true", help="open a Chrome window to sign in once; quit it when you are done")
 
     sub.add_parser("doctor", help="check the setup (python, models, connectors) and say what to do next; sends nothing")
     sub.add_parser("init", help="create a local .env from .env.example (never overwrites)")
@@ -266,6 +266,7 @@ def main(argv: list[str] | None = None) -> int:
         except _ERRORS as exc:
             return _publish_failed(exc)
         _print_published(done, args.apply)
+        _capture_published(args.run_dir, tuple(done), args.apply)
         return 0
 
     if args.cmd == "evidence":
@@ -276,7 +277,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         try:
             if args.sign_in:
-                print("Sign in in the browser window and close it. The session stays in the browser profile on this computer.", flush=True)
+                print("Sign in in the Chrome window, then quit it (Cmd+Q on a Mac). The session stays in a separate profile on this computer.", flush=True)
                 sign_in(tuple(args.targets))
             taken = capture(args.run_dir, tuple(args.targets)) if args.run_dir else {}
         except _ERRORS as exc:
@@ -332,6 +333,7 @@ def main(argv: list[str] | None = None) -> int:
         except _ERRORS as exc:
             return _publish_failed(exc)
         _print_published(done, args.apply)
+        _capture_published(result.run_dir, tuple(done), args.apply)
     return 0
 
 
@@ -350,6 +352,23 @@ def _resolve_run_args(args: argparse.Namespace) -> None:
     if args.source is None:
         raise ValueError("the following arguments are required: source")
     args.publish = None if targets is None else tuple(dict.fromkeys(targets))
+
+
+def _capture_published(run_dir: str | Path, targets: tuple[str, ...], applied: bool) -> None:
+    """Take the screenshots right after publishing when a person has signed in before; never turns a finished publish into a failure."""
+    from .evidence import FOLDER, capture, signed_in
+
+    if not applied or not targets:
+        return
+    if not signed_in():
+        print("No screenshots yet: sign in once with `req2test evidence --sign-in`, later publishes take them automatically.")
+        return
+    try:
+        taken = capture(run_dir, targets)
+    except _ERRORS as exc:
+        print(f"warning: published, but the screenshots are not complete: {exc}", file=sys.stderr)
+        return
+    print(f"Screenshots: {sum(map(len, taken.values()))}, saved in {Path(run_dir) / FOLDER}")
 
 
 def _print_published(done: dict[str, list[str]], applied: bool) -> None:
