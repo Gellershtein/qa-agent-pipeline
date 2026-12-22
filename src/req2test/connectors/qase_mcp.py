@@ -46,7 +46,8 @@ def build_prompt(project_code: str, cases: list[TestCaseItem], tools: str = DEFA
             f"[{i}] title: {c.id}: {c.title}\n    preconditions: {c.preconditions or '(none)'}\n"
             f"    steps: {steps}\n    expected result (put it on the last step): {c.expected or '(none)'}\n"
             f"    postconditions: {c.cleanup or '(none)'}\n"
-            f"    tags: {', '.join([TAG, *c.covers])}"
+            f"    priority: {c.priority or 'medium'}\n    type: {c.type or 'functional'}\n"
+            f"    tags: {', '.join([TAG, *c.covers, *c.labels])}"
         )
     first = (
         f"First create one suite named exactly `{suite}` in the root of the project and put every case into it (its id is the suite_id "

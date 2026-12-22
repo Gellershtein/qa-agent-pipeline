@@ -17,6 +17,9 @@ from .parse import TestCaseItem, parse_test_cases
 
 # Tag put on every created case.
 TAG = "req2test"
+# The numbers of the Qase system fields `priority` and `type`, as `GET /v1/system_field` lists them.
+PRIORITIES = {"high": 1, "medium": 2, "low": 3}
+TYPES = {"functional": 8, "security": 4, "usability": 5, "performance": 6}
 
 
 class QaseManagement(TestManagement):
@@ -47,7 +50,8 @@ class QaseManagement(TestManagement):
 
     @staticmethod
     def payload_for(case: TestCaseItem) -> dict:
-        """Build the Qase create-case body: numbered steps, the expected result on the last step, tags.
+        """Build the Qase create-case body: numbered steps, the expected result on the last step, priority, type
+        and tags (the requirements, the test level and the design technique).
 
         A case without steps carries its expected result in the description instead.
         """
@@ -59,8 +63,12 @@ class QaseManagement(TestManagement):
             "preconditions": case.preconditions,
             "postconditions": case.cleanup,
             "steps": steps,
-            "tags": [TAG, *case.covers],
+            "tags": [TAG, *case.covers, *case.labels],
         }
+        if case.priority in PRIORITIES:
+            payload["priority"] = PRIORITIES[case.priority]
+        if case.type in TYPES:
+            payload["type"] = TYPES[case.type]
         if not steps and case.expected:
             payload["description"] = f"Expected: {case.expected}"
         return payload

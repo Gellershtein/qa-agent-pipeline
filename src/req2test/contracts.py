@@ -119,10 +119,10 @@ def validate_tasks(output: str) -> list[str]:
 
 
 def validate_test_model(output: str) -> list[str]:
-    """Test-model contract: unique TC ids, non-empty Steps / Expected / Postconditions / Covers per case, and a Coverage section that
-    agrees with the cases in both directions (R-n -> TC-n and TC-n -> R-n)."""
+    """Test-model contract: unique TC ids, non-empty Steps / Expected / Postconditions / Covers per case, an allowed
+    Priority / Level / Type / Technique, and a Coverage section that agrees with the cases in both directions (R-n -> TC-n and TC-n -> R-n)."""
     from .connectors.errors import ConfigError
-    from .connectors.parse import parse_test_cases
+    from .connectors.parse import CLASSIFICATION, parse_test_cases
 
     sec = sections(output)
     issues: list[str] = []
@@ -137,6 +137,9 @@ def validate_test_model(output: str) -> list[str]:
         for name, ok in (("Steps", bool(c.steps)), ("Expected", bool(c.expected)), ("Postconditions", bool(c.postconditions)), ("Covers", bool(c.covers))):
             if not ok:
                 issues.append(f"{c.id}: missing or empty '{name}' (Covers needs R-n ids, Postconditions the cleanup or `none`)")
+        for name, allowed in CLASSIFICATION.items():
+            if getattr(c, name) not in allowed:
+                issues.append(f"{c.id}: '{name.capitalize()}' must be one of: {', '.join(allowed)}")
     coverage: dict[str, set[str]] = {}
     uncovered: set[str] = set()
     for ln in _lines(sec.get("coverage", "")):

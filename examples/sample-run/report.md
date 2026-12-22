@@ -21,6 +21,9 @@ Counted by the program from the artifacts.
 | Open questions | 1 |
 | Tasks | 2 |
 | Test cases | 2 |
+| Test cases by priority | high 1, medium 1 |
+| Test cases by level | system 1, acceptance 1 |
+| Test cases by technique | equivalence partitioning 1, use case 1 |
 | Requirements covered | 2 of 2 |
 | Uncovered requirements | none |
 | Test files | 2 |

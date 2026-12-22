@@ -93,7 +93,7 @@ def test_finding_may_name_a_range_of_requirements():
 
 
 def test_coverage_accepts_a_note_line_but_not_other_prose():
-    base = ("## Test model\nx\n\n## Test cases\n### TC-1: a\n- Preconditions: p\n- Steps:\n  1. s\n- Expected: e\n- Postconditions: none\n- Covers: R-1\n\n"
+    base = ("## Test model\nx\n\n## Test cases\n### TC-1: a\n- Priority: high\n- Level: system\n- Type: functional\n- Technique: equivalence partitioning\n- Preconditions: p\n- Steps:\n  1. s\n- Expected: e\n- Postconditions: none\n- Covers: R-1\n\n"
             "## Coverage\nR-1: TC-1\n")
     assert not issues("test-model", base)
     assert not issues("test-model", base + "\nNote: the fractional part of R-1 is an open question.\n")
