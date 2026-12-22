@@ -32,6 +32,7 @@ from .injection import (
     scan,
     scan_notes,
 )
+from .intake import is_requirements
 from .pii import PiiReport, mask_pii
 from .providers import LLMProvider, ProviderError
 
@@ -56,6 +57,10 @@ def file_sha256(path: Path) -> str:
 
 class InjectionStop(HumanEscalation):
     """The `stop` injection policy ended the run before any agent was called."""
+
+
+class NotRequirements(HumanEscalation):
+    """The intake check refused the text: it does not describe the behaviour of a software product."""
 
 
 class PromptLeak(HumanEscalation):
@@ -163,6 +168,7 @@ def run_pipeline(
     on_injection: str = "flag",
     control: RunControl | None = None,
     source: str = "",
+    intake: bool = False,
 ) -> RunResult:
     """requirements -> review -> ... -> report. Each step passes a gate first.
 
@@ -171,7 +177,8 @@ def run_pipeline(
     `on_injection` is `flag` (findings are only reported) or `stop` (a high or critical finding ends the run with
     status `stopped` before any agent is called; raises `InjectionStop`).
     `control` lets a front end follow the steps, repeat one or cancel the run, see `RunControl`.
-    `source` says where the run was started (`cli`, `telegram`): it ends the folder name and is stored in `run.json`."""
+    `source` says where the run was started (`cli`, `telegram`): it ends the folder name and is stored in `run.json`.
+    `intake` first asks the model whether the text is requirements at all and raises `NotRequirements` when it is not."""
     if source and not re.fullmatch(r"[a-z]+", source):
         raise ValueError(f"source must be lower-case letters, got {source!r}")
     control = control or RunControl()
@@ -208,6 +215,8 @@ def run_pipeline(
     context = f"{scan_notes(findings)}# Requirements\n\n{requirements}"
     outputs: dict[str, str] = {}
     try:  # HumanEscalation is an expected stop; anything else is recorded as status=error and re-raised
+        if intake and not is_requirements(provider, requirements):
+            raise NotRequirements("intake", "the text is not a description of a software product")
         for spec in AGENTS:
             if spec.id == "report":
                 context += f"\n\n# Numbers of the run (counted by the program)\n\n{counts_table(outputs)}"
@@ -233,6 +242,8 @@ def run_pipeline(
             if spec.id == stop_after:
                 break
     except HumanEscalation as exc:
+        if isinstance(exc, NotRequirements):
+            _write_meta(run_dir, provider, status="stopped", reason=f"[intake] {exc.reason}", extra=meta_extra)
         if isinstance(exc, RunCancelled):
             _write_meta(run_dir, provider, status="cancelled", reason=exc.reason, extra=meta_extra)
         exc.run_dir = run_dir  # lets a front end find the partial artifacts of a stopped run

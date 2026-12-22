@@ -27,7 +27,7 @@ from .gates import HumanEscalation
 from .injection import LEAK_MARK, policy_from_env
 from .md import sections
 from .pii import mask_pii
-from .pipeline import RunCancelled, RunControl, RunResult, run_pipeline
+from .pipeline import InjectionStop, NotRequirements, RunCancelled, RunControl, RunResult, run_pipeline
 from .providers import LLMProvider, ProviderError
 from .telegram_api import TelegramApi
 
@@ -58,6 +58,10 @@ HELP = (
     "/example - пример требований\n/status - как идёт прогон\n/cancel - отменить прогон"
 )
 SEND_GUIDE = "Пришлите требования текстом (от 20 символов) или файлом .md / .txt до 200 КБ."
+REFUSAL = (
+    "Не принято. Я работаю только с требованиями к программам: сайту, приложению, API. "
+    "Просьбы, вопросы, инструкции и команды не выполняю.\n\nПример подходящего текста: /example"
+)
 EXAMPLE = """# Item quantity in an order
 
 R-1. The quantity of one item in an order is a whole number from 1 to 20, both bounds included.
@@ -421,6 +425,10 @@ class Bot:
             self._offer_example(chat_id)
         elif action == "fix":
             self.say(chat_id, "Ответьте на вопросы в тексте требований и пришлите исправленный документ целиком: сообщением или файлом.")
+            self._drop_buttons(chat_id, message.get("message_id"))
+        elif action == "stop":  # the run has already ended at the blocker; this closes the question in the chat
+            self.say(chat_id, "Прогон остановлен, дальше ничего не запускается. Новые требования можно прислать в любой момент.")
+            self._drop_buttons(chat_id, message.get("message_id"))
         else:
             session = self.sessions.get(chat_id)
             if not session or session.id != session_id:
@@ -487,18 +495,21 @@ class Bot:
     def _work(self, session: Session) -> None:
         """Body of the run's thread: run the pipeline and tell the chat how it ended. Never raises."""
         text, buttons = "", None
+        self._say_quietly(session.chat_id, "Проверяю, что это требования к программе...")
         try:
             result = run_pipeline(
                 session.requirements, self.provider, self.out_dir,
                 on_injection=policy_from_env(BOT_DEFAULT_POLICY), control=ChatControl(self, session),
-                source="telegram",
+                source="telegram", intake=True,
             )
             text = _summary(result)
         except RunCancelled:
             text = "Прогон отменён. Готовые шаги сохранены."
+        except (NotRequirements, InjectionStop):  # no details: they would only help to rephrase an attack
+            text = REFUSAL
         except HumanEscalation as exc:
             text = self._explain_stop(session.chat_id, exc)
-            buttons = [[("✏️ Прислать исправленные требования", "fix")]]
+            buttons = [[("✏️ Прислать исправленные требования", "fix")], [("⏹ Остановить прогон", "stop")]]
         except (ProviderError, ApiError, OSError, ValueError) as exc:
             text = f"Прогон не удался: {redact(str(exc))}"
         except Exception as exc:  # the chat must learn that the run is over; the details stay on the owner's screen

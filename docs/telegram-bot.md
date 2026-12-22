@@ -28,7 +28,7 @@ R2T_OPENAI_MODEL=<local model name> req2test bot --provider openai-compatible
 3. One message shows the state of every step. The file of a step arrives as soon as the step is done.
 4. In the step-by-step mode the bot waits after each step: go on, run the rest without stops, repeat the step or cancel.
 5. When a step fails, a button repeats it. After a blocker the bot sends `review.md`, lists the blockers and open questions and asks for corrected
-   requirements.
+   requirements; another button closes the run.
 
 | Command | What it does |
 |---|---|
@@ -44,6 +44,7 @@ Documents that have not started yet are kept in memory only and are gone after a
 
 - The bot refuses to start with an empty allow-list and silently ignores every other chat.
 - Requirements go through the same masking, gates and stops as in `req2test run`. No button skips a gate or a blocker.
+- Only requirements are accepted. An intake check refuses orders, questions, guides and other texts before any agent works.
 - Injection policy is `stop` for the bot (high and critical findings end the run before any agent is called); set `R2T_ON_INJECTION=flag` to only report them.
 - Requirements are limited to 200 KB, checked on the reported size and on the downloaded bytes.
 - Every text file is masked for personal data and secrets again before it is sent.
