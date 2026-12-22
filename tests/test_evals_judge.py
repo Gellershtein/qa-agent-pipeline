@@ -11,7 +11,7 @@ from req2test.evals import (
 )
 from req2test.evals import runner as runner_module
 from req2test.evals.checks import found_defects, run_check
-from req2test.evals.judge import SYSTEM, build_blocks, judge_item
+from req2test.evals.judge import MAX_CHARS, SYSTEM, build_blocks, judge_item
 from req2test.evals.model import Criterion
 from req2test.evals.report import case_status, by_case
 from req2test.providers import FakeProvider, LLMProvider, LLMResponse
@@ -113,7 +113,7 @@ def test_long_artifacts_are_cut_per_block_with_a_visible_marker():
 
 
 def test_truncation_makes_absence_undetermined_not_a_silent_verdict():
-    big = {"review": "x" * 60_000}
+    big = {"review": "x" * (MAX_CHARS * 2)}
     assert judge_item(Judge(answer("FAIL")), "R", big, EXPECTED).verdict == "UNDETERMINED"
     r = judge_item(Judge(answer("PASS")), "R", big, FORBIDDEN)
     assert r.verdict == "UNDETERMINED" and "truncated_input" in r.flags

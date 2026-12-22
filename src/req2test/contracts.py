@@ -28,6 +28,8 @@ _QUESTION = re.compile(r"^\s*[-*]\s*Q-\d+\s*:\s*\S")
 _TASK = re.compile(r"^\s*\d+\.\s+\S.*\b[FQ]-\d+\b")
 # `R-1: TC-1, TC-2` or `R-1: UNCOVERED`
 _COVERAGE = re.compile(r"^\s*[-*]?\s*(R-\d+)\s*:\s*(UNCOVERED|TC-\d+(?:\s*,\s*TC-\d+)*)\s*\.?\s*$")
+# `Note: ...` under the coverage map: a remark for the reader, not a coverage line
+_COVERAGE_NOTE = re.compile(r"(?i)^\s*[-*>]?\s*[*_]{0,2}notes?\b[*_]{0,2}\s*:")
 # `- [high|medium|low] TC-1: problem -> change`; one reviewer remark may cover several cases: `TC-1, TC-2:` or `TC-2..TC-10:`
 _ISSUE = re.compile(
     r"^\s*[-*]\s*\[(?:high|medium|low)\]\s*TC-\d+(?:\s*(?:,|\u2026|\.\.\.?|\u2013|-)\s*(?:TC-)?\d+)*\s*:\s*\S"
@@ -131,6 +133,8 @@ def validate_test_model(output: str) -> list[str]:
     coverage: dict[str, set[str]] = {}
     uncovered: set[str] = set()
     for ln in _lines(sec.get("coverage", "")):
+        if _COVERAGE_NOTE.match(ln):
+            continue
         m = _COVERAGE.match(ln)
         if not m:
             issues.append(f"Coverage: use `R-1: TC-1, TC-2` or `R-1: UNCOVERED` per line: {ln.strip()[:60]}")

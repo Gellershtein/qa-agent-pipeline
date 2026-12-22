@@ -41,6 +41,7 @@ Every case needs Steps, Expected and Covers. Test case ids are unique.
 ## Coverage
 One line per requirement, in exactly this shape: `R-1: TC-1, TC-2`, or `R-3: UNCOVERED` when no test case covers it.
 Every requirement of the input has a line, and every R-n in a `Covers` list appears here with that test case. Write each R-n once, list only test cases that exist and that have the R-n in their `Covers`.
+A remark goes on one line that starts with `Note:`.
 
 ## Limits
 Do not invent requirements. Do not skip an uncovered requirement silently. Expected results are observable, never "works correctly".
