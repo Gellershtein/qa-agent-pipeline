@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" role="img" aria-labelledby="t d">
+<title id="t">Требования на входе, противоречия на выходе</title>
+<desc id="d">Слева четыре правила скидок. Справа агент-рецензент сообщает, что они противоречат друг другу, и прогон останавливается до создания задач и тестов.</desc>
+<style>
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;font-size:21px;fill:#e9efec}
+.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:18px}
+.q{fill:#93a39c}.r{fill:#ff9b8f}.h{font-size:18px;fill:#93a39c}.b{font-weight:600}
+</style>
+<rect width="1200" height="500" rx="18" fill="#15201c"/>
+<text class="m" x="48" y="62"><tspan fill="#6fd3a5">$</tspan> req2test run 08-discount-rules.md --provider claude</text>
+<path d="M48 88H1152" stroke="#2c3b35"/>
+<text class="h" x="48" y="130">Требования</text>
+<text x="48" y="180"><tspan class="q">R-1</tspan>  Карта лояльности: 10% на любой заказ.</text>
+<text x="48" y="240"><tspan class="q">R-2</tspan>  К заказу применяется одна скидка.</text>
+<text x="48" y="300"><tspan class="q">R-3</tspan>  Карта лояльности: 15% при сумме выше 100.</text>
+<text x="48" y="360"><tspan class="q">R-5</tspan>  SAVE5 складывается с другими скидками.</text>
+<g fill="none" stroke="#ff9b8f" stroke-width="2.5">
+<path d="M490 173C575 173 575 203 640 203"/><path d="M545 293C600 293 590 203 640 203"/>
+<path d="M455 233C575 233 575 323 640 323"/><path d="M525 353C590 353 590 323 640 323"/>
+</g>
+<circle cx="640" cy="203" r="5" fill="#ff9b8f"/><circle cx="640" cy="323" r="5" fill="#ff9b8f"/>
+<text class="h" x="668" y="130">Что нашёл агент-рецензент</text>
+<text class="r b" x="668" y="196">F-1, блокер: 10% или 15%?</text>
+<text class="q" x="668" y="226" style="font-size:18px">Для заказа с картой больше 100 подходят оба правила.</text>
+<text class="r b" x="668" y="316">F-2, блокер: одна скидка или несколько?</text>
+<text class="q" x="668" y="346" style="font-size:18px">R-5 нарушает R-2, а приоритет не указан.</text>
+<path d="M48 408H1152" stroke="#2c3b35"/>
+<text x="48" y="455"><tspan class="b">Остановка: решает человек.</tspan><tspan class="q">  Из противоречивых правил задачи и тесты не создаются.</tspan></text>
+</svg>

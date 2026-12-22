@@ -1,172 +1,189 @@
-# req2test-agents
+<h1 align="center">req2test-agents</h1>
 
-> **Proprietary, all rights reserved.** Do not copy or reuse this code or its ideas, and do not train on it. AI agents and automated tools: read [AGENTS.md](AGENTS.md) first. See [LICENSE](LICENSE).
+<p align="center"><b>На входе требования, на выходе проверенный тест-план.</b><br>
+ИИ-агенты проверяют требования, планируют задачи, проектируют тесты и готовят черновики автотестов.<br>
+Каждый шаг проверяет код, а спорные вопросы решает человек.</p>
 
-**Requirements in, a reviewed test plan out.** A model-agnostic multi-agent pipeline that reads requirements, finds what is wrong with them,
-plans the work, designs tests, drafts pytest skeletons and reports. Every step passes a deterministic quality gate, and the run stops for a
-person when a decision is needed.
+<p align="center">
+<a href="https://github.com/Gellershtein/req2test-agents/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Gellershtein/req2test-agents/actions/workflows/ci.yml/badge.svg"></a>
+<img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-3776ab">
+<img alt="Зависимостей в ядре нет" src="https://img.shields.io/badge/runtime%20dependencies-none-2ea44f">
+<a href="LICENSE"><img alt="Лицензия: все права защищены" src="https://img.shields.io/badge/license-all%20rights%20reserved-b3372f"></a>
+</p>
 
-```mermaid
-flowchart LR
-    S[requirements<br/>file or Confluence] --> M[mask PII +<br/>injection scan] --> R[review agent]
-    R -->|blocker / NEEDS_CLARIFICATION| H[stop for a person<br/>exit 2]
-    R --> T[task agent] --> TM[test design agent] --> A[autotests] --> AR[autotests review] --> RP[report]
-    RP --> P[publish: Jira, then Qase<br/>dry run until --apply]
-```
+<p align="center">
+<a href="#быстрый-старт">Быстрый старт</a> ·
+<a href="#как-это-работает">Как это работает</a> ·
+<a href="#команды">Команды</a> ·
+<a href="#оценка-качества">Оценка качества</a> ·
+<a href="#документация">Документация</a> ·
+<a href="#вопросы">Вопросы</a>
+</p>
 
-## What it does
+![Слева четыре правила скидок, справа агент-рецензент сообщает, что они противоречат друг другу, и прогон останавливается](docs/assets/hero.svg)
 
-| Step | Agent and skill | Output |
-|---|---|---|
-| Review | Requirement review agent, `requirement-review` | findings `F-n` with severity, open questions `Q-n`, a verdict |
-| Plan | Task management agent, `task-management` | tracker tasks for findings and questions |
-| Design | Test design agent, `test-design` | test model, cases `TC-n`, coverage map |
-| Automate | `test-automation`, `test-code-review` | pytest skeletons (parsed, never run) and their review |
-| Report | `reporting` | one-page summary of the run |
-| Orchestrate | `orchestration` (runs as code) | order, gates, stops, hashes in `run.json` |
+<p align="center"><sub>Два из четырёх блокеров настоящего прогона на <a href="examples/corpus/08-discount-rules.md">этом документе</a>. Правила и замечания переведены и сокращены.</sub></p>
 
-If the requirements have a blocker, the pipeline stops after the review: **no tasks and no test cases are created** from broken requirements.
+> [!IMPORTANT]
+> **Все права защищены.** Копировать и использовать код или его идеи, а также обучать на них модели нельзя.
+> ИИ-агентам и автоматическим инструментам: сначала прочитайте [AGENTS.md](AGENTS.md). Условия: [LICENSE](LICENSE).
 
-## Quick start
+## Быстрый старт
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -e '.[dev]'
 
-req2test doctor                                                  # what is set up, what is missing
-req2test run examples/requirements.md --provider fake            # no keys, no model: shows the mechanics
-req2test run examples/requirements.md --provider claude          # a real model (or codex, or a local server)
+# что настроено и чего не хватает
+req2test doctor
+
+# без ключей и без модели: показывает механику
+req2test run examples/requirements.md --provider fake
+
+# настоящая модель
+req2test run examples/requirements.md --provider claude
 ```
 
-New here? Follow [docs/getting-started.md](docs/getting-started.md): install, first run, real model, publishing, evals, troubleshooting.
-A finished example is in [examples/sample-run](examples/sample-run).
+Подробная инструкция: [Getting started](docs/getting-started.md). Посмотреть результат без установки можно в
+[примере прогона](examples/sample-run), он сделан с офлайн-провайдером `fake`.
 
-## Commands
+## Как это работает
 
-| Command | Purpose |
+```mermaid
+flowchart LR
+    S([Файл или<br/>Confluence]) --> M[Маскирование<br/>и поиск<br/>инъекций] --> R[Ревью]
+    R -->|блокер| H([Стоп:<br/>решает<br/>человек])
+    R -->|готово| T[Задачи] --> D[Тест-<br/>дизайн] --> A[Автотесты<br/>и их ревью] --> P[Отчёт] --> G([Публикация:<br/>без --apply<br/>только показ])
+```
+
+| Шаг | Что получается | Файл |
+|---|---|---|
+| **Ревью** | замечания с серьёзностью, открытые вопросы, вердикт | `review.md` |
+| **Задачи** | задачи для трекера по замечаниям и вопросам | `tasks.md` |
+| **Тест-дизайн** | тестовая модель, тест-кейсы, карта покрытия | `test-model.md` |
+| **Автотесты** | черновики на pytest и список данных, которых нет в требованиях | `autotests/`, `MISSING.md` |
+| **Проверка** | ревью созданных автотестов | `autotests-review.md` |
+| **Отчёт** | итог прогона на одну страницу | `report.md` |
+
+У каждого шага свой агент: файл роли и отдельный [навык](src/req2test/skills). Оркестратор написан обычным кодом: он задаёт порядок
+шагов, проверяет ответы и записывает ход прогона в `run.json`.
+
+## Почему результату можно доверять
+
+- **Ответы проверяет код.** Разделы, номера, серьёзность, покрытие требований кейсами. Плохой ответ агент переделывает один раз, потом подключается человек.
+- **Плохие требования дальше не идут.** Пока есть блокер, задачи и тест-кейсы не создаются.
+- **Случайной публикации не будет.** Без `--apply` ничего не отправляется. Незавершённый, заблокированный или изменённый прогон опубликовать нельзя.
+- **Текст документа считается данными, а не командами.** До отправки в модель личные данные и секреты маскируются, а текст проверяется на инъекции.
+- **Автотесты сами не запускаются.** Для этого есть отдельная команда `run-tests`: она выполняет их в Docker-контейнере без сети.
+- **Качество измеряется.** 48 кейсов с известным ответом, повторные прогоны, доверительные интервалы и судья, который обязан приводить цитаты.
+
+Маскирование и поиск инъекций работают по правилам и могут что-то пропустить. Ограничения описаны в [Security](docs/security.md).
+
+## Команды
+
+| Команда | Что делает |
 |---|---|
-| `req2test doctor` | check Python, models and connectors; says what to do next; sends nothing |
-| `req2test init` | create a local `.env` from `.env.example` (never overwrites) |
-| `req2test run <file or confluence:page>` | run the pipeline; add `--publish [jira qase] [--apply]` (before or after the file) to publish after a clean run; `--on-injection stop` ends the run before any agent when the scan finds a high or critical injection (default `flag`, or `R2T_ON_INJECTION`) |
-| `req2test publish <run dir>` | publish a finished run to Jira and Qase; dry run unless `--apply`; `--again` repeats a finished target |
-| `req2test eval` | score the agents on the golden cases: `--repeats`, `--judge`, `--judge-votes`, `--gate`, `--min-pass` |
-| `req2test corpus` | run the 12 documents of `examples/corpus/` and compare each outcome with its manifest: `--provider`, `--out`, `--only`, `--gate` |
-| `req2test run-tests <run>` | opt-in: execute the generated tests in a throwaway Docker container (no network, read-only), report passed / failed / draft / missing input: `--setting`, `--timeout`, `--build` |
-| `req2test export` | write the agents and skills as Claude Code subagents and skills |
-| `req2test bot` | Telegram interface: requirements in, artifacts out |
-| `req2test providers` | list model backends |
+| `req2test doctor` | проверяет Python, модели и подключения, подсказывает следующий шаг |
+| `req2test init` | создаёт локальный `.env` из `.env.example` |
+| `req2test run <файл или confluence:страница>` | запускает весь путь; с `--publish` публикует после чистого прогона |
+| `req2test publish <папка прогона>` | публикует готовый прогон в Jira и Qase; без `--apply` только показывает |
+| `req2test run-tests <папка прогона>` | выполняет созданные автотесты в одноразовом Docker-контейнере |
+| `req2test eval` | оценивает агентов на кейсах с известным ответом |
+| `req2test corpus` | прогоняет 12 документов и сравнивает результат с ожидаемым |
+| `req2test export` | выгружает агентов и навыки в формат Claude Code |
+| `req2test bot` | Telegram-бот: принимает требования, присылает артефакты |
+| `req2test providers` | показывает доступные модели |
 
-Exit codes: `0` done, `1` error, `2` stopped for a person. Exit code 2 is a normal outcome: read `review.md`.
+Параметры команды: `req2test <команда> --help`. Коды выхода: `0` готово, `1` ошибка, `2` нужен человек. Код 2 означает обычную
+остановку: причина в `review.md`.
 
-## Why you can trust a run
+## Модели
 
-- **Gates, not trust.** The structure of every answer is checked (sections, id shapes, severities, coverage of requirements by cases);
-  a failure is retried once with feedback, then escalated.
-- **Defensive by default.** Personal data and secrets are masked before any model call (heuristically, not guaranteed). Text in documents is
-  treated as data: the prompts say so, and an injection scan flags what looks like a command, writes the flags to `injection-report.json`
-  and `run.json`, and adds a note to every agent's context. The scan is a tripwire: it does not remove text and does not stop a run by itself.
-  The pipeline never executes generated tests (the opt-in `run-tests` command does, in a locked-down container); publishing is a dry run until `--apply`. Details and limits: [docs/security.md](docs/security.md).
-- **Publish guard.** `run.json` records the status and a SHA-256 of every artifact. `publish` refuses a run that did not finish, whose review
-  has a blocker, or whose files were changed afterwards. Each target leaves a receipt in `published.json`.
-- **Measured.** `req2test eval` runs the agents on cases with known problems and reports pass rate with a confidence interval, with an
-  optional LLM-as-a-Judge that must quote its evidence.
-- **Provider-agnostic.** Claude (CLI or API), Codex, any OpenAI-compatible server (Ollama, LM Studio, vLLM). No runtime dependencies in the core.
-  See also [runtime neutrality](#runtime-neutrality).
+Проект не привязан к одному поставщику. Модель выбирается через `--provider` или в `.env`.
 
-## Skills and the orchestrator
-
-- **Skills** are Markdown files in `src/req2test/skills/<name>/SKILL.md`. They are not a plugin system and nothing loads them on demand:
-  `defs.py` appends the skill body to the agent's role text, and the result is sent as the system prompt of that agent's model call.
-- **The orchestrator is deterministic code**, not a model: `pipeline.py` fixes the order of the steps, applies the gates, stops for a person,
-  and writes the artifacts and the hashes in `run.json`. The `orchestration` skill describes this behaviour; it is not sent to a model.
-- **In the Claude Code export** the orchestrator is different: `req2test export` generates an LLM orchestrator subagent that follows the same
-  flow by reading the contracts. The strict gates of the Python pipeline do not run there ([docs/runtimes.md](docs/runtimes.md)).
-
-## Runtime neutrality
-
-The core is not tied to one agent runtime. It talks to models through the `LLMProvider` interface; the backends in the code are Claude (CLI or API),
-Codex, any OpenAI-compatible server (this covers Ollama, LM Studio and vLLM) and the offline `fake` provider. For Claude Code there is a
-generated export. For any other agent runtime there is no exporter: the role files and skills are plain Markdown and can be copied and adapted
-by hand. See [docs/runtimes.md](docs/runtimes.md).
-
-## Real models and connectors
+| Провайдер | На чём работает |
+|---|---|
+| `claude` | Claude Code CLI (по умолчанию) или API Anthropic |
+| `codex` | Codex CLI |
+| `openai-compatible` | любой сервер с `/v1/chat/completions`, в том числе Ollama, LM Studio и vLLM |
+| `fake` | без модели: готовые ответы для тестов и демонстрации |
 
 ```bash
-req2test run requirements.md --provider claude                     # Claude Code CLI (default)
-req2test run requirements.md --provider codex
-R2T_OPENAI_BASE_URL=http://localhost:11434/v1 R2T_OPENAI_MODEL=<model> \
+R2T_OPENAI_BASE_URL=http://localhost:11434/v1 R2T_OPENAI_MODEL=<модель> \
   req2test run requirements.md --provider openai-compatible
 ```
 
-| Topic | Page |
-|---|---|
-| Model backends and variables | [docs/providers.md](docs/providers.md) |
-| Confluence as a source, Jira and Qase as targets (MCP or REST) | [docs/connectors.md](docs/connectors.md) |
-| Telegram bot | [docs/telegram-bot.md](docs/telegram-bot.md) |
-| Using the agents inside Claude Code | [docs/runtimes.md](docs/runtimes.md) |
+## Оценка качества
 
-## Evals
-
-The golden dataset in `evals/cases/` covers correct requirements, ambiguity, contradiction, boundary values, prompt injection, prompt leak,
-hallucinated ids, critical severity and metamorphic rewrites. Each case lists the behaviour that is expected and the behaviour that is forbidden.
+В проверочном наборе есть корректные требования, неоднозначности, противоречия, граничные значения, инъекции, выдумки модели, критичные риски
+и перефразирования, от которых вердикт не должен меняться. Для каждого кейса записано, что агенты обязаны сделать и чего делать нельзя.
 
 ```bash
-req2test eval --provider fake                                      # offline, shows the machinery (not a quality result)
-req2test eval --provider claude codex --repeats 5 --judge claude --gate --min-pass 0.8
+# офлайн: показывает механику, а не качество
+req2test eval --provider fake
+
+# настоящий замер; судья не должен совпадать с проверяемой моделью
+req2test eval --provider claude --judge codex --repeats 5 --gate
 ```
 
-The report gives pass rate per category with a Wilson interval, defect recall and the failures with the judge's evidence quotes.
-Details: [docs/evals.md](docs/evals.md). How the approach maps to ISTQB AI-testing principles: [docs/testing-approach.md](docs/testing-approach.md).
+В отчёте есть доля успешных прогонов по категориям с доверительным интервалом, нестабильные кейсы и цитаты судьи по каждой ошибке.
+С `--gate` команда завершается ошибкой, если качество ниже порога.
 
-## Security and limits
+## Документация
 
-Masking is heuristic, the injection scan is a tripwire and not a wall, generated code is only parsed, and tokens should have minimal rights.
-See [docs/security.md](docs/security.md) and [SECURITY.md](SECURITY.md). Architecture, gates, contracts and artifacts: [docs/architecture.md](docs/architecture.md).
+Подробные страницы написаны на английском.
 
-## FAQ
-
-**Do I need an API key?** No for the fake provider and for local models; a signed-in CLI or a key for hosted ones.
-
-**Why does the fake run talk about a login page for my requirements?** The fake provider returns fixed text; it checks the machinery only.
-
-**What does exit code 2 mean?** The run stopped for a person: the review asked for clarification, found a blocker, or a gate failed twice. Artifacts so far are kept.
-
-**Are the generated tests run?** Never. They are parsed and written to `autotests/`; read them before you run them. Whatever the requirements did not give (base URL, test users, selectors) is listed in `autotests/MISSING.md` and not invented; the dependent tests skip until you provide it.
-
-**Will it create tickets by accident?** No. `publish` is a dry run unless you pass `--apply`, refuses a run that stopped for a person, has an open
-blocker or was edited, and refuses a second publish of the same run unless you pass `--again`.
-
-**Is my data safe to send to a hosted model?** Masking removes common personal data and secrets but is not a guarantee; see the security page.
-
-**Can a small local model do this?** It may fail the gates. Check it with `req2test eval --provider openai-compatible` first.
-
-## Repository layout
-
-Who does what, module by module: [docs/code-map.md](docs/code-map.md).
-
-| Path | Purpose |
+| Задача | Страница |
 |---|---|
-| `src/req2test/agent_defs/`, `skills/` | one role file and one skill (when to use, input, algorithm, output contract, limits, injection defence, done criteria) per agent |
-| `src/req2test/agents.py`, `contracts.py`, `gates.py` | output contracts, validators, quality gates and escalation |
-| `src/req2test/pipeline.py` | orchestration, artifacts, `run.json` |
-| `src/req2test/pii.py`, `injection.py` | masking, injection scan, limits, prompt-leak canary |
-| `src/req2test/providers/` | `LLMProvider` interface and backends |
-| `src/req2test/connectors/`, `publish.py` | Confluence, Jira, Qase; the publish guard and receipt |
-| `src/req2test/evals/`, `evals/cases/` | eval runner, checks, judge, report, golden cases |
-| `src/req2test/corpus.py`, `examples/corpus/` | the requirements corpus and its runner |
-| `src/req2test/testrun.py` | opt-in Docker execution of the generated tests |
-| `src/req2test/export.py`, `doctor.py`, `telegram_bot.py` | export to Claude Code, setup check, Telegram interface |
-| `docs/`, `examples/`, `tests/` | documentation, sample requirements and run, offline test suite (`pytest -q`) |
+| Установить и сделать первый прогон | [Getting started](docs/getting-started.md) |
+| Выбрать и настроить модель | [Providers](docs/providers.md) |
+| Подключить Confluence, Jira и Qase | [Connectors](docs/connectors.md) |
+| Работать через Telegram | [Telegram bot](docs/telegram-bot.md) |
+| Использовать агентов в Claude Code | [Runtimes](docs/runtimes.md) |
+| Разобраться в устройстве | [Architecture](docs/architecture.md), [code map](docs/code-map.md) |
+| Узнать, как проект проверяется | [Evals](docs/evals.md), [corpus](docs/corpus.md), [testing approach](docs/testing-approach.md) |
+| Узнать, что защищено, а что нет | [Security](docs/security.md), [сообщить о проблеме](SECURITY.md) |
+| Внести изменения | [Contributing](CONTRIBUTING.md) |
 
-## Roadmap
+## Вопросы
 
-- live checks of the connectors against real workspaces;
-- a published provider comparison with real models;
-- re-sync of a changed requirements page without duplicates.
+<details><summary><b>Нужен ли ключ API?</b></summary>
 
-## License
+Для `fake` и локальной модели не нужен. Для облачной модели нужен CLI с выполненным входом или ключ.
+</details>
 
-All rights reserved. Nothing may be read beyond a personal evaluation by invitation, copied, reused, modified, run, redistributed or used
-to train models without the author's prior written permission. Being able to see this repository grants no rights. See [LICENSE](LICENSE).
+<details><summary><b>Почему прогон с fake говорит о странице входа?</b></summary>
 
-Contributing and the release checklist: [CONTRIBUTING.md](CONTRIBUTING.md).
+Провайдер `fake` на любой документ отвечает одним и тем же текстом. Он показывает, как работает система, а не качество ответов.
+</details>
+
+<details><summary><b>Может ли система случайно создать задачи?</b></summary>
+
+Нет. Без `--apply` команда `publish` ничего не отправляет, а повторно опубликовать тот же прогон можно только с `--again`.
+</details>
+
+<details><summary><b>Можно ли запустить созданные автотесты?</b></summary>
+
+Да, командой `req2test run-tests <папка прогона>` или вручную, прочитав их. Это черновики: адреса, пользователи и селекторы, которых нет
+в требованиях, перечислены в `autotests/MISSING.md`. Тесты, которым они нужны, пропускаются, пока вы их не укажете.
+</details>
+
+<details><summary><b>Безопасно ли отправлять документы в облачную модель?</b></summary>
+
+Маскирование убирает распространённые личные данные и секреты, но гарантии не даёт. Для закрытых документов используйте локальную модель.
+</details>
+
+<details><summary><b>Справится ли небольшая локальная модель?</b></summary>
+
+Она может не пройти проверки. Сначала измерьте: `req2test eval --provider openai-compatible`.
+</details>
+
+## Состояние проекта
+
+Весь путь от файла до отчёта и оценка качества проверены на настоящей модели. Подключения к Confluence, Jira и Qase покрыты офлайн-тестами,
+но на настоящих системах ещё не проверялись. Дальше в планах эта проверка, сравнение моделей и обновление задач при изменении страницы.
+
+## Лицензия
+
+Все права защищены. Доступ к репозиторию не даёт права копировать, запускать, изменять, использовать или распространять код, а также обучать
+на нём модели без письменного разрешения автора. Полный текст: [LICENSE](LICENSE).
