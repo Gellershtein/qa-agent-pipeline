@@ -14,7 +14,7 @@ One Atlassian site and one personal API token serve Confluence (read) and Jira. 
 | `QASE_API_TOKEN` | Qase REST mode only | |
 | `R2T_QASE_MCP_TOOLS` | Qase MCP mode | override the allowed MCP tool names |
 | `R2T_QASE_MCP_URL` | Qase MCP mode | HTTP endpoint of the Qase MCP server (default: `https://mcp.qase.io/mcp`, the server hosted by Qase) |
-| `QASE_SUITE_TITLE` | Qase REST mode | suite that receives the cases (default `req2test <run folder name>`) |
+| `QASE_SUITE_TITLE` | Qase, both modes | suite that receives the cases (default `req2test <run folder name>`) |
 | `R2T_MCP_CONFIG` | MCP modes | path to an MCP config file passed to `claude --strict-mcp-config`, so the agent sees only the servers in it; without it the config is generated from the Jira URL or the Qase URL |
 | `R2T_HTTP_TIMEOUT` | REST modes, Confluence | request timeout in seconds (default `30`) |
 | `R2T_HTTP_RETRIES` | REST modes, Confluence | retries after a transient error (default `3`) |
@@ -86,11 +86,11 @@ req2test cleanup runs/<timestamp> --from qase --apply  # only Qase
 Only keys that `published.json` lists as created by this run are deleted; items it found already there are left alone. Every deleted key is
 written to `published.json` under `cleanup`, so a repeated command continues where the last one stopped. A key of another project is refused
 before the first deletion. Both services are cleaned through their REST APIs, so `JIRA_*` and `QASE_API_TOKEN` are needed even when the
-run was published by an agent. An issue without the `req2test` label, or a case without that tag, is not deleted. The empty Qase suite of a
-`rest` publish stays.
+run was published by an agent. An issue without the `req2test` label, or a case without that tag, is not deleted. The empty Qase suite of the
+run stays.
 
 There is no agent mode here on purpose: the Qase MCP server asks a person to confirm every deletion, and an unattended agent cannot answer.
-When the Qase plan does not include the API, the command deletes nothing in Qase and prints the case numbers to delete by hand.
+When the Qase plan does not include the API, the command deletes nothing in Qase and prints what to delete by hand: the suite `req2test <timestamp>` that holds all cases of the run, or the listed cases.
 
 ### What publishing does, in order
 

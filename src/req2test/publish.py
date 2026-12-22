@@ -100,7 +100,7 @@ def publish_run(
     """Publish a finished run's tasks.md / test-model.md. Without `apply` it is a dry run: nothing is sent.
 
     Jira goes first, then Qase. By default both are written by an agent that has the matching MCP tools; `rest` calls
-    the APIs directly (and puts the Qase cases in a suite named after the run). A run that did not finish, whose review is
+    the APIs directly. The Qase cases go into a suite named after the run. A run that did not finish, whose review is
     blocking, or whose files were changed is refused (dry run too). Every target's settings are checked before the first
     write. With `apply` the result of every target is written to `published.json` (earlier entries are kept in `history`);
     a target that already finished is refused unless `again` is set, and so is an unfinished MCP target, because an agent
@@ -134,7 +134,7 @@ def publish_run(
             plan.append((target, mode, lambda tracker=tracker: tracker.create_tasks(texts["tasks.md"])))
         else:
             mode, qase = qase_mode, (QaseMcpManagement if qase_mode == "mcp" else QaseManagement).from_env(dry_run=not apply)
-            if isinstance(qase, QaseManagement) and not qase.suite_title:
+            if not qase.suite_title:
                 qase.suite_title = f"req2test {run.name}"
             plan.append((target, mode, lambda qase=qase: qase.publish(texts["test-model.md"])))
     out: dict[str, list[str]] = {}

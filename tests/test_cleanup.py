@@ -114,7 +114,7 @@ def test_a_key_of_another_project_is_refused_before_any_deletion(tmp_path, monke
 def test_a_qase_plan_without_the_api_names_the_cases_to_delete_by_hand(tmp_path, monkeypatch):
     run = run_with(tmp_path, qase={"items": ["DEMO-1", "DEMO-2"]})
     use(monkeypatch, "QaseManagement", qase(lambda *request: (403, b"{}")))
-    with pytest.raises(ConfigError, match="by hand in Qase: DEMO-1, DEMO-2"):
+    with pytest.raises(ConfigError, match="suite of this run .* by hand in Qase: DEMO-1, DEMO-2"):
         cleanup_run(run, ("qase",), apply=True)
     assert cleanup_run(run, ("qase",)) == {"qase": ["DEMO-1", "DEMO-2"]}
 
