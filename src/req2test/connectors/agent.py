@@ -26,9 +26,10 @@ AgentRunner = Callable[[str], str]
 # The only tools a publishing agent may be given: tools that create, plus one read needed to find the site id.
 # Server names may hold single underscores (`claude_ai_Atlassian_Rovo`), never `__`, which separates the parts.
 _ALLOWED_TOOL = re.compile(
-    r"mcp__(?:[A-Za-z0-9-]|_(?!_))+__(create[A-Za-z0-9_]*|getAccessibleAtlassianResources)"
+    r"mcp__(?:[A-Za-z0-9-]|_(?!_))+__(create[A-Za-z0-9_]*|qase_(?:case|suite)_create|getAccessibleAtlassianResources)"
 )
-# Names of tools allowed for the agent: `mcp__<server>__create*` plus the one site-id lookup.
+# Names of tools allowed for the agent: `mcp__<server>__create*`, the two Qase tools that create a case or a suite
+# (listed by name, because Qase puts the verb last), and the one site-id lookup.
 # Every built-in tool of the CLI. `--tools ""` already removes them; the deny list repeats it so a changed CLI
 # default or a settings file cannot bring one back.
 _DENIED_BUILTINS = (
@@ -47,7 +48,7 @@ def validate_tools(tools: str) -> str:
     if not names or bad:
         raise ConfigError(
             f"refusing to run the publishing agent with tools {bad or tools!r}: only create-style MCP tools "
-            "(mcp__<server>__create...) are allowed, no wildcards"
+            "(mcp__<server>__create..., or qase_case_create and qase_suite_create) are allowed, no wildcards"
         )
     return ",".join(names)
 

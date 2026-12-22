@@ -368,3 +368,28 @@ def test_other_tools_are_still_refused(tool):
 
     with pytest.raises(ConfigError):
         validate_tools(tool)
+
+
+@pytest.mark.parametrize("tool", ["qase_case_create", "qase_suite_create"])
+def test_qase_create_tools_are_accepted_by_name(tool):
+    from req2test.connectors.agent import validate_tools
+
+    assert validate_tools(f"mcp__qase__{tool}") == f"mcp__qase__{tool}"
+
+
+@pytest.mark.parametrize("tool", ["qase_case_delete", "qase_case_update", "qase_project_create", "qase_case_create_x", "qase_project_access_grant", "qase_*"])
+def test_other_qase_tools_are_refused(tool):
+    from req2test.connectors.agent import validate_tools
+
+    with pytest.raises(ConfigError):
+        validate_tools(f"mcp__qase__{tool}")
+
+
+def test_qase_uses_the_hosted_server_unless_a_url_is_set(monkeypatch):
+    from req2test.connectors.agent import validate_tools
+    from req2test.connectors.qase_mcp import DEFAULT_TOOLS, mcp_server
+
+    monkeypatch.delenv("R2T_QASE_MCP_URL", raising=False)
+    assert mcp_server() == ("qase", "https://mcp.qase.io/mcp") and validate_tools(DEFAULT_TOOLS)
+    monkeypatch.setenv("R2T_QASE_MCP_URL", "https://qase.example/mcp")
+    assert mcp_server() == ("qase", "https://qase.example/mcp")
