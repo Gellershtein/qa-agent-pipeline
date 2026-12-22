@@ -438,3 +438,39 @@ def test_only_one_run_at_a_time_for_all_chats(tmp_path):
     press(bot, start, chat=2)
     second.thread.join(5)
     assert "Готово" in t.texts()[-1]
+
+
+def test_a_link_and_a_file_become_one_document_with_one_menu(tmp_path):
+    t = FakeTelegram(files={"req.md": b"Users can log in with an email and a password."})
+    bot = make_bot(tmp_path, t)
+    bot.handle({"message": {"chat": {"id": 1}, "text": "https://shop.example.com/"}})
+    assert set(t.buttons()) == {"cancel"} and "сами требования" in t.texts()[-1]  # nothing to review yet
+    document = {"file_id": "F", "file_name": "req.md", "file_size": 46}
+    bot.handle({"message": {"chat": {"id": 1}, "document": document, "caption": "\U0001f4e4 req.md"}})
+    bot.handle({"message": {"chat": {"id": 1}, "text": "Only Chrome"}})
+    assert "ссылка, req.md, сообщение" in t.texts()[-1]
+    menus = len(t.sent("sendMessage"))
+    assert menus == 3 and len(t.sent("deleteMessage")) == 2  # the newest menu is the only one left
+    session = bot.sessions[1]
+    press(bot, t.buttons()["all"])
+    session.thread.join(5)
+    saved = next(tmp_path.glob("*/requirements.md")).read_text()
+    assert saved == "https://shop.example.com/\n\nUsers can log in with an email and a password.\n\nOnly Chrome"
+
+
+def test_own_requirements_replace_the_example(tmp_path):
+    t = FakeTelegram()
+    bot = make_bot(tmp_path, t)
+    bot.handle({"message": {"chat": {"id": 1}, "text": "/example"}})
+    bot.handle({"message": {"chat": {"id": 1}, **TEXT}})
+    assert bot.sessions[1].requirements == TEXT["text"]
+
+
+def test_parts_together_respect_the_size_limit(tmp_path):
+    from req2test.telegram_bot import MAX_UPLOAD
+
+    t = FakeTelegram()
+    bot = make_bot(tmp_path, t)
+    bot.handle({"message": {"chat": {"id": 1}, "text": "a b " * (MAX_UPLOAD // 4 - 10)}})
+    bot.handle({"message": {"chat": {"id": 1}, "text": "c d " * 30}})
+    assert "не добавлено" in t.texts()[-1] and len(bot.sessions[1].parts) == 1

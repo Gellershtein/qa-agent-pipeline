@@ -21,7 +21,9 @@ R2T_OPENAI_MODEL=<local model name> req2test bot --provider openai-compatible
 
 ## In the chat
 
-1. Send the requirements as a message or as a `.md` / `.txt` file, or take the example from `/example`.
+1. Send the requirements as a message or as a `.md` / `.txt` file, or take the example from `/example`. Several messages, for example a file, a
+   comment and the address of the site, are joined into one document until the run starts. The bot does not open the site; its address goes into
+   the test cases and autotests.
 2. Choose how to run them: all at once or step by step.
 3. One message shows the state of every step. The file of a step arrives as soon as the step is done.
 4. In the step-by-step mode the bot waits after each step: go on, run the rest without stops, repeat the step or cancel.

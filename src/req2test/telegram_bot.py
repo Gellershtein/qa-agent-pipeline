@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import os
 import queue
+import re
 import threading
 import time
 import uuid
@@ -47,9 +48,11 @@ COMMANDS = (
     ("help", "Как пользоваться"),
 )
 HELP = (
-    "Пришлите требования сообщением или файлом .md / .txt (до 200 КБ).\n\n"
+    "Пришлите требования сообщением или файлом .md / .txt (до 200 КБ). Можно частями: файл, пояснение, адрес сайта. "
+    "Я соберу их в один документ.\n\n"
     "Я проверю их, составлю задачи, тест-модель с тест-кейсами, автотесты и отчёт. Файлы присылаю после каждого шага.\n"
     "Если в требованиях есть блокер, остановлюсь и задам вопросы.\n\n"
+    "Сайт я не открываю: его адрес попадёт в тест-кейсы и автотесты.\n"
     "Персональные данные и секреты маскируются до обращения к модели. Автотесты не запускаются, "
     "в Jira и Qase ничего не публикуется.\n\n"
     "/example - пример требований\n/status - как идёт прогон\n/cancel - отменить прогон"
@@ -72,6 +75,7 @@ STEP_NAMES = {
     "autotests-review": "Ревью автотестов",
     "report": "Отчёт",
 }
+_URL = re.compile(r"https?://\S+")
 MARKS = {"wait": "▫️", "run": "⏳", "done": "✅", "failed": "⚠️"}
 
 
@@ -98,7 +102,9 @@ class Session:
     """One requirements document in one chat, from its arrival to the end of its run."""
 
     chat_id: int
-    requirements: str
+    parts: list[tuple[str, str]]  # (what the chat sees, text): a file, a message or a link, in the order of arrival
+    is_example: bool = False  # the example is replaced by the first own message, not extended by it
+    menu_id: int | None = None  # the message with the start buttons; there is only one at a time
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
     by_step: bool = False  # wait for a button after every step
     thread: threading.Thread | None = None  # set when the run has started
@@ -107,6 +113,15 @@ class Session:
     decisions: queue.Queue = field(default_factory=queue.Queue)
     marks: dict[str, str] = field(default_factory=lambda: {a.id: "wait" for a in AGENTS})
     progress_id: int | None = None  # the message that is edited as the run goes on
+
+    @property
+    def requirements(self) -> str:
+        """All parts as one document."""
+        return "\n\n".join(text for _, text in self.parts)
+
+    def only_links(self) -> bool:
+        """True while there is nothing to review yet, for example only the address of a site."""
+        return len(_URL.sub("", self.requirements).strip()) < MIN_TEXT
 
     def progress(self) -> str:
         """The list of steps with their state."""
@@ -287,9 +302,10 @@ class Bot:
 
     # --- incoming updates ---
 
-    def requirements_from(self, message: dict) -> str | None:
-        """Requirements text from a message: a small .md/.txt attachment, or plain text of at least 20 characters.
+    def requirements_from(self, message: dict, more: bool = False) -> tuple[str, str] | None:
+        """(name for the chat, text) of a message: a small .md/.txt attachment with its caption, or plain text.
 
+        The first message needs at least 20 characters or a link; with `more` a short addition is accepted too.
         Returns None for anything else (commands, short text, other file types, oversized files)."""
         doc = message.get("document")
         if doc:
@@ -298,9 +314,16 @@ class Bot:
                 return None
             path = self.api.call("getFile", {"file_id": doc["file_id"]})["file_path"]
             data = self.api.download(path)
-            return data.decode("utf-8", "replace") if len(data) <= MAX_UPLOAD else None
+            if len(data) > MAX_UPLOAD:
+                return None
+            text, caption = data.decode("utf-8", "replace").strip(), (message.get("caption") or "").strip()
+            if caption and name not in caption.lower():  # a caption that only repeats the file name says nothing
+                text = f"{caption}\n\n{text}"
+            return doc["file_name"], text
         text = (message.get("text") or "").strip()
-        return text if MIN_TEXT <= len(text) <= MAX_UPLOAD and not text.startswith("/") else None
+        if not text or text.startswith("/") or not (more or len(text) >= MIN_TEXT or _URL.search(text)):
+            return None
+        return "ссылка" if not _URL.sub("", text).strip() else "сообщение", text
 
     def handle(self, update: dict) -> None:
         """Process one update. Everything from a chat outside the allow-list is ignored without an answer."""
@@ -341,26 +364,45 @@ class Bot:
             self.say(chat_id, "Не знаю такой команды. " + SEND_GUIDE)
 
     def _on_requirements(self, chat_id: int, message: dict) -> None:
-        """Keep the document and ask how to run it."""
+        """Add the message to the document that is being collected, or start a new one, and ask how to run it."""
         if self._running(chat_id):
             self.say(chat_id, "Прогон уже идёт. Дождитесь конца или отмените его: /cancel")
             return
-        requirements = self.requirements_from(message)
-        if requirements is None:
+        pending = self.sessions.get(chat_id)
+        if pending and pending.is_example:
+            pending = None
+        part = self.requirements_from(message, more=pending is not None)
+        if part is None:
             self.say(chat_id, SEND_GUIDE)
             return
-        self._offer(chat_id, requirements, "Требования получены. Как запускаем?")
+        parts = [*(pending.parts if pending else []), part]
+        if sum(len(text.encode()) for _, text in parts) > MAX_UPLOAD:
+            self.say(chat_id, "Вместе получается больше 200 КБ, это сообщение не добавлено.")
+            return
+        self._offer(chat_id, parts)
 
-    def _offer(self, chat_id: int, requirements: str, text: str) -> None:
-        """Remember a document that has not started yet and show the start buttons."""
-        session = Session(chat_id, requirements)
+    def _offer(self, chat_id: int, parts: list[tuple[str, str]], is_example: bool = False) -> None:
+        """Remember a document that has not started yet and show its start buttons. The previous menu is removed.
+
+        Telegram delivers a link, a file and a comment as separate messages, so all of them end up in one document."""
+        old = self.sessions.get(chat_id)
+        session = Session(chat_id, parts, is_example)
         with self.lock:
             self.sessions[chat_id] = session
-        self.say(chat_id, text, [
-            [("▶️ Запустить всё", f"all:{session.id}")],
-            [("👣 По шагам", f"steps:{session.id}")],
-            [("✖️ Отменить", f"cancel:{session.id}")],
-        ])
+        if old and old.menu_id is not None:
+            try:
+                self.api.call("deleteMessage", {"chat_id": chat_id, "message_id": old.menu_id})
+            except ApiError:
+                self._drop_buttons(chat_id, old.menu_id)  # too old to delete
+        cancel = [("✖️ Отменить", f"cancel:{session.id}")]
+        start = [[("▶️ Запустить всё", f"all:{session.id}")], [("👣 По шагам", f"steps:{session.id}")]]
+        names = ", ".join(name for name, _ in parts)
+        if is_example:
+            session.menu_id = self.say(chat_id, "Можно запустить этот пример или прислать свои требования.", [*start, cancel])
+        elif session.only_links():
+            session.menu_id = self.say(chat_id, f"Получено: {names}. Теперь пришлите сами требования.", [cancel])
+        else:
+            session.menu_id = self.say(chat_id, f"Получено: {names}. Можно прислать ещё или запускать.", [*start, cancel])
 
     def _offer_example(self, chat_id: int) -> None:
         """Send the example document and offer to run it."""
@@ -368,7 +410,7 @@ class Bot:
             self.say(chat_id, "Прогон уже идёт. Дождитесь конца или отмените его: /cancel")
             return
         self.api.send_document(chat_id, "example.md", EXAMPLE.encode(), "Так могут выглядеть требования")
-        self._offer(chat_id, EXAMPLE, "Можно запустить этот пример или прислать свои требования.")
+        self._offer(chat_id, [("example.md", EXAMPLE)], is_example=True)
 
     def _on_button(self, chat_id: int, query: dict, message: dict) -> None:
         """Act on a button. A button of a finished run or of an answered question only says that it is out of date."""
