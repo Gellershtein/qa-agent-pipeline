@@ -26,7 +26,8 @@ R2T_OPENAI_MODEL=<local model name> qa-agent-pipeline bot --provider openai-comp
 1. Send the requirements as a message or as a `.md` / `.txt` file, or take the example from `/example`. Several messages, for example a file, a
    comment and the address of the site, are joined into one document until the run starts. The bot does not open the site; its address goes into
    the test cases and autotests.
-2. Choose how to run them: all at once or step by step.
+2. Choose how to run them: everything, only up to the test cases, only the review, or step by step. The autotests and their review take most of
+   the time of a full run, so the short runs leave them out.
 3. One message shows the state of every step and always stays at the end of the chat. The file of a step arrives as soon as the step is done; the
    text under it says what it is and gives its numbers, counted by the program.
 4. In the step-by-step mode the bot waits after each step: go on, run the rest without stops, repeat the step or cancel.
