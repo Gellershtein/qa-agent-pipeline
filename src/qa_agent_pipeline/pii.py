@@ -62,6 +62,13 @@ _STRONG_FULL = re.compile(rf"(?i){_STRONG_NAME}")
 _SPOKEN = re.compile(
     r"(?i)\b(?P<name>password|passwd|pwd|pass(?:word)?\s*phrase|passcode|secret)\s+(?:is|was|=)\s+(?P<value>[^\s,;\"'<>]{4,})"
 )
+# No sign at all between the name and the value: "sign in with the password `Demo!Pass#1`". Only a value that cannot be a word counts.
+_BARE = re.compile(
+    r"(?i)(?<![A-Za-zА-Яа-яЁё0-9_-])(?:password|passwd|pwd|passphrase|passcode|парол(?:ь|я|ю|ем|и|ей|ями|ях)?)[*_]{0,2}\s+[(\"'`«“‘]{0,2}"
+    r"(?P<value>[^\s,;\"'`«»“”‘’<>()]{6,})"
+)
+_HASH_NAME = re.compile(r"(?i)(?:argon2|bcrypt|scrypt|pbkdf2|sha-?\d|md5)")
+_IN_EMAIL = re.compile(r"[\w.%+-]+@[\w-]+\.\w")
 # `Authorization: Bearer/Basic/Token <value>`.
 _AUTH_HEADER = re.compile(r"(?i)(\bauthorization\s*[:=]\s*)(?:basic|bearer|token)\s+[A-Za-z0-9._~+/=-]{6,}")
 # A bare `Basic <base64>` credential.
@@ -85,6 +92,16 @@ def _looks_secret(value: str, strong: bool) -> bool:
     if letters and (digits or _SYMBOLS.search(value)):
         return True
     return strong and value.isdigit() and len(value) >= 6
+
+
+def _is_password(value: str) -> bool:
+    """Whether a value without any sign before it is surely a password: letters and digits with a special character or mixed case."""
+    value = value.rstrip(".!?:*")
+    if len(value) < 6 or _HASH_NAME.match(value) or _IN_EMAIL.match(value):
+        return False
+    if not any(c.isdigit() for c in value) or not any(c.isalpha() for c in value):
+        return False
+    return bool(re.search(r"[!@#$%^&*]", value)) or (any(c.islower() for c in value) and any(c.isupper() for c in value))
 
 
 def _luhn(digits: str) -> bool:
@@ -176,6 +193,17 @@ def mask_pii(text: str) -> tuple[str, PiiReport]:
         report.add("SECRET")
         return m.group(0)[: m.start("value") - m.start()] + "***"
 
+    passwords: set[str] = set()
+
+    def sub_bare(m: re.Match[str]) -> str:
+        value = m.group("value")
+        if not _is_password(value):
+            return m.group(0)
+        report.add("SECRET")
+        passwords.add(value.rstrip(".:"))
+        end = value[len(value.rstrip(".:")):]  # the full stop of the sentence stays
+        return m.group(0)[: m.start("value") - m.start()] + "***" + end
+
     def sub_basic(m: re.Match[str]) -> str:
         value = m.group("value")
         if not (any(c.isdigit() for c in value) or "=" in m.group(0) or "+" in value or "/" in value):
@@ -191,6 +219,9 @@ def mask_pii(text: str) -> tuple[str, PiiReport]:
     text = _AUTH_HEADER.sub(sub_header, text)
     text = _ASSIGNED.sub(sub_assigned, text)
     text = _SPOKEN.sub(sub_spoken, text)
+    text = _BARE.sub(sub_bare, text)
+    for password in sorted(passwords, key=len, reverse=True):  # the same value repeated without its name
+        text = text.replace(password, "***")
     text = _BASIC.sub(sub_basic, text)
 
     for kind, pattern in _PATTERNS:

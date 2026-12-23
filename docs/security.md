@@ -5,7 +5,7 @@
 - **Masking before any model call.** Emails, phone numbers, bank cards (Luhn-checked), IBANs, IP addresses, SNILS and INN numbers,
   API tokens (GitHub, GitLab, OpenAI-style, Slack, Atlassian, AWS access keys), JWTs, `Authorization: Basic/Bearer` headers,
   private keys, secret query parameters and values after names such as `password`, `passwd`, `pwd`, `client_secret`,
-  `aws_secret_access_key`, `token` (also "the password is ...") and their Russian forms are replaced with placeholders in `pii.py`.
+  `aws_secret_access_key`, `token` (also "the password is ..." and a password right after the word) and their Russian forms are replaced with placeholders in `pii.py`.
   After a plain `Name: value` the value is masked only when it looks like a secret (letters mixed with digits or symbols, or a long
   string), so sentences such as `Password: minimum 8 characters` or `Primary key: customer_id` stay intact.
   The masked text is what is saved to `requirements.md`; `pii-report.json` holds counts, never values. `--keep-pii` turns masking off.
