@@ -148,6 +148,24 @@ def settings_from_env() -> dict[str, str]:
     return {name.removeprefix(prefix).lower(): value for name, value in os.environ.items() if name.startswith(prefix) and value}
 
 
+# a value that signs a person in: `username`, `locked_password`; selectors and other data are not asked for
+_CREDENTIAL = re.compile(r"(?:[a-z0-9]+_)*(?:username|user|login|email|password|token|pin)")
+MAX_CREDENTIALS = 6
+
+
+def credentials_needed(run_dir: str | Path) -> tuple[str, ...]:
+    """Names of the settings for signing in that the generated tests read, user names before passwords.
+
+    A test may pass the name through a variable; then every quoted word of this file that looks like such a name counts."""
+    names: set[str] = set()
+    for path in sorted((Path(run_dir) / "autotests" / "tests").glob("test_*.py")):
+        code = path.read_text(encoding="utf-8")
+        direct = re.findall(r"app\.setting\(\s*[\"']([^\"']+)[\"']", code)
+        through_variable = re.findall(r"[\"']([a-z0-9_]+)[\"']", code) if re.search(r"app\.setting\(\s*[a-z_]", code) else []
+        names.update(n for n in [*direct, *through_variable] if _CREDENTIAL.fullmatch(n))
+    return tuple(sorted(names, key=lambda n: (n.endswith(("password", "token", "pin")), n))[:MAX_CREDENTIALS])
+
+
 def _docker(docker: str, run: Runner, *args: str, timeout: int | None = None, stdin: str | None = None):
     try:
         return run([docker, *args], capture_output=True, text=True, timeout=timeout, input=stdin)

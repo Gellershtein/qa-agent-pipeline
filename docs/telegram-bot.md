@@ -8,7 +8,7 @@ A chat first chooses its language, Russian or English. The messages, the caption
 | Variable | Meaning |
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | the token from @BotFather |
-| `TELEGRAM_ALLOWED_CHATS` | the allow-list: comma-separated chat ids that may start runs; everybody else is a guest |
+| `TELEGRAM_ALLOWED_CHATS` | the allow-list, comma-separated: chat ids and user names such as `@ivan_petrov` that may start runs; everybody else is a guest |
 | `TELEGRAM_PUBLISH` | `on` lets the chats create tasks in Jira and cases in Qase with a button; `off` by default |
 | `TELEGRAM_TEST_HOSTS` | hosts, comma-separated, on which the bot may run the generated tests at the end of a run; empty = never |
 | `TELEGRAM_MAX_PER_MINUTE` | messages, commands and buttons served per chat in a minute, 20 by default |
@@ -34,7 +34,9 @@ R2T_OPENAI_MODEL=<local model name> qa-agent-pipeline bot --provider openai-comp
    after theirs, and each time the bot sends one picture of the created list. In the step-by-step mode the question after these two steps has a
    button for it. The pictures of the single items are taken in the background and come at the end of the run as `evidence.zip`.
 6. When the site of the requirements is in `TELEGRAM_TEST_HOSTS`, the finished run ends with its tests in a browser: the chat gets the counts, the
-   failed tests with up to three pictures and `test-run.md`. Needs Docker, Chrome and the values of `R2T_SETTING_<NAME>`.
+   failed tests with up to three pictures and `test-run.md`. Needs Docker and Chrome.
+   When the tests sign in, the bot first asks the person for the user name and the password. It deletes the message, keeps the values in memory until
+   the tests end and does not use `R2T_SETTING_<NAME>`. After 10 minutes, or with the button, the tests start without them.
 7. When a step fails, a button repeats it. After a blocker the bot sends `review.md`, lists the blockers and open questions and asks for corrected
    requirements; another button closes the run.
 
@@ -66,7 +68,12 @@ about the project or download them as one file. The pages are `about/<language>/
 
 A guest cannot start a run, take the example or press the button of somebody else: the check stands before everything else in `Bot.handle`. What a guest
 sends is not stored, not downloaded and not shown to the model. A guest gets at most 15 answers in a minute and all guests together 90; the rest is
-dropped without an answer. Groups get no answer at all. To let a person in, add the chat id to `TELEGRAM_ALLOWED_CHATS` and restart the bot.
+dropped without an answer. Groups get no answer at all. To let a person in, add the user name or the chat id to
+`TELEGRAM_ALLOWED_CHATS` and restart the bot.
+
+A user name works once, like an invitation: at the first message the bot remembers the chat id (`bot-people.json` in the folder of the runs), and from
+then on only this chat has the access. Otherwise a stranger could take a name that its owner gave up. Until the first message the name is all there is,
+so a chat id is the safer entry. A name removed from the list loses its access at the next start.
 
 ## Safety defaults
 

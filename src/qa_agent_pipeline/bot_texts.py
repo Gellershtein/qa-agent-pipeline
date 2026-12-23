@@ -45,7 +45,7 @@ RU = {
         "Я соберу их в один документ.\n\n"
         "Я проверю их, составлю задачи, тест-модель с тест-кейсами, автотесты и отчёт. Файлы присылаю после каждого шага.\n"
         "Если в требованиях есть блокер, остановлюсь и задам вопросы.\n\n"
-        "Сайт я не открываю: его адрес попадёт в тест-кейсы и автотесты.\n"
+        "Во время разбора требований сайт я не открываю: его адрес попадёт в тест-кейсы и автотесты.\n"
         "Персональные данные и секреты маскируются до обращения к модели.\n"
         "{tests}\n"
         "{publish}\n\n"
@@ -76,7 +76,7 @@ RU = {
     "guest": (
         "👋 Привет! Это бот проекта qa-agent-pipeline. Он превращает требования к программе в ревью, задачи, тест-кейсы, автотесты и отчёт.\n\n"
         "Запускать прогоны могут только люди из белого списка. А почитать, как всё устроено, может каждый: нажмите «О проекте».\n\n"
-        "Нужен доступ? Передайте владельцу бота номер вашего чата: {chat}"
+        "Нужен доступ? Передайте владельцу бота свой ник в Telegram или номер вашего чата: {chat}"
     ),
     "project.index": "📚 О проекте\n\nВыберите тему. Всё сразу можно скачать одним файлом.",
     "project.file": "📚 Всё о проекте одним файлом.",
@@ -166,6 +166,16 @@ RU = {
     "details.big": "Архив слишком большой для чата, снимки лежат в папке прогона.",
     "details.unsent": "Отправить архив не удалось, снимки лежат в папке прогона.",
     # executed tests
+    "login.ask": (
+        "🔑 Тестам на {url} нужен вход. Пришлите одним сообщением, каждое значение с новой строки, в таком порядке:\n{names}\n\n"
+        "Только тестовая учётная запись, не личная. Сообщение я сразу удалю, значения забуду после тестов. В модель и файлы они не попадут.\n"
+        "Жду {minutes} мин, потом запущу без входа."
+    ),
+    "login.wrong": "Нужно строк: {n}, каждая не короче 4 символов (короткое значение не спрятать в результатах). Порядок:\n{names}",
+    "login.taken": "🔑 Данные получены, запускаю тесты.",
+    "login.undeleted": "Удалите сообщение с паролем сами: у меня не получилось.",
+    "login.none": "Запускаю без входа. Тесты, которым он нужен, будут пропущены.",
+    "btn.nologin": "⏭ Без входа",
     "tests.failed": "Автотесты не запустились: {error}",
     "tests.caption": "🧪 Результат каждого автотеста.",
     "tests.head": "🧪 Автотесты на {url}\n✅ прошли: {passed}\n❌ упали: {failed}",
@@ -219,7 +229,7 @@ EN = {
         "the site. I join them into one document.\n\n"
         "I review them and write tasks, a test model with test cases, autotests and a report. The files arrive after every step.\n"
         "When the requirements have a blocker, I stop and ask questions.\n\n"
-        "I do not open the site: its address goes into the test cases and autotests.\n"
+        "While I work on the requirements I do not open the site: its address goes into the test cases and autotests.\n"
         "Personal data and secrets are masked before the model sees the text.\n"
         "{tests}\n"
         "{publish}\n\n"
@@ -248,7 +258,7 @@ EN = {
     "guest": (
         "👋 Hi! This is the bot of the project qa-agent-pipeline. It turns software requirements into a review, tasks, test cases, autotests and a report.\n\n"
         "Only people on the allow-list can start a run. Everybody can read how it works: press \"About the project\".\n\n"
-        "Need access? Give the owner of the bot the number of your chat: {chat}"
+        "Need access? Give the owner of the bot your Telegram user name or the number of your chat: {chat}"
     ),
     "project.index": "📚 About the project\n\nChoose a topic. You can also download everything as one file.",
     "project.file": "📚 Everything about the project in one file.",
@@ -333,6 +343,16 @@ EN = {
     "details.none": "The pictures of the single items could not be taken. The command evidence can do it later.",
     "details.big": "The archive is too big for the chat, the pictures are in the run folder.",
     "details.unsent": "The archive could not be sent, the pictures are in the run folder.",
+    "login.ask": (
+        "🔑 The tests on {url} need to sign in. Send one message with every value on its own line, in this order:\n{names}\n\n"
+        "Use an account made for tests, not a personal one. I delete the message at once and forget the values after the tests. They do not reach "
+        "the model or the files.\nI wait {minutes} min, then I start without signing in."
+    ),
+    "login.wrong": "Lines needed: {n}, each of 4 characters or more (a shorter value cannot be hidden in the results). The order:\n{names}",
+    "login.taken": "🔑 Received, starting the tests.",
+    "login.undeleted": "Please delete the message with the password yourself: I could not.",
+    "login.none": "Starting without signing in. The tests that need it will be skipped.",
+    "btn.nologin": "⏭ Without signing in",
     "tests.failed": "The autotests did not start: {error}",
     "tests.caption": "🧪 The result of every autotest.",
     "tests.head": "🧪 Autotests on {url}\n✅ passed: {passed}\n❌ failed: {failed}",
