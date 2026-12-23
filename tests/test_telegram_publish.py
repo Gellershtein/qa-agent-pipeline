@@ -33,9 +33,16 @@ def world(tmp_path, monkeypatch):
         return run / f"{target}.png"
 
     details = threading.Event()
+
+    def cards(run):
+        for key in ("jira/PROJ-1", "qase/DEMO-1"):
+            (run / "evidence" / key).parent.mkdir(parents=True, exist_ok=True)
+            (run / "evidence" / f"{key}.png").write_bytes(b"png")
+        details.set()
+
     monkeypatch.setattr(bot_mod, "publish_run", publish)
     monkeypatch.setattr(bot_mod, "capture_list", picture)
-    monkeypatch.setattr(bot_mod, "capture", lambda run: details.set() or {"jira": ["PROJ-1", "PROJ-2"]})
+    monkeypatch.setattr(bot_mod, "capture", cards)
     monkeypatch.setattr(bot_mod, "signed_in", lambda: True)
     t = FakeTelegram()
     return Bot(TelegramApi("TOKEN", t), FakeProvider(), {1}, tmp_path, publish=True), t, log, details
@@ -47,12 +54,13 @@ def test_each_target_is_published_after_its_step_with_a_picture(world):
     session.thread.join(5)
     assert log == ["jira", "qase"] and details.wait(5)
     order = [n for n, b in t.calls if n in ("sendPhoto", "sendDocument")]
-    assert order == ["sendDocument", "sendDocument", "sendPhoto", "sendDocument", "sendPhoto", *["sendDocument"] * 3]
+    assert order == ["sendDocument", "sendDocument", "sendPhoto", "sendDocument", "sendPhoto", *["sendDocument"] * 4]
     first = t.sent("sendPhoto")[0]
-    assert b'name="photo"; filename="jira.png"' in first and "Задачи в Jira: 2, PROJ-1 … PROJ-2".encode() in first
-    progress = json.loads(t.sent("editMessageText")[-1])["text"]
-    assert "✅ Задачи в Jira" in progress and "✅ Кейсы в Qase" in progress
-    wait_until(lambda: any("Подробные снимки" in x for x in t.texts()))
+    assert b'name="photo"; filename="jira.png"' in first and "Задачи в Jira созданы: 2, PROJ-1 … PROJ-2".encode() in first
+    progress = t.texts()[-1]
+    assert "✅ Задачи в Jira" in progress and "✅ Кейсы в Qase" in progress and "✅ Подробные снимки карточек" in progress
+    archive = t.sent("sendDocument")[-1]
+    assert t.file_names()[-1] == "evidence.zip" and b"jira/PROJ-1.png" in archive and b"qase/DEMO-1.png" in archive
 
 
 def test_a_plain_run_publishes_nothing(world):
@@ -92,7 +100,7 @@ def test_without_a_picture_the_keys_are_still_sent(world, monkeypatch):
 
     monkeypatch.setattr(bot_mod, "capture_list", no_picture)
     send_and_run(bot, t, TEXT, "pub").thread.join(5)
-    assert any("Кейсы в Qase: 2" in x and "не удалось" in x for x in t.texts())
+    assert any("Кейсы в Qase созданы: 2" in x and "не удалось" in x for x in t.texts())
 
 
 def test_publishing_is_off_unless_the_owner_turns_it_on(tmp_path, monkeypatch):
@@ -121,3 +129,27 @@ def test_the_descriptions_fit_the_limits_of_telegram(world):
     bot.prepare()
     assert len(bot_mod.ABOUT) <= 512 and len(bot_mod.ABOUT_SHORT) <= 120
     assert t.sent("setMyDescription") and t.sent("setMyShortDescription")
+
+
+def test_the_state_of_the_run_is_always_the_last_message(world):
+    bot, t, _, _ = world
+    session = send_and_run(bot, t, TEXT, "steps")
+    for _ in range(5):
+        wait_until(lambda: session.waiting and session.waiting in t.buttons().get("next", ""))
+        names = [n for n, _ in t.calls]
+        last_file = max(i for i, n in enumerate(names) if n in ("sendDocument", "sendPhoto"))
+        moved = [json.loads(b) for n, b in t.calls[last_file:] if n == "sendMessage"]
+        assert moved[0]["text"].startswith("Прогон") and moved[0]["disable_notification"]
+        assert "deleteMessage" in names[last_file:]
+        press(bot, t.buttons()["next"])
+    session.thread.join(5)
+    assert t.texts()[-1].startswith("Готово") and "✅ Отчёт" in t.texts()[-1]
+
+
+def test_every_file_says_what_it_is_and_gives_its_numbers(world):
+    bot, t, _, _ = world
+    send_and_run(bot, t, TEXT, "all")
+    review, tasks, model, code, code_review, report = (b.decode("utf-8", "replace") for b in t.sent("sendDocument"))
+    assert "Ревью требований" in review and "Замечаний: 1 (блокеров 0, серьёзных 1, мелких 0), вопросов: 1. Вердикт: можно продолжать." in review
+    assert "Задач: 2." in tasks and "Кейсов: 2" in model and "Файлов: 2" in code and "Не запускались" in code
+    assert "Шаги кейсов в коде: 2 (полностью 1, частично 1, нет 0)" in code_review and "Отчёт: итог" in report
