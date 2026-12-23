@@ -19,6 +19,7 @@ from .agents import AGENTS, AgentSpec
 from .autotests import write_files, write_missing
 from .contracts import missing_inputs
 from .counts import counts_table
+from .blockers import recheck
 from .gates import HumanEscalation, check_gate, needs_human
 from .injection import (
     LEAK_MARK,
@@ -235,6 +236,8 @@ def run_pipeline(
                         _save_refused(spec, exc, run_dir)
                         _write_meta(run_dir, provider, status="escalated", reason=f"[{exc.step}] {exc.reason}", extra=meta_extra)
                     raise
+                if spec.id == "review":
+                    output = recheck(provider, requirements, output)
                 outputs[spec.id] = _save_step(spec, output, run_dir, result, outputs)
                 reason = needs_human(spec, output)
                 if reason:

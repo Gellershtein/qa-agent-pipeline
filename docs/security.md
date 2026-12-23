@@ -38,6 +38,9 @@
   whose `run.json` is not `done`, whose review is missing, has an open `[blocker]` finding or an unreadable verdict, or whose `tasks.md` /
   `test-model.md` differ from the SHA-256 recorded when the run finished. Each file is read once; the text that was hashed is the text sent. The verdict written by the model is not trusted alone.
   The bot may publish the finished steps of a run that is still `running`; the review and the hashes are checked in the same way.
+- **A blocker is not talked away.** The second check of a blocker lowers it only with a quote that the code finds in the requirements, one finding at a time.
+  The model still judges whether the quote answers the finding, so a text written to mislead it could succeed; the lowered finding stays in `review.md`
+  with its quote for a person to see.
 - **Safe case ids.** Eval case ids may only contain letters, digits, `_` and `-`; they name directories under `--keep`.
 - **No token in errors.** Network errors from the Telegram client are re-raised with the bot token and URL redacted.
 - **Bot allow-list.** `req2test bot` refuses to start without `TELEGRAM_ALLOWED_CHATS` and ignores every other chat.

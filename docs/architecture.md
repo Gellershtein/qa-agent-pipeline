@@ -87,6 +87,9 @@ and passes the agent's extra validator. If the check fails, the agent is called 
 A second failure raises `HumanEscalation`; the last refused answer is saved as `<agent>.rejected.md` in the run folder (it is never hashed or published).
 The first word of the `review` Verdict decides, extra text after it is allowed. If it is `NEEDS_CLARIFICATION`,
 the run stops after writing the artifacts, with `run.json` status `escalated`.
+Before that stop every `[blocker]` is checked a second time (`blockers.py`): a separate question asks whether the requirements already answer this one
+finding. It becomes `[major]` only when the model quotes the answering words and the code finds the quote in the requirements; the finding then
+says so. In every other case the blocker stays and the run stops.
 
 ## Exit codes
 
@@ -123,7 +126,7 @@ The gate checks each answer with a validator in `contracts.py`, so a malformed a
 
 | Agent | What is checked |
 |---|---|
-| review | `- F-n [blocker\|major\|minor] (R-n) "quote": problem` per finding (or `None`), `(no id)` for text without an id, indented details allowed, unique ids, `Q-n` questions, unique `Q-n`, a verdict whose first word is `READY` or `NEEDS_CLARIFICATION`, no `READY` next to a `[blocker]` |
+| review | `- F-n [blocker\|major\|minor] (R-n) "quote": problem` per finding (or `None`), `(no id)` or the name of a part of the document for text without an id, indented details allowed, unique ids, `Q-n` questions, unique `Q-n`, a verdict whose first word is `READY` or `NEEDS_CLARIFICATION`, no `READY` next to a `[blocker]` |
 | tasks | one numbered line per task, each naming the finding (`F-n`) or question (`Q-n`) it resolves |
 | test-model | every case has Steps, Expected, Postconditions (the cleanup, or `none`) and Covers, an allowed Priority, Level, Type and Technique (ISTQB vocabulary), unique ids, and `Coverage` lists `R-n: TC-a, TC-b` or `R-n: UNCOVERED` consistently with the cases in both directions (unknown ids and pairs missing from `Covers` are reported; at most 100 cases) |
 | autotests | allowed imports only, no `open`/`eval`/`exec`, no assertion that always passes, naming `test_tc_<n>_<slug>` that matches the file, a `Covers: R-n` docstring, and a `## Missing inputs` section (`- <what> - <TC-n or all>` lines, or `none`) |

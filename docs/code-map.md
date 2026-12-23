@@ -37,6 +37,7 @@ Jira tasks, Qase cases
 | `contracts.py` | validators of every agent's output: ids `R-n` `F-n` `Q-n` `TC-n`, severities, coverage, verdict rule | `agents.py`, `gates.py` |
 | `gates.py` | runs the checks after an agent, retries once with feedback, then escalates to a person; decides whether the review blocks | `pipeline.py` |
 | `md.py` | tiny Markdown section parser used by the validators (ignores fenced code, flags duplicate headings) | `contracts.py`, `gates.py` |
+| `blockers.py` | asks about each `[blocker]` of a review whether the requirements already answer it; lowers it only with a verified quote | `pipeline.py` |
 | `autotests.py` | extracts generated pytest files and checks them statically (allowed imports, denied names, dunder access); never runs them | `agents.py` |
 | `counts.py` | counts findings, tasks, cases and issues in the artifacts for the report, so no number depends on a model | `pipeline.py` |
 | `pii.py` | masks personal data and secrets; heuristic, reports counts only | `pipeline.py` |
