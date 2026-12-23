@@ -40,7 +40,7 @@ from .pipeline import InjectionStop, NotRequirements, RunCancelled, RunControl, 
 from .providers import LLMProvider, ProviderError
 from .publish import publish_run
 from .telegram_api import TelegramApi
-from .testrun import SHOTS, run_tests, settings_from_env
+from .testrun import SHOTS, credentials_needed, run_tests
 
 MAX_UPLOAD = 200_000  # bytes of requirements text we accept, checked on the reported size and on the downloaded bytes
 MIN_TEXT = 20  # a shorter message is not a requirements document
@@ -57,6 +57,8 @@ KEYBOARD = (("example", "status"), ("about", "language"), ("cancel", "help"))
 GUEST_KEYBOARD = (("about", "language"),)
 GUEST_PER_MINUTE = 15  # messages and buttons served per guest in a minute
 GUESTS_PER_MINUTE = 90  # and of all guests together
+LOGIN_TIMEOUT = 600  # seconds the tests wait for a user name and a password; then they start without them
+PEOPLE_FILE = "bot-people.json"  # in the folder of the runs: user name of the allow-list -> chat id, set at the first message
 LANGUAGE_FILE = "bot-languages.json"  # in the folder of the runs: chat id -> language, so a restart does not ask again
 TEST_TIMEOUT = 600  # seconds for all tests of a run
 MAX_TEST_PHOTOS = 3  # pictures of failed tests that go to the chat; the rest stays in the run folder
@@ -118,6 +120,8 @@ class Session:
     cancelled: threading.Event = field(default_factory=threading.Event)
     waiting: str = ""  # token of the question that is open now; a button with another token is out of date
     decisions: queue.Queue = field(default_factory=queue.Queue)
+    login: tuple[str, ...] = ()  # names of the values the tests wait for; the next message of the chat brings them
+    login_answer: queue.Queue = field(default_factory=queue.Queue)  # the values themselves, never stored anywhere else
     marks: dict[str, str] = field(default_factory=lambda: {a.id: "wait" for a in AGENTS})
     progress_id: int | None = None  # the message that is edited as the run goes on
     buried: bool = False  # something was sent below the progress message, so the next change sends it anew
@@ -195,6 +199,19 @@ def _hosts_from_env() -> frozenset[str]:
     if bad := [h for h in hosts if not re.fullmatch(r"[a-z0-9.-]+", h)]:
         raise ConfigError(f"TELEGRAM_TEST_HOSTS: {bad[0]!r} is not a host name such as shop.example.com")
     return hosts
+
+
+def _people_from_env() -> tuple[set[int], frozenset[str]]:
+    """TELEGRAM_ALLOWED_CHATS as (chat ids, user names in lower case without @)."""
+    ids, names = set(), set()
+    for item in os.environ.get("TELEGRAM_ALLOWED_CHATS", "").replace(",", " ").split():
+        if re.fullmatch(r"-?\d+", item):
+            ids.add(int(item))
+        elif re.fullmatch(r"@[A-Za-z][A-Za-z0-9_]{3,31}", item):
+            names.add(item[1:].lower())
+        else:
+            raise ConfigError(f"TELEGRAM_ALLOWED_CHATS: {item!r} is neither a chat id nor a user name such as @ivan_petrov")
+    return ids, frozenset(names)
 
 
 def tested_site(text: str, hosts: frozenset[str]) -> str:
@@ -289,10 +306,15 @@ class Bot:
 
     def __init__(self, api: TelegramApi, provider: LLMProvider, allowed_chats: set[int], out_dir: str | Path = "runs",
                  per_minute: int = MAX_PER_MINUTE, publish: bool = False,
-                 test_hosts: frozenset[str] = frozenset(), languages: dict[int, str] | None = None) -> None:
-        if not allowed_chats:
+                 test_hosts: frozenset[str] = frozenset(), languages: dict[int, str] | None = None,
+                 allowed_names: frozenset[str] = frozenset()) -> None:
+        if not allowed_chats and not allowed_names:
             raise ConfigError("TELEGRAM_ALLOWED_CHATS is empty: refusing to serve everyone with your model")
-        self.api, self.provider, self.allowed, self.out_dir = api, provider, allowed_chats, Path(out_dir)
+        self.api, self.provider, self.allowed, self.out_dir = api, provider, set(allowed_chats), Path(out_dir)
+        self.names = allowed_names
+        self.people = self._load_people()  # user name -> chat id
+        self.allowed |= set(self.people.values())
+        self.login_timeout: float = LOGIN_TIMEOUT
         self.sessions: dict[int, Session] = {}  # chat id -> its current document
         self.lock = threading.Lock()  # guards `sessions` and `Session.waiting`
         self.limit = RateLimit(per_minute)
@@ -305,10 +327,37 @@ class Bot:
 
     @classmethod
     def from_env(cls, provider: LLMProvider, transport: Transport = urllib_transport) -> "Bot":
-        """Build a bot from TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_CHATS (comma-separated chat ids)."""
-        allowed = {int(x) for x in env("TELEGRAM_ALLOWED_CHATS").replace(" ", "").split(",") if x}
-        return cls(TelegramApi(env("TELEGRAM_BOT_TOKEN"), transport), provider, allowed, per_minute=_limit_from_env(),
+        """Build a bot from TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_CHATS (comma-separated chat ids and @names)."""
+        token = env("TELEGRAM_BOT_TOKEN")
+        allowed, names = _people_from_env()
+        return cls(TelegramApi(token, transport), provider, allowed, allowed_names=names, per_minute=_limit_from_env(),
                    publish=_publish_from_env(), test_hosts=_hosts_from_env())
+
+    # --- the allow-list ---
+
+    def _load_people(self) -> dict[str, int]:
+        """The chats of the listed user names that have written before. A name that left the list loses its access here."""
+        try:
+            saved = json.loads((self.out_dir / PEOPLE_FILE).read_text(encoding="utf-8"))
+            return {name: chat for name, chat in saved.items() if name in self.names and type(chat) is int}
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    def _admit(self, chat: dict) -> bool:
+        """True when this private chat belongs to a listed user name that writes for the first time.
+
+        The name works once, like an invitation: from then on the chat id counts, because a name can be given up and taken by a stranger."""
+        name = str(chat.get("username") or "").lower()
+        if chat.get("type") != "private" or name not in self.names or name in self.people:
+            return False
+        self.people[name] = chat["id"]
+        self.allowed.add(chat["id"])
+        try:
+            self.out_dir.mkdir(parents=True, exist_ok=True)
+            (self.out_dir / PEOPLE_FILE).write_text(json.dumps(self.people), encoding="utf-8")
+        except OSError as exc:
+            print(f"the chat of a listed user name was not saved: {exc}", flush=True)
+        return True
 
     # --- the language of a chat ---
 
@@ -480,18 +529,45 @@ class Bot:
             print(f"picture of {target} failed: {redact(str(exc))}", flush=True)
             self._say_quietly(session.chat_id, text + "\n" + tr(language, "picture.failed"))
 
+    def ask_login(self, session: Session, run_dir: Path) -> dict[str, str] | None:
+        """The values for signing in that the tests read, from the person who started the run. Empty without an answer, None after a cancel."""
+        names = credentials_needed(run_dir)
+        if not names:
+            return {}
+        language = session.language
+        with self.lock:
+            session.login = names
+        self._say_quietly(session.chat_id, tr(language, "login.ask", url=session.test_url, names="\n".join(names), minutes=int(self.login_timeout // 60)),
+                          [[(tr(language, "btn.nologin"), f"nologin:{session.id}")]])
+        try:
+            values = session.login_answer.get(timeout=self.login_timeout)
+        except queue.Empty:
+            values = {}
+        finally:
+            with self.lock:
+                session.login = ()
+        if values is not None:
+            self._say_quietly(session.chat_id, tr(language, "login.taken" if values else "login.none"))
+        return values
+
     def run_generated_tests(self, session: Session, run_dir: Path) -> None:
         """Execute the tests of a finished run on the allowed site and send the result with pictures. A failure is only reported."""
         chat_id = session.chat_id
         session.marks["tests"] = "run"
         self.show_progress(session)
+        values = self.ask_login(session, run_dir)
+        if values is None:
+            session.marks["tests"] = "failed"
+            return
+        self.show_progress(session)
+        secrets = tuple(values.values())
         try:
-            data = run_tests(run_dir, url=session.test_url, settings=settings_from_env(), timeout=TEST_TIMEOUT, build=True)
+            data = run_tests(run_dir, url=session.test_url, settings=values, timeout=TEST_TIMEOUT, build=True)
         except Exception as exc:  # the run itself is done; the chat must still get its closing message
-            print(f"tests were not run: {type(exc).__name__}: {redact(str(exc))}", flush=True)
+            print(f"tests were not run: {type(exc).__name__}: {redact(str(exc), secrets)}", flush=True)
             session.marks["tests"] = "failed"
             self.show_progress(session)
-            self._say_quietly(chat_id, tr(session.language, "tests.failed", error=redact(str(exc))[:300]))
+            self._say_quietly(chat_id, tr(session.language, "tests.failed", error=redact(str(exc), secrets)[:300]))
             return
         session.marks["tests"] = "done"
         self.show_progress(session)
@@ -587,7 +663,7 @@ class Bot:
         chat_id = message.get("chat", {}).get("id")
         if chat_id is None:
             return
-        if chat_id not in self.allowed:
+        if chat_id not in self.allowed and not self._admit(message["chat"]):
             self._on_guest(chat_id, query, message)
             return
         serve, warn = self.limit.allow(chat_id)
@@ -601,6 +677,10 @@ class Bot:
         self._bury(chat_id)
         text = message.get("text") or ""
         text = KEYS.get(text.strip(), text)
+        session = self._running(chat_id)
+        if session and session.login and text and not text.startswith("/"):
+            self._on_login(session, text, message.get("message_id"))
+            return
         if chat_id not in self.languages:
             self.held[chat_id] = message
             self.ask_language(chat_id)
@@ -608,6 +688,26 @@ class Bot:
             self._on_command(chat_id, _command(text))
         else:
             self._on_requirements(chat_id, message)
+
+    def _on_login(self, session: Session, text: str, message_id: int | None) -> None:
+        """Take the values the tests wait for and delete the message that carried them. They are not logged, saved or shown to a model."""
+        chat_id = session.chat_id
+        try:
+            self.api.call("deleteMessage", {"chat_id": chat_id, "message_id": message_id})
+        except ApiError:
+            self._say_quietly(chat_id, self.tr(chat_id, "login.undeleted"))
+        values = [line.strip() for line in text.splitlines() if line.strip()]
+        with self.lock:
+            names = session.login
+            fits = len(values) == len(names) and all(len(v) >= 4 for v in values)
+            if names and fits:
+                session.login = ()
+        if not names:
+            return
+        if fits:
+            session.login_answer.put(dict(zip(names, values)))
+        else:
+            self.say(chat_id, self.tr(chat_id, "login.wrong", n=len(names), names="\n".join(names)))
 
     def _on_guest(self, chat_id: int, query: dict | None, message: dict) -> None:
         """Serve a person who is not on the allow-list: a choice of language, a greeting and the pages about the project.
@@ -781,6 +881,9 @@ class Bot:
                     note, busy = self.tr(chat_id, "busy.other"), True
             elif action == "cancel":
                 self._cancel(chat_id)
+            elif action == "nologin" and session.login:
+                session.login = ()
+                session.login_answer.put({})
             elif not self._decide(session, token, action):
                 note = self.tr(chat_id, "button.old")
             if not busy:  # the start buttons stay usable while the bot is busy
@@ -812,6 +915,9 @@ class Bot:
             waiting = bool(session and session.waiting)
             if session:
                 session.cancelled.set()
+                if session.login:  # the tests wait for the values: nothing more comes
+                    session.login = ()
+                    session.login_answer.put(None)
         if not session:
             self.say(chat_id, self.tr(chat_id, "cancel.none"))
         elif not session.thread:

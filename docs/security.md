@@ -33,7 +33,9 @@
   With `--url` the container still has no network. The test code can only send lines through a pipe, and `browser.py` accepts a fixed list of actions with
   text arguments: no script, no file, no address of another site. The browser is a fresh Chrome without the profile of the person, and its resolver
   knows only the host of the tested site, so neither a test nor a redirect reaches the local network. The values of `R2T_SETTING_*` are visible to
-  the tests and to the tested site: use accounts made for tests. The bot does this only for the hosts in `TELEGRAM_TEST_HOSTS`. Run generated tests only in a throwaway environment (container or VM without secrets or network).
+  the tests and to the tested site: use accounts made for tests. The bot does this only for the hosts in `TELEGRAM_TEST_HOSTS`,
+  and it takes the values from the person in the chat: they are not written to a file or a log, no model gets them, and they are cut out of the results.
+  They do pass through Telegram, and a picture of a page may show the user name. Run generated tests only in a throwaway environment (container or VM without secrets or network).
 - **Dry run by default, and a guard in code.** `publish` sends nothing without `--apply`. It also refuses, dry run included, a run
   whose `run.json` is not `done`, whose review is missing, has an open `[blocker]` finding or an unreadable verdict, or whose `tasks.md` /
   `test-model.md` differ from the SHA-256 recorded when the run finished. Each file is read once; the text that was hashed is the text sent. The verdict written by the model is not trusted alone.
