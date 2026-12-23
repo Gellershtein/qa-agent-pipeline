@@ -1,0 +1,112 @@
+"""People who are not on the allow-list read the pages about the project and reach nothing else."""
+import json
+
+import pytest
+
+from qa_agent_pipeline.bot_about import document, pages
+from qa_agent_pipeline.bot_texts import CHOOSE
+from qa_agent_pipeline.providers import FakeProvider
+from qa_agent_pipeline.telegram_bot import GUEST_COMMANDS, GUEST_PER_MINUTE, GUESTS_PER_MINUTE, Bot, TelegramApi
+from test_telegram import FakeTelegram
+
+GUEST = 419900000
+
+
+class NoModel(FakeProvider):
+    def complete(self, *args, **kwargs):
+        raise AssertionError("a guest reached the model")
+
+
+@pytest.fixture
+def world(tmp_path):
+    t = FakeTelegram()
+    return Bot(TelegramApi("TOKEN", t), NoModel(), {1}, tmp_path, languages={1: "ru"}), t
+
+
+def write(bot, chat=GUEST, kind="private", **message):
+    bot.handle({"message": {"chat": {"id": chat, "type": kind}, **message}})
+
+
+def press(bot, data, chat=GUEST):
+    bot.handle({"callback_query": {"id": "Q", "data": data, "message": {"message_id": 5, "chat": {"id": chat, "type": "private"}}}})
+
+
+def shown(t):
+    """The text and the callback data of the last message that was edited."""
+    last = json.loads(t.sent("editMessageText")[-1])
+    return last["text"], [b["callback_data"] for row in last["reply_markup"]["inline_keyboard"] for b in row]
+
+
+def test_a_guest_chooses_a_language_and_reads_the_pages(world):
+    bot, t = world
+    write(bot, text="/start")
+    assert t.texts() == [CHOOSE]
+    press(bot, "lang:en")
+    text, buttons = shown(t)
+    assert "allow-list" in text and str(GUEST) in text and buttons == ["about:en"]
+    press(bot, "about:en")
+    text, buttons = shown(t)
+    assert len(buttons) == len(pages("en")) + 1
+    press(bot, "about:en:2")
+    text, buttons = shown(t)
+    assert text.startswith(pages("en")[2][0]) and buttons == ["about:en:1", "about:en", "about:en:3"]
+    press(bot, "about:en:all")
+    assert t.file_names() == ["about.md"]
+
+
+@pytest.mark.parametrize("message", [
+    {"text": "Users can log in with email and password."}, {"text": "/example"}, {"text": "/status"}, {"text": "/cancel"},
+    {"document": {"file_name": "r.md", "file_id": "x", "file_size": 10}, "caption": "run it"},
+])
+def test_a_guest_cannot_start_or_store_anything(world, tmp_path, message):
+    bot, t = world
+    write(bot, **message)
+    for data in ("all:1", "pub:1", "steps:1", "example", "cancel:1", "retry:1:2", "fix", "stop", "about:xx", "about:ru:99", "about:ru:-1", "about:ru:²", "lang:xx"):
+        press(bot, data)
+    assert bot.sessions == {} and bot.held == {} and bot.languages == {1: "ru"} and list(tmp_path.iterdir()) == []
+    assert not t.sent("sendDocument") and not t.sent("getFile") and set(t.texts()) == {CHOOSE}
+
+
+def test_a_flood_of_a_guest_is_ignored_and_does_not_touch_the_allowed_chats(world):
+    bot, t = world
+    for _ in range(GUEST_PER_MINUTE + 30):
+        write(bot, text="hello")
+    assert len(t.texts()) == GUEST_PER_MINUTE
+    for chat in range(1000, 1000 + 2000):
+        write(bot, chat=chat, text="hello")
+    assert len(t.texts()) == GUESTS_PER_MINUTE and len(bot.guest_limit.seen) <= 1001
+    write(bot, chat=1, text="/status")
+    assert "ничего не запущено" in t.texts()[-1]
+
+
+def test_groups_get_no_answer(world):
+    bot, t = world
+    write(bot, kind="group", text="/start")
+    assert t.calls == []
+
+
+def test_an_allowed_chat_reads_the_pages_without_losing_the_greeting(world):
+    bot, t = world
+    write(bot, chat=1, text="/start")
+    press(bot, t.buttons()["about"], chat=1)
+    assert t.texts()[-1].startswith("📚 О проекте") and not t.sent("editMessageText")
+    press(bot, "about:ru:0", chat=1)
+    assert shown(t)[0].startswith(pages("ru")[0][0])
+    write(bot, chat=1, text="/about")
+    assert t.texts()[-1].startswith("📚 О проекте")
+
+
+def test_guests_see_a_short_menu_and_allowed_chats_the_full_one(world):
+    bot, t = world
+    bot.prepare()
+    menus = [json.loads(b) for b in t.sent("setMyCommands")]
+    assert [c["command"] for c in menus[0]["commands"]] == list(GUEST_COMMANDS)
+    assert menus[-1]["scope"] == {"type": "chat", "chat_id": 1} and len(menus[-1]["commands"]) > len(GUEST_COMMANDS)
+
+
+def test_the_pages_are_complete_in_both_languages_and_fit_a_message():
+    assert len(pages("ru")) == len(pages("en")) == 9
+    for language in ("ru", "en"):
+        for title, text in pages(language):
+            assert title and text and len(title) < 60 and len(title) + len(text) < 3500
+        assert document(language).count("\n## ") == 9

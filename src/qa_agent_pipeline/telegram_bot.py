@@ -1,7 +1,8 @@
 """Telegram front end: requirements arrive as a message or file, a menu and buttons steer the run, artifacts go back as files.
 
 It adds no analysis of its own; it calls `run_pipeline` in a background thread and follows it through a `RunControl`.
-Only chats on the allow-list are served, so a stranger cannot spend the owner's model quota, and masking happens inside
+Only chats on the allow-list can start a run, so a stranger cannot spend the owner's model quota; a guest reads the pages about the
+project and nothing else. Masking happens inside
 the pipeline before any model call. A button can repeat a step or cancel a run, never skip a gate or a blocker.
 With TELEGRAM_TEST_HOSTS the generated tests of a finished run are executed against a site that the owner allowed, see `testrun`.
 With TELEGRAM_PUBLISH=on a button also publishes the tasks to Jira and the cases to Qase as soon as their step is done.
@@ -25,6 +26,7 @@ from urllib.parse import urlparse
 
 from .agents import AGENTS, AgentSpec
 from .autotests import MISSING_FILE
+from .bot_about import document, pages
 from .bot_texts import CHOOSE, DEFAULT, LANGUAGES, localized, numbers, tr
 from .connectors.errors import ApiError, ConfigError
 from .connectors.http import Transport, env, http_timeout, redact, urllib_transport
@@ -48,7 +50,10 @@ MAX_PER_MINUTE = 20  # messages, commands and buttons served per chat in a minut
 # severity stop the run too. R2T_ON_INJECTION is for the command line and never weakens the bot.
 BOT_DEFAULT_POLICY = "strict"
 
-COMMANDS = ("start", "example", "status", "cancel", "language", "help")  # the menu next to the input field
+COMMANDS = ("start", "about", "example", "status", "cancel", "language", "help")  # the menu next to the input field
+GUEST_COMMANDS = ("start", "about", "language")  # the menu of everybody who is not on the allow-list
+GUEST_PER_MINUTE = 15  # messages and buttons served per guest in a minute
+GUESTS_PER_MINUTE = 90  # and of all guests together
 LANGUAGE_FILE = "bot-languages.json"  # in the folder of the runs: chat id -> language, so a restart does not ask again
 TEST_TIMEOUT = 600  # seconds for all tests of a run
 MAX_TEST_PHOTOS = 3  # pictures of failed tests that go to the chat; the rest stays in the run folder
@@ -288,6 +293,7 @@ class Bot:
         self.sessions: dict[int, Session] = {}  # chat id -> its current document
         self.lock = threading.Lock()  # guards `sessions` and `Session.waiting`
         self.limit = RateLimit(per_minute)
+        self.guest_limit, self.all_guests = RateLimit(GUEST_PER_MINUTE), RateLimit(GUESTS_PER_MINUTE)
         self.test_hosts = test_hosts
         self.publish = publish  # the owner allows the chats to create items in Jira and Qase
         self.decision_timeout: float = DECISION_TIMEOUT
@@ -319,6 +325,13 @@ class Bot:
         """Show the buttons with the languages."""
         self.say(chat_id, CHOOSE, [[(name, f"lang:{code}") for code, name in LANGUAGES.items()]])
 
+    def _set_menu(self, chat_id: int, code: str) -> None:
+        """Give an allowed chat the full command menu in its language."""
+        try:
+            self.api.call("setMyCommands", {"commands": _menu(code), "scope": {"type": "chat", "chat_id": chat_id}})
+        except ApiError as exc:
+            print(f"warning: {exc}", flush=True)
+
     def _set_language(self, chat_id: int, code: str) -> None:
         """Remember the language, translate the command menu of the chat and go on with the message that waited for the choice."""
         first = chat_id not in self.languages
@@ -328,10 +341,7 @@ class Bot:
             (self.out_dir / LANGUAGE_FILE).write_text(json.dumps(self.languages), encoding="utf-8")
         except OSError as exc:
             print(f"the language was not saved: {exc}", flush=True)
-        try:
-            self.api.call("setMyCommands", {"commands": _menu(code), "scope": {"type": "chat", "chat_id": chat_id}})
-        except ApiError as exc:
-            print(f"warning: {exc}", flush=True)
+        self._set_menu(chat_id, code)
         session = self.sessions.get(chat_id)
         if session:
             session.language = code
@@ -562,11 +572,14 @@ class Bot:
         return "" if _URL.sub("", text).strip() else "link", text
 
     def handle(self, update: dict) -> None:
-        """Process one update. Everything from a chat outside the allow-list is ignored without an answer."""
+        """Process one update. A chat outside the allow-list only gets the pages about the project."""
         query = update.get("callback_query")
         message = (query or {}).get("message") or update.get("message") or {}
         chat_id = message.get("chat", {}).get("id")
-        if chat_id is None or chat_id not in self.allowed:
+        if chat_id is None:
+            return
+        if chat_id not in self.allowed:
+            self._on_guest(chat_id, query, message)
             return
         serve, warn = self.limit.allow(chat_id)
         if not serve:
@@ -586,13 +599,79 @@ class Bot:
         else:
             self._on_requirements(chat_id, message)
 
+    def _on_guest(self, chat_id: int, query: dict | None, message: dict) -> None:
+        """Serve a person who is not on the allow-list: a choice of language, a greeting and the pages about the project.
+
+        Nothing a guest sends is stored, downloaded or shown to the model. Groups and everything over the limits get no answer."""
+        if message.get("chat", {}).get("type") != "private":
+            return
+        if len(self.guest_limit.seen) > 1000:
+            self.guest_limit.seen.clear()
+            self.guest_limit.warned.clear()
+        if not self.guest_limit.allow(chat_id)[0] or not self.all_guests.allow(0)[0]:
+            return
+        action, _, rest = ((query or {}).get("data") or "").partition(":")
+        if action == "about":
+            self.show_about(chat_id, rest, message.get("message_id"))
+        elif action == "lang" and rest in LANGUAGES:
+            text = tr(rest, "guest", chat=chat_id)
+            self._show(chat_id, text, [[(tr(rest, "btn.about"), f"about:{rest}")]], message.get("message_id"))
+        else:
+            self.ask_language(chat_id)
+        if query:
+            self._answer(query)
+
+    def show_about(self, chat_id: int, rest: str, message_id: int | None = None) -> None:
+        """The list of pages (`ru`), one page (`ru:2`) or all of them as a file (`ru:all`), in place of the message `message_id`."""
+        language, _, which = rest.partition(":")
+        if language not in LANGUAGES:
+            return
+        found = pages(language)
+        if which == "all":
+            self._bury(chat_id)
+            self.api.send_document(chat_id, "about.md", document(language).encode(), tr(language, "project.file"))
+        elif which.isascii() and which.isdigit() and int(which) < len(found):
+            n = int(which)
+            row = [(tr(language, "btn.about.index"), f"about:{language}")]
+            if n:
+                row.insert(0, ("⬅️", f"about:{language}:{n - 1}"))
+            if n + 1 < len(found):
+                row.append(("➡️", f"about:{language}:{n + 1}"))
+            self._show(chat_id, "\n\n".join(found[n]), [row], message_id)
+        else:
+            topics = [[(title, f"about:{language}:{n}")] for n, (title, _) in enumerate(found)]
+            self._show(chat_id, tr(language, "project.index"), [*topics, [(tr(language, "btn.about.all"), f"about:{language}:all")]], message_id)
+
+    def _show(self, chat_id: int, text: str, buttons: list[list[tuple[str, str]]], message_id: int | None) -> None:
+        """Put a text of the program, never of a person or a model, in place of a message, or send it when that is not possible."""
+        params = {"chat_id": chat_id, "text": text, "reply_markup": _keyboard(buttons)}
+        if message_id is not None:
+            try:
+                self.api.call("editMessageText", {**params, "message_id": message_id})
+                return
+            except ApiError as exc:
+                if "not modified" in str(exc):  # the same button twice
+                    return
+        self._bury(chat_id)
+        self.api.call("sendMessage", params)
+
+    def _answer(self, query: dict, note: str = "") -> None:
+        """Tell Telegram that a button was handled. It accepts this only for a short time, so a failure is ignored."""
+        try:
+            self.api.call("answerCallbackQuery", {"callback_query_id": query.get("id"), "text": note})
+        except ApiError:
+            pass
+
     def _on_command(self, chat_id: int, command: str) -> None:
         """Answer a command of the menu."""
         if command in ("/start", "/help"):
             publish = self.tr(chat_id, "publish.on" if self.publish else "publish.off")
             tests = self.tr(chat_id, "tests.on", hosts=", ".join(sorted(self.test_hosts))) if self.test_hosts else self.tr(chat_id, "tests.off")
             text = self.tr(chat_id, "welcome", publish=publish) if command == "/start" else self.tr(chat_id, "help", publish=publish, tests=tests)
-            self.say(chat_id, text, [[(self.tr(chat_id, "btn.example"), "example")]])
+            language = self.languages.get(chat_id, DEFAULT)
+            self.say(chat_id, text, [[(self.tr(chat_id, "btn.example"), "example")], [(self.tr(chat_id, "btn.about"), f"about:{language}:new")]])
+        elif command == "/about":
+            self.show_about(chat_id, self.languages.get(chat_id, DEFAULT))
         elif command == "/language":
             self.ask_language(chat_id)
         elif command == "/example":
@@ -669,6 +748,8 @@ class Bot:
             self._set_language(chat_id, rest)
         elif chat_id not in self.languages:
             self.ask_language(chat_id)
+        elif action == "about":  # from the greeting the list opens as a new message, so the greeting stays
+            self.show_about(chat_id, rest, None if rest.endswith(":new") else message.get("message_id"))
         elif action == "example":
             self._offer_example(chat_id)
         elif action == "fix":
@@ -690,10 +771,7 @@ class Bot:
                 note = self.tr(chat_id, "button.old")
             if not busy:  # the start buttons stay usable while the bot is busy
                 self._drop_buttons(chat_id, message.get("message_id"))
-        try:
-            self.api.call("answerCallbackQuery", {"callback_query_id": query.get("id"), "text": note})
-        except ApiError:
-            pass  # Telegram accepts the answer only for a short time; the action itself is done
+        self._answer(query, note)
 
     # --- the run ---
 
@@ -806,9 +884,11 @@ class Bot:
         try:
             name = self.api.call("getMe").get("username", "")
             for code, extra in (("en", {}), ("ru", {"language_code": "ru"})):  # English for every app that is not in Russian
-                self.api.call("setMyCommands", {"commands": _menu(code), **extra})
+                self.api.call("setMyCommands", {"commands": _menu(code, GUEST_COMMANDS), **extra})
                 self.api.call("setMyDescription", {"description": tr(code, "about"), **extra})
                 self.api.call("setMyShortDescription", {"short_description": tr(code, "about.short"), **extra})
+            for chat_id, code in self.languages.items():
+                self._set_menu(chat_id, code)
         except ApiError as exc:
             if exc.status in (401, 404):
                 raise ConfigError("Telegram rejected TELEGRAM_BOT_TOKEN: check it with @BotFather") from None
@@ -841,9 +921,9 @@ class Bot:
                     print(f"error handling update {update.get('update_id')}: {exc}", flush=True)
 
 
-def _menu(language: str) -> list[dict]:
+def _menu(language: str, commands: tuple[str, ...] = COMMANDS) -> list[dict]:
     """The command menu in one language."""
-    return [{"command": c, "description": tr(language, f"cmd.{c}")} for c in COMMANDS]
+    return [{"command": c, "description": tr(language, f"cmd.{c}")} for c in commands]
 
 
 def _command(text: str) -> str:

@@ -42,7 +42,7 @@ qa-agent-pipeline = "qa_agent_pipeline.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-qa_agent_pipeline = ["skills/*/SKILL.md", "agent_defs/*.md"]
+qa_agent_pipeline = ["skills/*/SKILL.md", "agent_defs/*.md", "about/*/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
