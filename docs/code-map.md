@@ -19,8 +19,8 @@ pipeline.py       orchestrator: runs the agents in order, owns run.json and the 
 review → tasks → test model → autotests → autotests review → report
    ▼
 publish.py        guard (status, blocker, hashes), order Jira → Qase, receipt published.json
-evidence.py       screenshots of what the receipt lists (`req2test evidence`)
-cleanup.py        deletes what the receipt lists (`req2test cleanup`)
+evidence.py       screenshots of what the receipt lists (`qa-agent-pipeline evidence`)
+cleanup.py        deletes what the receipt lists (`qa-agent-pipeline cleanup`)
    │  connectors/jira*.py, connectors/qase*.py, connectors/agent.py
    ▼
 Jira tasks, Qase cases
@@ -30,7 +30,7 @@ Jira tasks, Qase cases
 
 | Module | Role | Called by |
 |---|---|---|
-| `cli.py` | the `req2test` command: `run`, `publish`, `eval`, `corpus`, `run-tests`, `export`, `bot`, `doctor`, `init`, `providers`; maps errors to exit codes 0 / 1 / 2 | the user |
+| `cli.py` | the `qa-agent-pipeline` command: `run`, `publish`, `eval`, `corpus`, `run-tests`, `export`, `bot`, `doctor`, `init`, `providers`; maps errors to exit codes 0 / 1 / 2 | the user |
 | `pipeline.py` | the orchestrator: masking, scan, the agents in order, gates, escalation, artifacts, `run.json` | `cli.py`, `telegram_bot.py`, `evals/runner.py` |
 | `agents.py` | the list of agents (`AgentSpec`): id, artifact, required sections, formats, validator; builds each system prompt | `pipeline.py` |
 | `defs.py` | reads `agent_defs/*.md` and `skills/*/SKILL.md` and composes the prompt | `agents.py`, `export.py` |
@@ -80,8 +80,8 @@ How a case becomes a verdict: `model.py` loads the case → `runner.py` runs the
 
 | Folder | What |
 |---|---|
-| `src/req2test/skills/<name>/SKILL.md` | the task of an agent: when to use it, input, algorithm, output contract, limits, injection defence, done criteria |
-| `src/req2test/agent_defs/<id>.md` | the role of an agent, its permissions and the skill it uses |
+| `src/qa_agent_pipeline/skills/<name>/SKILL.md` | the task of an agent: when to use it, input, algorithm, output contract, limits, injection defence, done criteria |
+| `src/qa_agent_pipeline/agent_defs/<id>.md` | the role of an agent, its permissions and the skill it uses |
 | `evals/cases/*.json` | the golden dataset: input, expected and forbidden behaviour, checks |
 | `evals/fixtures/` | a good and a bad answer for the cases that need proof that their checks work |
 | `examples/` | sample requirements and a sample run |

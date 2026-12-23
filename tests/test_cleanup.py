@@ -1,14 +1,14 @@
-"""`req2test cleanup` deletes exactly what a run created, and nothing without --apply."""
+"""`qa-agent-pipeline cleanup` deletes exactly what a run created, and nothing without --apply."""
 import json
 
 import pytest
 
-import req2test.cleanup as cleanup_mod
-from req2test.cleanup import cleanup_run
-from req2test.cli import main
-from req2test.connectors.errors import ApiError, ConfigError
-from req2test.connectors.jira import JiraTracker
-from req2test.connectors.qase import QaseManagement
+import qa_agent_pipeline.cleanup as cleanup_mod
+from qa_agent_pipeline.cleanup import cleanup_run
+from qa_agent_pipeline.cli import main
+from qa_agent_pipeline.connectors.errors import ApiError, ConfigError
+from qa_agent_pipeline.connectors.jira import JiraTracker
+from qa_agent_pipeline.connectors.qase import QaseManagement
 
 
 class Server:
@@ -28,7 +28,7 @@ class Server:
         return 200, json.dumps(self.items[path]).encode()
 
 
-def issue(key, labels=("req2test",)):
+def issue(key, labels=("qa-agent-pipeline",)):
     return {f"/rest/api/3/issue/{key}": {"key": key, "fields": {"labels": list(labels)}}}
 
 
@@ -78,7 +78,7 @@ def test_an_unmarked_issue_stops_the_cleanup_and_a_repeat_continues(tmp_path, mo
 
 
 def test_a_moved_issue_is_not_deleted():
-    server = Server({"/rest/api/3/issue/PROJ-1": {"key": "OTHER-5", "fields": {"labels": ["req2test"]}}})
+    server = Server({"/rest/api/3/issue/PROJ-1": {"key": "OTHER-5", "fields": {"labels": ["qa-agent-pipeline"]}}})
     with pytest.raises(ApiError):
         tracker(server).delete_issues(["PROJ-1"], lambda key: None)
     assert server.deleted == []
@@ -93,7 +93,7 @@ def test_an_item_that_is_already_gone_counts_as_deleted():
 
 def test_qase_rest_checks_the_tag():
     server = Server({
-        "/v1/case/DEMO/1": {"result": {"id": 1, "tags": [{"title": "req2test"}]}},
+        "/v1/case/DEMO/1": {"result": {"id": 1, "tags": [{"title": "qa-agent-pipeline"}]}},
         "/v1/case/DEMO/2": {"result": {"id": 2, "tags": []}},
     })
     with pytest.raises(ApiError, match="DEMO-2"):

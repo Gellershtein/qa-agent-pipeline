@@ -2,7 +2,7 @@
 
 Owns: payload building (ADF description, labels), duplicate detection and issue creation.
 With `dry_run` (the default) it builds payloads only and never calls Jira. Never edits anything;
-deletes only on `req2test cleanup --apply`, by key and only what carries the `req2test` mark.
+deletes only on `qa-agent-pipeline cleanup --apply`, by key and only what carries the `qa-agent-pipeline` mark.
 Called by the pipeline's publish step through the `TaskTracker` interface.
 """
 from __future__ import annotations
@@ -17,7 +17,7 @@ from .http import JsonClient, Transport, basic_auth, env, require_https, urllib_
 from .parse import TaskItem, parse_tasks
 
 # Label put on every created issue; also the key for finding earlier issues.
-LABEL = "req2test"
+LABEL = "qa-agent-pipeline"
 # Jira summary limit (characters).
 MAX_SUMMARY = 250
 # Safe cap for the description text, below the Jira field limit.
@@ -155,7 +155,7 @@ class JiraTracker(TaskTracker):
     def delete_issues(self, keys: list[str], on_deleted: Callable[[str], None]) -> None:
         """Delete issues one by one and call `on_deleted` after each. An issue that is already gone counts as deleted.
 
-        An issue without the `req2test` label, or one that now has another key, stops the cleanup: it is not ours to delete."""
+        An issue without the `qa-agent-pipeline` label, or one that now has another key, stops the cleanup: it is not ours to delete."""
         for key in [] if self.dry_run else keys:
             try:
                 issue = self.client.request("GET", f"/rest/api/3/issue/{key}", params={"fields": "labels"})

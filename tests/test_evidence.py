@@ -1,14 +1,14 @@
-"""`req2test evidence`: a picture of every published item, and no cleanup without it."""
+"""`qa-agent-pipeline evidence`: a picture of every published item, and no cleanup without it."""
 import json
 from contextlib import contextmanager
 
 import pytest
 
-import req2test.cleanup as cleanup_mod
-import req2test.evidence as evidence
-from req2test.cleanup import cleanup_run
-from req2test.cli import main
-from req2test.connectors.errors import ConfigError
+import qa_agent_pipeline.cleanup as cleanup_mod
+import qa_agent_pipeline.evidence as evidence
+from qa_agent_pipeline.cleanup import cleanup_run
+from qa_agent_pipeline.cli import main
+from qa_agent_pipeline.connectors.errors import ConfigError
 
 
 @pytest.fixture(autouse=True)
@@ -118,7 +118,7 @@ def test_the_sign_in_window_is_an_ordinary_chrome_with_a_private_profile(tmp_pat
 
 @pytest.mark.parametrize("signed, says", [(True, "Screenshots: 3"), (False, "sign in once")])
 def test_publishing_takes_the_screenshots_by_itself_after_the_first_sign_in(run, monkeypatch, capsys, signed, says):
-    from req2test import cli
+    from qa_agent_pipeline import cli
 
     monkeypatch.setenv("R2T_BROWSER_PROFILE", str(run / "profile"))
     if signed:
@@ -129,7 +129,7 @@ def test_publishing_takes_the_screenshots_by_itself_after_the_first_sign_in(run,
 
 
 def test_a_failed_screenshot_does_not_fail_the_publish(run, monkeypatch, capsys):
-    from req2test import cli
+    from qa_agent_pipeline import cli
 
     monkeypatch.setattr(evidence, "signed_in", lambda: True)
     monkeypatch.setattr(evidence.capture, "__defaults__", (evidence.TARGETS, Camera(fail_on="PROJ-2")))
@@ -138,7 +138,7 @@ def test_a_failed_screenshot_does_not_fail_the_publish(run, monkeypatch, capsys)
 
 
 def test_a_dry_run_takes_no_screenshots(run, capsys):
-    from req2test import cli
+    from qa_agent_pipeline import cli
 
     cli._capture_published(run, ("jira",), applied=False)
     assert capsys.readouterr().out == "" and not (run / "evidence").exists()
@@ -155,7 +155,7 @@ def test_one_picture_shows_the_whole_list(run):
     assert evidence.capture_list(run, "jira", shot) == run / "evidence" / "jira-list.png"
     assert evidence.capture_list(run, "qase", shot).is_file()
     assert seen[0] == ("https://x.atlassian.net/issues/?jql=key%20in%20%28PROJ-1%2CPROJ-2%29%20ORDER%20BY%20key%20ASC", ["PROJ-1", "PROJ-2"], "")
-    assert seen[1] == ("https://app.qase.io/project/DEMO", ["DEMO-1"], f"req2test {run.name}")
+    assert seen[1] == ("https://app.qase.io/project/DEMO", ["DEMO-1"], f"qa-agent-pipeline {run.name}")
 
 
 def test_the_list_uses_the_suite_of_the_receipt(run):

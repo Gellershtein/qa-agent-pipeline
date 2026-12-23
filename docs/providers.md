@@ -1,6 +1,6 @@
 # Providers
 
-Pick a provider with `--provider` or `R2T_PROVIDER`. `req2test providers` lists the names.
+Pick a provider with `--provider` or `R2T_PROVIDER`. `qa-agent-pipeline providers` lists the names.
 Settings come from the environment or a local `.env` (see `.env.example`); real environment variables win over `.env`.
 
 | Provider | Needs | Variables |
@@ -12,10 +12,10 @@ Settings come from the environment or a local `.env` (see `.env.example`); real 
 | `openai-compatible` | a server with `/v1/chat/completions` | `R2T_OPENAI_BASE_URL`, `R2T_OPENAI_MODEL` (required), `R2T_OPENAI_API_KEY` |
 
 `R2T_CLAUDE_MODEL` also selects the model of the publishing agents in MCP mode (default `claude-sonnet-5-5`).
-`R2T_JUDGE` and `R2T_JUDGE_MODEL` choose the judge of `req2test eval`, see [evals](evals.md).
+`R2T_JUDGE` and `R2T_JUDGE_MODEL` choose the judge of `qa-agent-pipeline eval`, see [evals](evals.md).
 
-Check what is set up with `req2test doctor`: it lists Python, the providers and connectors it can find, says what to do next, and sends
-nothing. `req2test init` creates a local `.env` from `.env.example` (read-only for you, never overwrites). Both are described in
+Check what is set up with `qa-agent-pipeline doctor`: it lists Python, the providers and connectors it can find, says what to do next, and sends
+nothing. `qa-agent-pipeline init` creates a local `.env` from `.env.example` (read-only for you, never overwrites). Both are described in
 [getting-started](getting-started.md). The variables of the connectors and the size limits are in the table in [connectors](connectors.md).
 
 ## fake
@@ -29,8 +29,8 @@ CLI mode runs `claude -p` with the agent prompt as the system prompt, and with t
 so the same input behaves the same on any machine. API mode uses the Anthropic SDK.
 
 ```bash
-req2test run examples/requirements.md --provider claude
-R2T_CLAUDE_MODE=api R2T_CLAUDE_MODEL=<model id> req2test run examples/requirements.md
+qa-agent-pipeline run examples/requirements.md --provider claude
+R2T_CLAUDE_MODE=api R2T_CLAUDE_MODEL=<model id> qa-agent-pipeline run examples/requirements.md
 ```
 
 ## Codex
@@ -42,7 +42,7 @@ R2T_CLAUDE_MODE=api R2T_CLAUDE_MODEL=<model id> req2test run examples/requiremen
 ```bash
 # Ollama
 R2T_OPENAI_BASE_URL=http://localhost:11434/v1 R2T_OPENAI_MODEL=<local model name> \
-  req2test run examples/requirements.md --provider openai-compatible
+  qa-agent-pipeline run examples/requirements.md --provider openai-compatible
 # LM Studio: http://localhost:1234/v1      vLLM: http://localhost:8000/v1
 ```
 
@@ -52,4 +52,4 @@ R2T_OPENAI_BASE_URL=http://localhost:11434/v1 R2T_OPENAI_MODEL=<local model name
 context in use, `OLLAMA_CONTEXT_LENGTH` of the Ollama server changes it.
 
 Small local models often fail the structural gates; the run then stops with exit code 2 and the gate's complaint.
-Use `req2test eval --provider openai-compatible` to see how a given model does before trusting it.
+Use `qa-agent-pipeline eval --provider openai-compatible` to see how a given model does before trusting it.

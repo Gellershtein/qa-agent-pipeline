@@ -2,7 +2,7 @@
 
 `agent_defs/<id>.md` says who the agent is (role, skill, artifact); `skills/<name>/SKILL.md` says what it does
 (when to use it, input, algorithm, output contract, limits, injection defence, done criteria). The same files are
-exported for other agent runtimes with `req2test export`.
+exported for other agent runtimes with `qa-agent-pipeline export`.
 """
 
 from __future__ import annotations
@@ -44,8 +44,8 @@ def parse_definition(text: str) -> Definition:
 
 
 def _read(path: str) -> Definition:
-    """Read a definition packaged inside `req2test` (works from an installed wheel as well as a checkout)."""
-    return parse_definition(resources.files("req2test").joinpath(path).read_text("utf-8"))
+    """Read a definition packaged inside `qa-agent-pipeline` (works from an installed wheel as well as a checkout)."""
+    return parse_definition(resources.files("qa_agent_pipeline").joinpath(path).read_text("utf-8"))
 
 
 def load_agent(agent_id: str) -> Definition:

@@ -15,7 +15,7 @@ from .http import env
 from .parse import TaskItem, parse_tasks
 
 # Label put on every created issue.
-LABEL = "req2test"
+LABEL = "qa-agent-pipeline"
 # The Atlassian MCP server (https://mcp.atlassian.com/v2/mcp) registered under the name "atlassian".
 # If you registered it under another name, override with R2T_JIRA_MCP_TOOLS.
 DEFAULT_TOOLS = "mcp__atlassian__createJiraIssue,mcp__atlassian__getAccessibleAtlassianResources"

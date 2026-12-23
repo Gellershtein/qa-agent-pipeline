@@ -1,12 +1,12 @@
 """A blocker is lowered only when the requirements answer it, and the code sees the quote."""
 import pytest
 
-from req2test.blockers import ANSWERED, SYSTEM, answering_quote, recheck
-from req2test.contracts import validate_autotests_review, validate_review
-from req2test.pipeline import run_pipeline
-from req2test.gates import HumanEscalation
-from req2test.providers import FakeProvider, ProviderError
-from req2test.providers.base import LLMResponse
+from qa_agent_pipeline.blockers import ANSWERED, SYSTEM, answering_quote, recheck
+from qa_agent_pipeline.contracts import validate_autotests_review, validate_review
+from qa_agent_pipeline.pipeline import run_pipeline
+from qa_agent_pipeline.gates import HumanEscalation
+from qa_agent_pipeline.providers import FakeProvider, ProviderError
+from qa_agent_pipeline.providers.base import LLMResponse
 
 REQ = "R-1: 'Add' puts one piece of the product into the cart.\nR-2: The cart page shows the quantity 1.\nR-3: A large order needs an approval."
 REVIEW = (

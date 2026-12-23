@@ -31,9 +31,9 @@ The runner also lists every URL in the artifacts that is not in the document.
 ## Running
 
 ```bash
-req2test corpus --provider claude --out corpus-run        # all documents on a real model
-req2test corpus --provider claude --only 04-catalog-api 08-discount-rules
-req2test corpus                                            # offline: the fake provider, mechanics only
+qa-agent-pipeline corpus --provider claude --out corpus-run        # all documents on a real model
+qa-agent-pipeline corpus --provider claude --only 04-catalog-api 08-discount-rules
+qa-agent-pipeline corpus                                            # offline: the fake provider, mechanics only
 ```
 
 The runner uses the injection policy `stop` (unless `R2T_ON_INJECTION=stop` is already set, which means the same), so a flagged

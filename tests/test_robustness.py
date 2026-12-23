@@ -2,16 +2,16 @@ import json
 
 import pytest
 
-from req2test.agents import AGENTS
-from req2test.autotests import extract_files
-from req2test.cli import main
-from req2test.connectors.errors import ConfigError
-from req2test.defs import parse_definition
-from req2test.gates import HumanEscalation, check_gate, needs_human
-from req2test.md import sections
-from req2test.pipeline import run_pipeline
-from req2test.providers import FakeProvider, LLMProvider, LLMResponse
-from req2test.publish import PublishBlocked, publish_run
+from qa_agent_pipeline.agents import AGENTS
+from qa_agent_pipeline.autotests import extract_files
+from qa_agent_pipeline.cli import main
+from qa_agent_pipeline.connectors.errors import ConfigError
+from qa_agent_pipeline.defs import parse_definition
+from qa_agent_pipeline.gates import HumanEscalation, check_gate, needs_human
+from qa_agent_pipeline.md import sections
+from qa_agent_pipeline.pipeline import run_pipeline
+from qa_agent_pipeline.providers import FakeProvider, LLMProvider, LLMResponse
+from qa_agent_pipeline.publish import PublishBlocked, publish_run
 
 SPEC = {a.id: a for a in AGENTS}
 FAKE = FakeProvider()
@@ -97,7 +97,7 @@ def test_too_many_cases_is_a_gate_problem_not_an_exception():
 
 
 def test_the_case_limit_still_holds_at_publish_time():
-    from req2test.connectors.parse import parse_test_cases
+    from qa_agent_pipeline.connectors.parse import parse_test_cases
 
     with pytest.raises(ConfigError):
         parse_test_cases(many_cases(101))
@@ -214,7 +214,7 @@ def stub_publish(monkeypatch):
         calls.append((targets, kw["apply"]))
         return {t: [] for t in targets}
 
-    monkeypatch.setattr("req2test.cli.publish_run", fake)
+    monkeypatch.setattr("qa_agent_pipeline.cli.publish_run", fake)
     return calls
 
 
@@ -254,16 +254,16 @@ def test_bot_returns_0_when_it_stops(monkeypatch):
         def run_forever(self):
             return None
 
-    monkeypatch.setattr("req2test.telegram_bot.Bot", StubBot)
-    monkeypatch.setattr("req2test.cli.get_provider", lambda name=None: FakeProvider())
+    monkeypatch.setattr("qa_agent_pipeline.telegram_bot.Bot", StubBot)
+    monkeypatch.setattr("qa_agent_pipeline.cli.get_provider", lambda name=None: FakeProvider())
     assert main(["bot"]) == 0
 
 
 def test_eval_reports_api_errors_with_exit_1(monkeypatch, capsys):
-    from req2test.connectors import ApiError
+    from qa_agent_pipeline.connectors import ApiError
 
     def boom(*a, **k):
         raise ApiError("down")
 
-    monkeypatch.setattr("req2test.evals.load_cases", boom)
+    monkeypatch.setattr("qa_agent_pipeline.evals.load_cases", boom)
     assert main(["eval"]) == 1 and "down" in capsys.readouterr().err

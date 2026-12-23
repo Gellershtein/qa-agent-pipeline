@@ -1,7 +1,7 @@
 """Numbers in the report are counted by code from the artifacts."""
-from req2test.counts import NOT_PRODUCED, count_rows, counts_table
-from req2test.pipeline import run_pipeline
-from req2test.providers import FakeProvider
+from qa_agent_pipeline.counts import NOT_PRODUCED, count_rows, counts_table
+from qa_agent_pipeline.pipeline import run_pipeline
+from qa_agent_pipeline.providers import FakeProvider
 
 REVIEW = """## Summary
 Mentions [major] and F-9 in prose.

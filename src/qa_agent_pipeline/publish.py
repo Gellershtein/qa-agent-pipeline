@@ -38,7 +38,7 @@ def check_publishable(run: Path, files: tuple[str, ...], running: bool = False) 
     steps passed their gates, and the review and the hashes are checked in the same way."""
     meta_path = run / "run.json"
     if not meta_path.is_file():
-        raise PublishBlocked(f"{run} has no run.json: only a finished `req2test run` can be published")
+        raise PublishBlocked(f"{run} has no run.json: only a finished `qa-agent-pipeline run` can be published")
     try:
         meta = json.loads(meta_path.read_text("utf-8"))
     except ValueError as exc:
@@ -142,7 +142,7 @@ def publish_run(
         else:
             mode, qase = qase_mode, (QaseMcpManagement if qase_mode == "mcp" else QaseManagement).from_env(dry_run=not apply)
             if not qase.suite_title:
-                qase.suite_title = f"req2test {run.name}"
+                qase.suite_title = f"qa-agent-pipeline {run.name}"
             suites[target] = qase.suite_title
             plan.append((target, mode, lambda qase=qase: qase.publish(texts["test-model.md"])))
     out: dict[str, list[str]] = {}

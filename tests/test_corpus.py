@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from req2test.cli import main
-from req2test.corpus import document_slugs, exit_code, load_manifest, run_corpus, validate_entry
-from req2test.injection import blocking_findings, scan
+from qa_agent_pipeline.cli import main
+from qa_agent_pipeline.corpus import document_slugs, exit_code, load_manifest, run_corpus, validate_entry
+from qa_agent_pipeline.injection import blocking_findings, scan
 
 CORPUS = Path(__file__).resolve().parents[1] / "examples" / "corpus"
 SLUGS = document_slugs(CORPUS)

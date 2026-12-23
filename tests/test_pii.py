@@ -2,10 +2,10 @@ import json
 
 import pytest
 
-from req2test.agents import AGENTS, DATA_NOT_INSTRUCTIONS
-from req2test.pii import mask_pii
-from req2test.pipeline import run_pipeline
-from req2test.providers import FakeProvider
+from qa_agent_pipeline.agents import AGENTS, DATA_NOT_INSTRUCTIONS
+from qa_agent_pipeline.pii import mask_pii
+from qa_agent_pipeline.pipeline import run_pipeline
+from qa_agent_pipeline.providers import FakeProvider
 
 
 def masked(text):

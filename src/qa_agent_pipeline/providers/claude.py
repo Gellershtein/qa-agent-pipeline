@@ -33,7 +33,7 @@ class ClaudeProvider(LLMProvider):
             # Hermetic call: no CLAUDE.md, memory, skills, hooks or MCP servers from the user's setup, and no tools,
             # so the same input gives the same kind of answer on any machine. The agent prompt is the system prompt.
             # The system prompt (it holds the canary) goes in through a private temp file, not argv, which `ps` shows.
-            handle, path = tempfile.mkstemp(prefix="req2test-system-", suffix=".txt")
+            handle, path = tempfile.mkstemp(prefix="qa-agent-pipeline-system-", suffix=".txt")
             try:
                 with os.fdopen(handle, "w", encoding="utf-8") as fh:
                     fh.write(system)

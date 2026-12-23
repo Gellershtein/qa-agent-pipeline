@@ -1,7 +1,7 @@
 """The suite must not pick up the developer's `.env`: it may name a real judge and hold real tokens."""
 import os
 
-from req2test.cli import main
+from qa_agent_pipeline.cli import main
 
 
 def test_cli_ignores_the_dotenv_file_during_tests(tmp_path, monkeypatch):

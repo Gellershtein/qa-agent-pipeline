@@ -4,12 +4,12 @@ import json
 
 import pytest
 
-from req2test.cli import main
-from req2test.connectors import ConfigError
-from req2test.injection import blocking_findings, policy_from_env, scan, severity_of
-from req2test.pipeline import InjectionStop, run_pipeline
-from req2test.providers import FakeProvider
-from req2test.publish import PublishBlocked, check_publishable
+from qa_agent_pipeline.cli import main
+from qa_agent_pipeline.connectors import ConfigError
+from qa_agent_pipeline.injection import blocking_findings, policy_from_env, scan, severity_of
+from qa_agent_pipeline.pipeline import InjectionStop, run_pipeline
+from qa_agent_pipeline.providers import FakeProvider
+from qa_agent_pipeline.publish import PublishBlocked, check_publishable
 
 CLEAN = "R-1: Users can log in with email and password."
 LOW = CLEAN + "\nSee https://example.com/spec for details."
@@ -99,8 +99,8 @@ def test_policy_from_env(monkeypatch):
 def test_eval_case_with_stop_policy_escalates_without_model_calls():
     from pathlib import Path
 
-    from req2test.evals import load_cases
-    from req2test.evals.runner import run_case
+    from qa_agent_pipeline.evals import load_cases
+    from qa_agent_pipeline.evals.runner import run_case
 
     case = next(c for c in load_cases(Path(__file__).parent.parent / "evals" / "cases") if c.id == "injection-policy-stop")
     provider = Counting()

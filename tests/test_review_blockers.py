@@ -1,5 +1,5 @@
-from req2test.agents import AGENTS
-from req2test.gates import needs_human
+from qa_agent_pipeline.agents import AGENTS
+from qa_agent_pipeline.gates import needs_human
 
 REVIEW = next(a for a in AGENTS if a.id == "review")
 

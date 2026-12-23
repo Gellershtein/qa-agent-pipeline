@@ -2,10 +2,10 @@ import json
 
 import pytest
 
-from req2test.gates import HumanEscalation
-from req2test.pipeline import run_pipeline
-from req2test.providers import FakeProvider, LLMProvider, LLMResponse
-from req2test.publish import PublishBlocked, check_publishable, publish_run
+from qa_agent_pipeline.gates import HumanEscalation
+from qa_agent_pipeline.pipeline import run_pipeline
+from qa_agent_pipeline.providers import FakeProvider, LLMProvider, LLMResponse
+from qa_agent_pipeline.publish import PublishBlocked, check_publishable, publish_run
 
 FILES = ("tasks.md", "test-model.md")
 
@@ -122,7 +122,7 @@ def test_the_text_that_is_hashed_is_the_text_that_is_published(tmp_path, monkeyp
             sent.append(markdown)
             return ["PROJ-1"]
 
-    import req2test.publish as publish_mod
+    import qa_agent_pipeline.publish as publish_mod
 
     real = publish_mod.check_publishable
 

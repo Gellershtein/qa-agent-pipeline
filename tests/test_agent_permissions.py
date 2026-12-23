@@ -1,11 +1,11 @@
 """Every agent states what it may and must not do, and the gate refuses the work of another role."""
 import pytest
 
-from req2test.agents import AGENTS
-from req2test.defs import load_agent
-from req2test.export import render
-from req2test.gates import ROLE_SECTIONS, check_gate
-from req2test.providers.fake import _CANNED as CANNED
+from qa_agent_pipeline.agents import AGENTS
+from qa_agent_pipeline.defs import load_agent
+from qa_agent_pipeline.export import render
+from qa_agent_pipeline.gates import ROLE_SECTIONS, check_gate
+from qa_agent_pipeline.providers.fake import _CANNED as CANNED
 
 ROLES = [spec.id for spec in AGENTS]
 

@@ -7,7 +7,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,san
 .q{fill:#93a39c}.r{fill:#ff9b8f}.h{font-size:18px;fill:#93a39c}.b{font-weight:600}
 </style>
 <rect width="1200" height="500" rx="18" fill="#15201c"/>
-<text class="m" x="48" y="62"><tspan fill="#6fd3a5">$</tspan> req2test run 08-discount-rules.md --provider claude</text>
+<text class="m" x="48" y="62"><tspan fill="#6fd3a5">$</tspan> qa-agent-pipeline run 08-discount-rules.md --provider claude</text>
 <path d="M48 88H1152" stroke="#2c3b35"/>
 <text class="h" x="48" y="130">Требования</text>
 <text x="48" y="180"><tspan class="q">R-1</tspan>  Карта лояльности: 10% на любой заказ.</text>

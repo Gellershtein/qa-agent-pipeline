@@ -3,10 +3,10 @@ from pathlib import Path
 
 import pytest
 
-from req2test.agents import AGENTS
-from req2test.cli import main
-from req2test.defs import load_agent, load_skill, parse_definition
-from req2test.export import MARKER, SETTINGS, export, render
+from qa_agent_pipeline.agents import AGENTS
+from qa_agent_pipeline.cli import main
+from qa_agent_pipeline.defs import load_agent, load_skill, parse_definition
+from qa_agent_pipeline.export import MARKER, SETTINGS, export, render
 
 NAMES = {load_skill(load_agent(spec.id).meta["skill"]).meta["name"] for spec in AGENTS} | {"orchestrator"}
 
@@ -88,6 +88,6 @@ def test_own_settings_are_never_changed_and_the_user_is_warned(tmp_path, capsys)
 
 def test_a_second_export_refreshes_its_own_settings(tmp_path):
     export(out_dir=tmp_path)
-    (tmp_path / SETTINGS).write_text('{"env": {"REQ2TEST_EXPORT": "generated"}}')
+    (tmp_path / SETTINGS).write_text('{"env": {"QA_AGENT_PIPELINE_EXPORT": "generated"}}')
     export(out_dir=tmp_path)
     assert "permissions" in json.loads((tmp_path / SETTINGS).read_text())

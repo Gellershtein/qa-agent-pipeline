@@ -1,4 +1,4 @@
-"""`req2test doctor` and `req2test init`: check the setup and say what to do next.
+"""`qa-agent-pipeline doctor` and `qa-agent-pipeline init`: check the setup and say what to do next.
 
 Outside the requirements -> report flow: it only inspects the environment and creates a local `.env`. It never calls
 a model, never sends anything and never prints secret values. Called by `cli`.
@@ -81,7 +81,7 @@ def _connector_checks() -> list[Check]:
     out.append(Check(OK if e("QASE_PROJECT") else WARN, "Qase", f"project {e('QASE_PROJECT') or 'not set'}; REST token {'set' if e('QASE_API_TOKEN') else 'not set'}",
                      "set QASE_PROJECT (MCP mode), plus QASE_API_TOKEN for REST mode"))
     bot = bool(e("TELEGRAM_BOT_TOKEN") and e("TELEGRAM_ALLOWED_CHATS"))
-    out.append(Check(OK if bot else WARN, "Telegram bot", "ready" if bot else "token or allow-list missing", "needed only for `req2test bot`"))
+    out.append(Check(OK if bot else WARN, "Telegram bot", "ready" if bot else "token or allow-list missing", "needed only for `qa-agent-pipeline bot`"))
     return out
 
 
@@ -92,7 +92,7 @@ def run_checks(cwd: str | Path = ".", probe=_reachable) -> list[Check]:
     checks = [Check(OK if py_ok else FAIL, "python", sys.version.split()[0], "Python 3.10 or newer is required")]
     env_file = cwd / ".env"
     checks.append(Check(OK if env_file.is_file() else WARN, ".env", "found" if env_file.is_file() else "not found",
-                        "run `req2test init` to create it from .env.example"))
+                        "run `qa-agent-pipeline init` to create it from .env.example"))
     checks += _provider_checks(Settings.from_env(), probe)
     checks += _connector_checks()
     return checks
@@ -110,9 +110,9 @@ def render(checks: list[Check]) -> str:
     if any(c.status == FAIL for c in checks):
         lines.append("\nFix the [FAIL] items first.")
     elif usable_provider(checks):
-        lines.append("\nReady. Try: req2test run examples/requirements.md")
+        lines.append("\nReady. Try: qa-agent-pipeline run examples/requirements.md")
     else:
-        lines.append("\nNo real model is set up yet. You can still try everything with: req2test run examples/requirements.md --provider fake")
+        lines.append("\nNo real model is set up yet. You can still try everything with: qa-agent-pipeline run examples/requirements.md --provider fake")
     return "\n".join(lines)
 
 

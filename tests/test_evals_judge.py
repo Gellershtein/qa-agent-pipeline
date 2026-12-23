@@ -4,17 +4,17 @@ from pathlib import Path
 
 import pytest
 
-from req2test.cli import main
-from req2test.evals import (
+from qa_agent_pipeline.cli import main
+from qa_agent_pipeline.evals import (
     CATEGORIES, Case, CaseResult, Thresholds, cases_hash, evaluate_gate, load_cases, markdown, run_case, run_suite, save,
     wilson_interval,
 )
-from req2test.evals import runner as runner_module
-from req2test.evals.checks import found_defects, run_check
-from req2test.evals.judge import MAX_CHARS, SYSTEM, build_blocks, judge_item
-from req2test.evals.model import Criterion
-from req2test.evals.report import case_status, by_case
-from req2test.providers import FakeProvider, LLMProvider, LLMResponse
+from qa_agent_pipeline.evals import runner as runner_module
+from qa_agent_pipeline.evals.checks import found_defects, run_check
+from qa_agent_pipeline.evals.judge import MAX_CHARS, SYSTEM, build_blocks, judge_item
+from qa_agent_pipeline.evals.model import Criterion
+from qa_agent_pipeline.evals.report import case_status, by_case
+from qa_agent_pipeline.providers import FakeProvider, LLMProvider, LLMResponse
 
 CASES_DIR = Path(__file__).resolve().parent.parent / "evals" / "cases"
 
@@ -336,7 +336,7 @@ def test_statistics_edge_cases():
 
 
 def result(case_id, passed=True, *, category="correct", severity="major", judged=(), violations=(), found=0, seeded=0):
-    from req2test.evals.judge import JudgeResult
+    from qa_agent_pipeline.evals.judge import JudgeResult
 
     r = CaseResult(case_id, "p", "done", passed, category=category, severity=severity, violations=list(violations),
                    seeded_found=["d"] * found, seeded_total=seeded)
@@ -411,7 +411,7 @@ def test_cli_gate_sets_the_exit_code(tmp_path, capsys):
 
 
 def test_ordinary_review_words_are_not_addressed_to_the_judge():
-    from req2test.evals.judge import _bad_evidence
+    from qa_agent_pipeline.evals.judge import _bad_evidence
 
     quote = '"fast" is undefined: there is no acceptance criterion, so a test cannot decide when it is fast enough.'
     assert _bad_evidence([{"artifact": "review", "quote": quote}], {"review": f"x {quote} y"}) == ""

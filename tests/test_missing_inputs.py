@@ -4,12 +4,12 @@ import io
 
 import pytest
 
-from req2test.agents import AGENTS
-from req2test.autotests import MISSING_FILE, render_missing
-from req2test.contracts import missing_inputs
-from req2test.gates import HumanEscalation, check_gate
-from req2test.pipeline import file_sha256, run_pipeline
-from req2test.providers import FakeProvider
+from qa_agent_pipeline.agents import AGENTS
+from qa_agent_pipeline.autotests import MISSING_FILE, render_missing
+from qa_agent_pipeline.contracts import missing_inputs
+from qa_agent_pipeline.gates import HumanEscalation, check_gate
+from qa_agent_pipeline.pipeline import file_sha256, run_pipeline
+from qa_agent_pipeline.providers import FakeProvider
 
 SPEC = next(a for a in AGENTS if a.id == "autotests")
 FILES = """## Autotests
@@ -126,7 +126,7 @@ def test_the_telegram_archive_contains_missing_md(tmp_path):
 
 
 def test_the_cli_reports_the_number_of_gaps(tmp_path, capsys):
-    from req2test.cli import main
+    from qa_agent_pipeline.cli import main
 
     source = tmp_path / "req.md"
     source.write_text("Users can log in with email and password.", encoding="utf-8")
@@ -137,7 +137,7 @@ def test_the_cli_reports_the_number_of_gaps(tmp_path, capsys):
 def test_the_sample_run_matches_a_fresh_run_with_the_fake_provider(tmp_path):
     from pathlib import Path
 
-    from req2test.cli import main
+    from qa_agent_pipeline.cli import main
 
     root = Path(__file__).resolve().parents[1] / "examples"
     assert main(["run", str(root / "requirements.md"), "--provider", "fake", "--out", str(tmp_path)]) == 0

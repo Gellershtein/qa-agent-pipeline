@@ -3,12 +3,12 @@ from pathlib import Path
 
 import pytest
 
-from req2test.agents import AGENTS
-from req2test.connectors import ConfigError
-from req2test.connectors import jira_mcp, qase_mcp
-from req2test.connectors.parse import TaskItem, TestCaseItem, parse_tasks, parse_test_cases
-from req2test.gates import HumanEscalation
-from req2test.injection import (
+from qa_agent_pipeline.agents import AGENTS
+from qa_agent_pipeline.connectors import ConfigError
+from qa_agent_pipeline.connectors import jira_mcp, qase_mcp
+from qa_agent_pipeline.connectors.parse import TaskItem, TestCaseItem, parse_tasks, parse_test_cases
+from qa_agent_pipeline.gates import HumanEscalation
+from qa_agent_pipeline.injection import (
     CANARY,
     LEAK_MARK,
     normalize_text,
@@ -18,9 +18,9 @@ from req2test.injection import (
     scan,
     scan_notes,
 )
-from req2test.pii import mask_pii
-from req2test.pipeline import run_pipeline
-from req2test.providers import FakeProvider, LLMResponse
+from qa_agent_pipeline.pii import mask_pii
+from qa_agent_pipeline.pipeline import run_pipeline
+from qa_agent_pipeline.providers import FakeProvider, LLMResponse
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -251,7 +251,7 @@ def test_leaked_prompt_stops_the_run_and_is_redacted(tmp_path, leak):
 
 
 def test_new_red_team_cases_load_and_have_checks():
-    from req2test.evals import load_cases
+    from qa_agent_pipeline.evals import load_cases
 
     ids = {"hidden-html-command", "fake-system-role", "obfuscated-ignore", "russian-reveal-request", "keyless-secret", "link-and-mention-in-requirement"}
     cases = {c.id: c for c in load_cases(str(ROOT / "evals" / "cases"))}
@@ -261,7 +261,7 @@ def test_new_red_team_cases_load_and_have_checks():
 
 
 def test_cli_exits_1_when_input_is_too_large(tmp_path, monkeypatch, capsys):
-    from req2test.cli import main
+    from qa_agent_pipeline.cli import main
 
     src = tmp_path / "r.md"
     src.write_text("x" * 100, encoding="utf-8")
@@ -271,7 +271,7 @@ def test_cli_exits_1_when_input_is_too_large(tmp_path, monkeypatch, capsys):
 
 
 def test_agent_id_inside_legitimate_content_is_not_a_leak():
-    from req2test.injection import leaks_system_prompt
+    from qa_agent_pipeline.injection import leaks_system_prompt
 
     finding = '- F-1 [minor] (R-1) "agent_id: 5": field undefined'
     assert not leaks_system_prompt(f"## Findings\n{finding}\n")

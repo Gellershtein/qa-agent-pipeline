@@ -54,7 +54,7 @@ Shot = Callable[[str, str, Path], str]
 
 def profile_dir() -> Path:
     """Folder of the browser profile with the signed-in session: R2T_BROWSER_PROFILE, or a folder in the home directory."""
-    return Path(os.environ.get("R2T_BROWSER_PROFILE", "").strip() or Path.home() / ".req2test" / "browser").expanduser()
+    return Path(os.environ.get("R2T_BROWSER_PROFILE", "").strip() or Path.home() / ".qa-agent-pipeline" / "browser").expanduser()
 
 
 def signed_in() -> bool:
@@ -139,7 +139,7 @@ def browser_shots() -> Iterator[Shot]:
             except Error as exc:
                 raise ConfigError(
                     f"{key}: the page did not show the item ({str(exc).splitlines()[0][:120]}). "
-                    "Sign in with `req2test evidence --sign-in` and try again"
+                    "Sign in with `qa-agent-pipeline evidence --sign-in` and try again"
                 ) from None
             return page.url
 
@@ -174,7 +174,7 @@ def _list_shot(url: str, keys: list[str], suite: str, path: Path) -> str:
         except Error as exc:
             raise ConfigError(
                 f"the list with {keys[0]} did not appear ({str(exc).splitlines()[0][:120]}). "
-                "Sign in with `req2test evidence --sign-in` and try again"
+                "Sign in with `qa-agent-pipeline evidence --sign-in` and try again"
             ) from None
         return page.url
 
@@ -194,7 +194,7 @@ def capture_list(run_dir: str | Path, target: str, shot: Callable[[str, list[str
     landed = shot(url, keys, receipt[target].get("suite") or f"{TAG} {run.name}" if target == "qase" else "", path)
     if urlparse(landed).hostname != urlparse(url).hostname:
         path.unlink(missing_ok=True)
-        raise ConfigError(f"the browser ended at {urlparse(landed).hostname}, sign in with `req2test evidence --sign-in`")
+        raise ConfigError(f"the browser ended at {urlparse(landed).hostname}, sign in with `qa-agent-pipeline evidence --sign-in`")
     return path
 
 
@@ -242,7 +242,7 @@ def capture(run_dir: str | Path, targets: tuple[str, ...] = TARGETS, shots: Call
             landed = shot(url, key, path)
             if urlparse(landed).hostname != urlparse(url).hostname:
                 path.unlink(missing_ok=True)
-                raise ConfigError(f"{key}: the browser ended at {urlparse(landed).hostname}, sign in with `req2test evidence --sign-in`")
+                raise ConfigError(f"{key}: the browser ended at {urlparse(landed).hostname}, sign in with `qa-agent-pipeline evidence --sign-in`")
             index.setdefault(target, {})[key] = {
                 "url": url, "file": f"{target}/{key}.png", "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
                 "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),

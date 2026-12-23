@@ -1,4 +1,4 @@
-from req2test.agents import AGENTS
+from qa_agent_pipeline.agents import AGENTS
 
 
 def test_agent_ids_and_artifact_names_are_unique():

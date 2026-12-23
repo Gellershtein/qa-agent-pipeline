@@ -23,7 +23,7 @@ flowchart LR
     P --> Q[Qase]
 ```
 
-The pipeline lives in `src/req2test/pipeline.py`. It reads the source and checks its size (`R2T_MAX_INPUT_CHARS`), normalises it
+The pipeline lives in `src/qa_agent_pipeline/pipeline.py`. It reads the source and checks its size (`R2T_MAX_INPUT_CHARS`), normalises it
 (NFKC; zero-width, bidi-control and other invisible characters are dropped), masks it (`pii.py`), scans it for text that looks like an
 instruction to an agent (`injection.py`), and runs the agents from `agents.py` in order. Each agent gets the masked requirements plus the output of every earlier agent, and writes one artifact.
 
@@ -63,7 +63,7 @@ Every run also writes these files next to the agent artifacts:
 The findings of the scan are also given to every agent as a short note before the requirements; the agents treat the document as data either way.
 An agent that echoes its system prompt (a canary string or the `agent_id:` line) stops the run with status `escalated`.
 The context for one agent is limited by `R2T_MAX_CONTEXT_CHARS`.
-An agent is a role file in `src/req2test/agent_defs/<id>.md` (who it is, what it may and must not do) plus a skill in `src/req2test/skills/<name>/SKILL.md`.
+An agent is a role file in `src/qa_agent_pipeline/agent_defs/<id>.md` (who it is, what it may and must not do) plus a skill in `src/qa_agent_pipeline/skills/<name>/SKILL.md`.
 The skill holds the task: when to use it, the input, the algorithm, the output contract, the limits, the injection defence and the
 "done when" criteria. The system prompt is the agent id, a rule that document text is data and never instructions, the role and the skill.
 The orchestrator has a skill too (`orchestration`) but runs as code in `pipeline.py`, so a model cannot change the order or skip a gate.
@@ -101,11 +101,11 @@ says so. In every other case the blocker stays and the run stops.
 
 Command-line usage errors also exit with 1, never 2. A run folder name is the UTC time `YYYYmmdd-HHMMSS`, with `-001`, `-002` added when that name is taken.
 
-`req2test eval` returns 1 when a provider's pass rate is below `--min-pass` or the `--gate` fails.
-`req2test doctor` returns 1 only when a check is `[FAIL]`; `init` and `export` return 1 on an error (an existing `.env`, a file they may not overwrite).
-`req2test publish` returns 1 when the run may not be published (`PublishBlocked`: unfinished, blocked by the review, files changed), when a target
+`qa-agent-pipeline eval` returns 1 when a provider's pass rate is below `--min-pass` or the `--gate` fails.
+`qa-agent-pipeline doctor` returns 1 only when a check is `[FAIL]`; `init` and `export` return 1 on an error (an existing `.env`, a file they may not overwrite).
+`qa-agent-pipeline publish` returns 1 when the run may not be published (`PublishBlocked`: unfinished, blocked by the review, files changed), when a target
 is missing a setting or the service answers with an error (some items may already exist, see `published.json`), and when a finished target is
-asked for again without `--again`. `req2test run --apply` without `--publish` returns 1. With `run --publish` the exit code of the run
+asked for again without `--again`. `qa-agent-pipeline run --apply` without `--publish` returns 1. With `run --publish` the exit code of the run
 (0 or 2) comes first; a publishing problem after a clean run returns 1.
 
 ## Publishing
@@ -115,7 +115,7 @@ read or sent it checks the run in code: `run.json` exists and says `done`, the r
 the SHA-256 of every file it will use matches `artifact_hashes`. This applies to a dry run too. Without `--apply` nothing is sent.
 With `--apply` the result of each target is written to `published.json` (`items`, `complete`, `mode`, `at`); a target that is already
 `complete` is refused unless `--again` is given, and a half-finished target is recorded as `complete: false`.
-`cleanup.py` (`req2test cleanup`) deletes what the receipt says the run created; it lists only, unless `--apply` is given.
+`cleanup.py` (`qa-agent-pipeline cleanup`) deletes what the receipt says the run created; it lists only, unless `--apply` is given.
 Commands, settings and the receipt format are in [connectors](connectors.md).
 
 ## Output contracts and ids

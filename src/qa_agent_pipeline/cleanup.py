@@ -53,7 +53,7 @@ def _record_deleted(run: Path, target: str, key: str) -> None:
 def cleanup_run(run_dir: str | Path, targets: tuple[str, ...], apply: bool = False, need_evidence: bool = False) -> dict[str, list[str]]:
     """Delete what the run published and return the keys per target. Without `apply` it only lists them.
 
-    With `need_evidence` nothing is deleted until every item has a picture in the run folder (`req2test evidence`).
+    With `need_evidence` nothing is deleted until every item has a picture in the run folder (`qa-agent-pipeline evidence`).
 
     Both services are cleaned through their REST APIs, never by an agent: the Qase MCP server wants a person to confirm
     every deletion, which an unattended agent cannot do. Settings and the project of every key are checked before the first deletion."""
@@ -68,7 +68,7 @@ def cleanup_run(run_dir: str | Path, targets: tuple[str, ...], apply: bool = Fal
         if lacking := missing_evidence(run, plan):
             raise ConfigError(
                 f"{len(lacking)} item(s) have no screenshot yet ({', '.join(lacking[:3])}), nothing was deleted. "
-                f"Take them with `req2test evidence {run}`, or add --without-evidence"
+                f"Take them with `qa-agent-pipeline evidence {run}`, or add --without-evidence"
             )
     cleaners = {}
     for target, keys in plan.items():
@@ -88,5 +88,5 @@ def cleanup_run(run_dir: str | Path, targets: tuple[str, ...], apply: bool = Fal
         except PermissionDenied as exc:
             if target != "qase":
                 raise
-            raise ConfigError(f"{exc}\nDelete the suite of this run (`req2test {run.name}`) or these cases by hand in Qase: {', '.join(keys_to_delete(read_receipt(run), target))}") from exc
+            raise ConfigError(f"{exc}\nDelete the suite of this run (`qa-agent-pipeline {run.name}`) or these cases by hand in Qase: {', '.join(keys_to_delete(read_receipt(run), target))}") from exc
     return plan

@@ -3,10 +3,10 @@ import json
 
 import pytest
 
-import req2test.telegram_bot as bot_mod
-from req2test.connectors import ConfigError
-from req2test.providers import FakeProvider
-from req2test.telegram_bot import Bot, TelegramApi
+import qa_agent_pipeline.telegram_bot as bot_mod
+from qa_agent_pipeline.connectors import ConfigError
+from qa_agent_pipeline.providers import FakeProvider
+from qa_agent_pipeline.telegram_bot import Bot, TelegramApi
 from test_telegram import FakeTelegram, send_and_run
 
 HOSTS = frozenset({"shop.example.com"})

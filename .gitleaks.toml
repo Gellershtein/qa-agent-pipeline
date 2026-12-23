@@ -1,4 +1,4 @@
-title = "req2test gitleaks config"
+title = "qa-agent-pipeline gitleaks config"
 
 [extend]
 useDefault = true

@@ -1,11 +1,11 @@
 """Every test case says what to clean up after it, and the cleanup reaches the test management system."""
 import pytest
 
-from req2test.agents import AGENTS
-from req2test.connectors.parse import parse_test_cases
-from req2test.connectors.qase import QaseManagement
-from req2test.connectors.qase_mcp import build_prompt
-from req2test.gates import check_gate
+from qa_agent_pipeline.agents import AGENTS
+from qa_agent_pipeline.connectors.parse import parse_test_cases
+from qa_agent_pipeline.connectors.qase import QaseManagement
+from qa_agent_pipeline.connectors.qase_mcp import build_prompt
+from qa_agent_pipeline.gates import check_gate
 
 SPEC = next(a for a in AGENTS if a.id == "test-model")
 

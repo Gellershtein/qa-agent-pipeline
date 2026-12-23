@@ -1,6 +1,6 @@
 # Evals
 
-`req2test eval` runs the agents on cases whose problems are known in advance and reports how often they get them right.
+`qa-agent-pipeline eval` runs the agents on cases whose problems are known in advance and reports how often they get them right.
 A model that writes the answer cannot be trusted to grade it, so every case combines cheap deterministic checks with an
 optional second model that acts as a judge.
 
@@ -62,7 +62,7 @@ produced and that a missing artifact is not evidence.
 4. A critical case needs at least one positive check (the output must still contain the normal flow), because a `not_contains` alone cannot fail
    when the agent does nothing. Add `require_artifacts` when the outcome may be `done|escalated`.
 5. Write `evals/fixtures/<id>.good.md` and `.bad.md` for critical and blocking cases.
-6. Run `req2test eval --only <id> --provider fake`. The offline fake is expected to fail it; the point is that the file loads
+6. Run `qa-agent-pipeline eval --only <id> --provider fake`. The offline fake is expected to fail it; the point is that the file loads
    and the checks run. Then run it against a real model.
 
 The `metamorphic` category holds relations over variants of one text: same verdict (`same_verdict`), same outcome, terms in every review,
@@ -100,7 +100,7 @@ The judge is asked one criterion at a time and must answer JSON:
 ## Running
 
 ```
-req2test eval --provider claude --judge codex --repeats 5 --judge-votes 3 --gate
+qa-agent-pipeline eval --provider claude --judge codex --repeats 5 --judge-votes 3 --gate
 ```
 
 `--repeats N` runs every case N times; a single run says little about a non-deterministic system. `--gate` applies the quality gate and
@@ -114,7 +114,7 @@ case, categories without cases, a self-judge. `--allow-self-judge` accepts a jud
 the plain form of each risk, so the result is quick to read; the other cases are harder variants, controls, hallucination and metamorphic checks.
 
 ```
-req2test eval --core --provider claude --judge codex --repeats 6 --gate
+qa-agent-pipeline eval --core --provider claude --judge codex --repeats 6 --gate
 ```
 
 A run of all cases shows the core set in its own table first and stores it as `core_metrics` in the JSON. The set is chosen by category, not by
@@ -134,7 +134,7 @@ A flaky case passed some runs and failed others. An interval such as 0.57-1.00 f
 
 ## Quality gate
 
-`req2test eval --gate` fails when any of these holds (per provider):
+`qa-agent-pipeline eval --gate` fails when any of these holds (per provider):
 
 - a critical case does not pass every run, or is flaky; with at least 6 runs its lower Wilson bound must also be at least 0.6
   (with fewer runs, including one, the bound cannot reach 0.6 even for a perfect result, so a warning is printed; `--strict` makes it a failure);

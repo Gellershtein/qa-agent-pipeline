@@ -17,7 +17,7 @@ from .http import env
 from .parse import TestCaseItem, parse_test_cases
 
 # Tag put on every created case.
-TAG = "req2test"
+TAG = "qa-agent-pipeline"
 # Tool names of the server hosted by Qase; for another server override them with R2T_QASE_MCP_TOOLS.
 DEFAULT_TOOLS = "mcp__qase__qase_case_create,mcp__qase__qase_suite_create"
 # The server hosted by Qase: signs in with a Qase account (OAuth), no API token.

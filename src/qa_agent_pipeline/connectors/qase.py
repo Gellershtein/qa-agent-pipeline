@@ -2,7 +2,7 @@
 
 Owns: payload building, suite lookup/creation, duplicate detection and case creation.
 With `dry_run` (the default) it builds payloads only and never calls Qase. Never edits anything;
-deletes only on `req2test cleanup --apply`, by key and only what carries the `req2test` mark.
+deletes only on `qa-agent-pipeline cleanup --apply`, by key and only what carries the `qa-agent-pipeline` mark.
 Called by the pipeline's publish step through the `TestManagement` interface.
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ from .http import JsonClient, Transport, env, require_https, urllib_transport
 from .parse import TestCaseItem, parse_test_cases
 
 # Tag put on every created case.
-TAG = "req2test"
+TAG = "qa-agent-pipeline"
 # The numbers of the Qase system fields `priority` and `type`, as `GET /v1/system_field` lists them.
 PRIORITIES = {"high": 1, "medium": 2, "low": 3}
 TYPES = {"functional": 8, "security": 4, "usability": 5, "performance": 6}
@@ -160,7 +160,7 @@ class QaseManagement(TestManagement):
     def delete_cases(self, keys: list[str], on_deleted: Callable[[str], None]) -> None:
         """Delete cases one by one and call `on_deleted` after each. A case that is already gone counts as deleted.
 
-        A case without the `req2test` tag stops the cleanup: it is not ours to delete."""
+        A case without the `qa-agent-pipeline` tag stops the cleanup: it is not ours to delete."""
         for key in [] if self.dry_run else keys:
             path = f"/v1/case/{self.project_code}/{key.rsplit('-', 1)[1]}"
             try:
