@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .agents import AGENTS, ARTIFACT_LANGUAGES, AgentSpec, in_language
 from .autotests import write_files, write_missing
+from .connectors.errors import ConfigError
 from .contracts import missing_inputs
 from .counts import counts_table
 from .blockers import recheck
@@ -36,7 +37,7 @@ from .injection import (
 from .intake import is_clean, is_requirements
 from .pii import PiiReport, mask_pii
 from .providers import LLMProvider, ProviderError
-from .supervisor import MODES, RETURN, STOP, Decision, decide, rework_request
+from .supervisor import ACCEPT, MODES, RETURN, Decision, decide, rework_request
 
 # nothing of these answers is published, so a second remark of the AI orchestrator is kept in the file and does not stop the run
 DRAFTS = ("autotests", "autotests-review")
@@ -53,6 +54,7 @@ class RunResult:
     artifacts: dict[str, Path] = field(default_factory=dict)
     pii: PiiReport = field(default_factory=PiiReport)
     missing_inputs: int = 0  # gaps the autotests agent listed; details in `autotests/MISSING.md`
+    hashes: dict[str, str] = field(default_factory=dict)  # file name -> SHA-256 at the moment the run wrote it
 
 
 def file_sha256(path: Path) -> str:
@@ -70,6 +72,10 @@ class NotRequirements(HumanEscalation):
 
 class PromptLeak(HumanEscalation):
     """An agent echoed its system prompt (the canary or the `agent_id:` line)."""
+
+
+class NotAccepted(HumanEscalation):
+    """The AI orchestrator found a proven problem that a person has to decide about. Repeating the step is not offered."""
 
 
 class RunCancelled(HumanEscalation):
@@ -97,6 +103,12 @@ class RunControl:
         """Called after every decision of the AI orchestrator (only in the mode `ai`)."""
 
 
+def _refused(stop: HumanEscalation, output: str) -> HumanEscalation:
+    """The stop with the refused answer attached; `_save_refused` writes it for a person."""
+    stop.rejected = output  # type: ignore[attr-defined]
+    return stop
+
+
 class _Supervision:
     """The AI orchestrator of one run: asks for decisions, sends an answer back once and keeps `orchestrator.json`."""
 
@@ -106,7 +118,10 @@ class _Supervision:
         self.log: list[dict] = []
 
     def _decide(self, spec: AgentSpec, attempt: int, output: str, context: str) -> Decision:
-        check_context_size(context + output, spec.id)
+        try:
+            check_context_size(context + output, spec.id)
+        except ConfigError as exc:  # the answer itself has passed its gate: keep it for a person
+            raise _refused(HumanEscalation(spec.id, f"the AI orchestrator cannot read the answer: {exc}"), output) from None
         decision = decide(self.provider, spec.id, attempt, output, context, self.requirements)
         self.log.append(decision.as_dict() if decision else {"step": spec.id, "attempt": attempt, "decision": "UNREADABLE"})
         (self.run_dir / "orchestrator.json").write_text(json.dumps(self.log, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -125,13 +140,11 @@ class _Supervision:
             if needs_human(spec, output):  # the corrected review blocks: the ordinary stop follows
                 return output
             decision = self._decide(spec, 2, output, context)
-            if decision.decision == RETURN and spec.id in DRAFTS:
+            if decision.decision != ACCEPT and spec.id in DRAFTS:
                 return f"{output}\n\n## Remarks of the orchestrator\n{decision.remarks()}"
-        if decision.decision in (RETURN, STOP):
+        if decision.decision != ACCEPT:
             again = " after a correction" if decision.attempt > 1 else ""
-            escalation = HumanEscalation(spec.id, f"the AI orchestrator did not accept the answer{again}: {decision.remarks()}")
-            escalation.rejected = output  # type: ignore[attr-defined]
-            raise escalation
+            raise _refused(NotAccepted(spec.id, f"the AI orchestrator did not accept the answer{again}: {decision.remarks()}"), output)
         return output
 
 
@@ -153,9 +166,7 @@ def _run_agent(provider: LLMProvider, spec: AgentSpec, context: str, language: s
             f"{context}\n\nYour previous answer failed the quality gate: "
             f"{'; '.join(gate.issues)}. Return the full answer again with every required section."
         )
-    escalation = HumanEscalation(spec.id, f"quality gate failed after {MAX_ATTEMPTS} attempts: {'; '.join(gate.issues)}")
-    escalation.rejected = output  # type: ignore[attr-defined]
-    raise escalation
+    raise _refused(HumanEscalation(spec.id, f"quality gate failed after {MAX_ATTEMPTS} attempts: {'; '.join(gate.issues)}"), output)
 
 
 def _missing_section(count: int) -> str:
@@ -165,10 +176,11 @@ def _missing_section(count: int) -> str:
     return f"## Missing inputs\n{count} item(s) the tests need and the requirements do not give: see autotests/MISSING.md."
 
 
-def _save_refused(spec: AgentSpec, exc: HumanEscalation, run_dir: Path) -> None:
+def _save_refused(spec: AgentSpec, exc: HumanEscalation, run_dir: Path, result: RunResult) -> None:
     """Leave a trace of an answer that was not accepted: a mark after a prompt leak, the last refused answer after a gate stop."""
     if isinstance(exc, PromptLeak):
         (run_dir / spec.artifact).write_text(LEAK_MARK + "\n", encoding="utf-8")
+        result.hashes[spec.artifact] = file_sha256(run_dir / spec.artifact)
     rejected = getattr(exc, "rejected", None)
     if rejected is not None:  # for a person to read; never hashed or published
         (run_dir / f"{Path(spec.artifact).stem}.rejected.md").write_text(rejected + "\n", encoding="utf-8")
@@ -184,6 +196,7 @@ def _save_step(spec: AgentSpec, output: str, run_dir: Path, result: RunResult, o
     path = run_dir / spec.artifact
     path.write_text(output + "\n", encoding="utf-8")
     result.artifacts[spec.id] = path
+    result.hashes[spec.artifact] = file_sha256(path)
     if spec.id == "autotests":
         shutil.rmtree(run_dir / "autotests", ignore_errors=True)  # files of an earlier attempt at this step
         write_files(output, run_dir)  # static checks already passed in the gate; nothing is executed
@@ -255,6 +268,7 @@ def run_pipeline(
     flags = injection_report(findings)
     (run_dir / "injection-report.json").write_text(json.dumps(flags, indent=2, ensure_ascii=False), encoding="utf-8")
     (run_dir / "requirements.md").write_text(requirements, encoding="utf-8")
+    result.hashes["requirements.md"] = file_sha256(run_dir / "requirements.md")
     meta_extra = {"injection_flags": {"count": flags["count"], "rules": flags["rules"]}}
     if source:
         meta_extra["source"] = source
@@ -267,7 +281,7 @@ def run_pipeline(
     if severe:
         rules = ", ".join(sorted({f.rule for f in severe}))
         reason = f"injection policy {on_injection}: {', '.join(sorted({f.severity for f in severe}))} findings ({rules}); see injection-report.json"
-        _write_meta(run_dir, provider, status="stopped", reason=reason, extra=meta_extra)
+        _write_meta(run_dir, provider, status="stopped", reason=reason, extra=meta_extra, hashes=result.hashes)
         stop = InjectionStop("injection", reason)
         stop.run_dir = run_dir
         raise stop
@@ -294,46 +308,50 @@ def run_pipeline(
                     if supervision and not needs_human(spec, output):  # a blocking review stops the run anyway
                         output = supervision.check(spec, output, context)
                 except (HumanEscalation, ProviderError) as exc:
-                    if not isinstance(exc, PromptLeak) and control.step_failed(spec, exc):
-                        continue
+                    try:
+                        if not isinstance(exc, (PromptLeak, NotAccepted)) and control.step_failed(spec, exc):
+                            continue
+                    except RunCancelled as cancel:  # a person gave up on this step: what went wrong stays in the run folder
+                        if isinstance(exc, HumanEscalation):
+                            _save_refused(spec, exc, run_dir, result)
+                        cancel.reason = f"{cancel.reason}, after: {exc}"
+                        raise
                     if isinstance(exc, HumanEscalation):
-                        _save_refused(spec, exc, run_dir)
-                        _write_meta(run_dir, provider, status="escalated", reason=f"[{exc.step}] {exc.reason}", extra=meta_extra)
+                        _save_refused(spec, exc, run_dir, result)
+                        _write_meta(run_dir, provider, status="escalated", reason=f"[{exc.step}] {exc.reason}", extra=meta_extra, hashes=result.hashes)
                     raise
                 outputs[spec.id] = _save_step(spec, output, run_dir, result, outputs, requirements)
                 reason = needs_human(spec, output)
                 if reason:
-                    _write_meta(run_dir, provider, status="escalated", reason=reason, extra=meta_extra)
+                    _write_meta(run_dir, provider, status="escalated", reason=reason, extra=meta_extra, hashes=result.hashes)
                     raise HumanEscalation(spec.id, reason)
                 # the hashes so far: a control may publish a finished step (`publish_run(..., running=True)`)
-                _write_meta(run_dir, provider, status="running", extra=meta_extra)
+                _write_meta(run_dir, provider, status="running", extra=meta_extra, hashes=result.hashes)
                 again = control.after_step(spec, result.artifacts[spec.id])
             context += f"\n\n# {spec.role} output ({spec.id})\n\n{outputs[spec.id]}"
             if spec.id == stop_after:
                 break
     except HumanEscalation as exc:
         if isinstance(exc, NotRequirements):
-            _write_meta(run_dir, provider, status="stopped", reason=f"[intake] {exc.reason}", extra=meta_extra)
+            _write_meta(run_dir, provider, status="stopped", reason=f"[intake] {exc.reason}", extra=meta_extra, hashes=result.hashes)
         if isinstance(exc, RunCancelled):
-            _write_meta(run_dir, provider, status="cancelled", reason=exc.reason, extra=meta_extra)
+            _write_meta(run_dir, provider, status="cancelled", reason=exc.reason, extra=meta_extra, hashes=result.hashes)
         exc.run_dir = run_dir  # lets a front end find the partial artifacts of a stopped run
         raise
     except Exception as exc:
-        _write_meta(run_dir, provider, status="error", reason=f"{type(exc).__name__}: {exc}", extra=meta_extra)
+        _write_meta(run_dir, provider, status="error", reason=f"{type(exc).__name__}: {exc}", extra=meta_extra, hashes=result.hashes)
         raise
 
-    _write_meta(run_dir, provider, status="done", stopped_after=stop_after, extra=meta_extra)
+    _write_meta(run_dir, provider, status="done", stopped_after=stop_after, extra=meta_extra, hashes=result.hashes)
     return result
 
 
 def _write_meta(
     run_dir: Path, provider: LLMProvider, *, status: str, reason: str = "", stopped_after: str | None = None,
-    extra: dict | None = None,
+    extra: dict | None = None, hashes: dict[str, str] | None = None,
 ) -> None:
     """run.json is what `publish` trusts: the outcome of the run and the SHA-256 of every artifact it wrote."""
-    names = ["requirements.md", *(spec.artifact for spec in AGENTS)]
-    hashes = {name: file_sha256(run_dir / name) for name in names if (run_dir / name).is_file()}
-    meta = {"status": status, "reason": reason, "provider": provider.name, "artifact_hashes": hashes}
+    meta = {"status": status, "reason": reason, "provider": provider.name, "artifact_hashes": hashes or {}}
     meta.update(extra or {})
     if stopped_after:
         meta["stopped_after"] = stopped_after
