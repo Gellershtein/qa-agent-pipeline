@@ -96,3 +96,11 @@ def test_cli_corpus_command(tmp_path, capsys):
     assert (tmp_path / "corpus-report.md").is_file()
     assert "CANNED PROVIDER" in capsys.readouterr().out
     assert main(["corpus", "--out", str(tmp_path), "--only", "missing"]) == 1
+
+
+def test_an_answer_in_a_wrong_shape_is_not_a_found_blocker():
+    from qa_agent_pipeline.corpus import _classify
+    from qa_agent_pipeline.gates import HumanEscalation
+
+    assert _classify(HumanEscalation("review", "quality gate failed after 2 attempts: use `- F-1 [blocker]`")) == "gate:review"
+    assert _classify(HumanEscalation("review", "verdict is NEEDS_CLARIFICATION")) == "review-blocker"

@@ -276,7 +276,7 @@ def test_agent_tool_allow_list_accepts_only_create_tools():
 
 
 def test_agent_environment_drops_credentials_of_other_systems():
-    from qa_agent_pipeline.connectors.agent import clean_env
+    from qa_agent_pipeline.providers._cli import clean_env
 
     env = clean_env({"PATH": "/bin", "HOME": "/h", "JIRA_API_TOKEN": "a", "QASE_API_TOKEN": "b", "TELEGRAM_BOT_TOKEN": "c",
                      "GITHUB_TOKEN": "d", "ANTHROPIC_API_KEY": "k", "MY_SECRET": "s"})

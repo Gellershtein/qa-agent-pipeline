@@ -64,3 +64,17 @@ def test_the_report_agent_gets_the_table_and_the_report_carries_it(tmp_path):
     table = counts_table(outputs)
     assert table in provider.prompts[-1] and not any("Numbers of the run" in p for p in provider.prompts[:-1])
     assert f"## Numbers\nCounted by the program from the artifacts.\n\n{table}" in result.artifacts["report"].read_text()
+
+
+def test_coverage_is_measured_against_the_requirements_not_the_answer():
+    model = "## Test cases\n### TC-1: a\n\n## Coverage\nR-1: TC-1\n"
+    text = "# Cart\nR-1. One.\n- **R-2.** Two, see R-9.\n3. R-3: three\n| R-4 | four |\n### R-5\nfive\n"
+    rows = dict(count_rows({"test-model": model}, text))
+    assert rows["Requirements covered"] == "1 of 5" and rows["Uncovered requirements"] == "R-2, R-3, R-4, R-5"
+    assert dict(count_rows({"test-model": model}, "No numbers here."))["Requirements covered"] == "1 of 1"
+
+
+def test_severities_are_counted_in_any_case():
+    rows = dict(count_rows({"review": "## Findings\n- F-1 [Major] a\n- F-2 [BLOCKER] b\n", "autotests-review": "## Issues\n- [High] TC-1: x -> y\n"}))
+    assert rows["Review findings"] == "2 (blocker 1, major 1, minor 0)"
+    assert rows["Autotest review issues"] == "1 (high 1, medium 0, low 0)"

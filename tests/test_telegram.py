@@ -506,3 +506,47 @@ def test_the_intake_check_gets_masked_text(tmp_path):
     send_and_run(bot, t, {"text": "Users can log in. Support: help@corp.com."})
     system, prompt = provider.calls[0]
     assert "agent_id: intake" in system and "help@corp.com" not in prompt
+
+
+def test_a_question_is_sent_again_after_a_failure(tmp_path):
+    class Shaky(FakeTelegram):
+        failures = 2
+
+        def __call__(self, method, url, headers, body):
+            if url.endswith("/sendMessage") and b"next:" in body and self.failures:
+                self.failures -= 1
+                return 502, b"<html>bad gateway</html>", {}
+            return super().__call__(method, url, headers, body)
+
+    t = Shaky()
+    bot = make_bot(tmp_path, t)
+    bot.ask_pause = 0.01
+    session = send_and_run(bot, t, TEXT, "steps")
+    wait_until(lambda: "next" in t.buttons())
+    press(bot, t.buttons()["rest"])
+    session.thread.join(5)
+    assert t.failures == 0 and run_status(tmp_path) == "done"
+
+
+@pytest.mark.parametrize("reply", [b"", b"HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\nhalf", b"HTTP/1.1 502 Bad\r\nContent-Length: 500\r\n\r\nhalf"])
+def test_a_lost_connection_is_an_api_error_that_the_bot_survives(monkeypatch, reply):
+    import socket
+
+    from qa_agent_pipeline.connectors.errors import ApiError
+
+    server = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        connection, _ = server.accept()
+        connection.recv(65536)
+        connection.sendall(reply)
+        connection.close()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    monkeypatch.setattr("qa_agent_pipeline.telegram_api.API", f"http://127.0.0.1:{server.getsockname()[1]}")
+    with pytest.raises(ApiError) as error:
+        TelegramApi("123:SECRET").call("getUpdates")
+    assert "SECRET" not in str(error.value)
+    thread.join(5)
+    server.close()

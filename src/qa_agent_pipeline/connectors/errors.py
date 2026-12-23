@@ -65,5 +65,9 @@ class PartialFailure(ApiError):
         self.cause = cause
 
 
+class NothingCreated(ApiError):
+    """A write failed before it began: it is certain that nothing exists remotely, so it can simply be repeated."""
+
+
 class ConfigError(RuntimeError):
     """A connector is missing a required setting (usually an environment variable)."""
