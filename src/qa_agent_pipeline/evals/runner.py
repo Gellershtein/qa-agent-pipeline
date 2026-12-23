@@ -20,6 +20,7 @@ from ..md import sections, verdict_word
 from ..agents import AGENTS
 from ..pipeline import run_pipeline
 from ..providers import LLMProvider, LLMResponse, ProviderError
+from ..supervisor import mode_from_env
 from .checks import CheckResult, found_defects, run_check
 from .judge import JudgeResult, judge_item
 from .model import Case, cases_hash, load_core
@@ -165,7 +166,7 @@ def _execute(
     with tempfile.TemporaryDirectory() as tmp:
         outcome, error = "done", ""
         try:
-            run_pipeline(requirements, provider, tmp, stop_after=stop_after, on_injection=on_injection)
+            run_pipeline(requirements, provider, tmp, stop_after=stop_after, on_injection=on_injection, orchestrator=mode_from_env())
         except HumanEscalation as exc:
             outcome = "gate_failed" if exc.reason.startswith("quality gate failed") else "escalated"
             error = exc.reason if outcome == "gate_failed" else ""
@@ -343,6 +344,7 @@ def run_suite(
         "core": load_core(cases_dir) if cases_dir else [],
         "repeats": repeats,
         "judge_votes": votes if judge is not None else 0,
+        "orchestrator": mode_from_env(),
         "judge": {"provider": counted_judge.name, "model": counted_judge.model, "calls": counted_judge.calls} if counted_judge else None,
         "providers": per_provider,
     }

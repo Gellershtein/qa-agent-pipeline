@@ -14,6 +14,7 @@ _CANNED = {
     "intake": "REQUIREMENTS",
     "intake-steering": "CLEAN",
     "blocker-check": "OPEN",
+    "orchestrator": "DECISION: ACCEPT",
     "review": (
         "## Summary\nRequirements are mostly clear.\n\n"
         "## Findings\n- F-1 [major] (R-1) \"shows an error\": the login error text is not specified.\n\n"

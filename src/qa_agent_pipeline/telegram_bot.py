@@ -39,6 +39,8 @@ from .pii import mask_pii
 from .pipeline import InjectionStop, NotRequirements, RunCancelled, RunControl, RunResult, run_pipeline
 from .providers import LLMProvider, ProviderError
 from .publish import publish_run
+from .supervisor import RETURN, Decision
+from .supervisor import mode_from_env as orchestrator_from_env
 from .telegram_api import TelegramApi
 from .testrun import SHOTS, credentials_needed, executed, run_tests
 
@@ -278,6 +280,11 @@ class ChatControl(RunControl):
         if spec.id == list(PUBLISH_STEPS)[-1]:  # both lists are done: the single items can wait for nobody
             self.bot.start_details(self.session, path.parent)
         return False
+
+    def decided(self, spec: AgentSpec, decision: Decision) -> None:
+        """Tell the chat when the AI orchestrator sent an answer back."""
+        if decision.decision == RETURN and decision.attempt == 1:
+            self.bot._say_quietly(self.session.chat_id, self.tr("orchestrator.returned", step=self.name(spec), remarks=redact(decision.remarks())[:1500]))
 
     def step_failed(self, spec: AgentSpec, error: Exception) -> bool:
         """Offer to repeat a step after a model failure or an answer that the gate refused twice."""
@@ -986,7 +993,7 @@ class Bot:
             result = run_pipeline(
                 session.requirements, self.provider, self.out_dir,
                 on_injection=policy_from_env(BOT_DEFAULT_POLICY, "TELEGRAM_ON_INJECTION"), control=ChatControl(self, session),
-                source="telegram", intake=True, language=session.language,
+                source="telegram", intake=True, language=session.language, orchestrator=orchestrator_from_env(),
             )
             if session.test_url and not session.cancelled.is_set():
                 self.run_generated_tests(session, result.run_dir)

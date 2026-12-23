@@ -40,6 +40,7 @@ Jira tasks, Qase cases
 | `md.py` | tiny Markdown section parser used by the validators (ignores fenced code, flags duplicate headings) | `contracts.py`, `gates.py` |
 | `blockers.py` | asks about each `[blocker]` of a review whether the requirements already answer it; lowers it only with a verified quote | `pipeline.py` |
 | `autotests.py` | extracts generated pytest files and checks them statically (allowed imports, denied names, dunder access); never runs them | `agents.py` |
+| `supervisor.py` | the AI orchestrator (`--orchestrator ai`): accepts an answer, returns it once or stops the run; a remark needs a verified quote | `pipeline.py` |
 | `counts.py` | counts findings, tasks, cases and issues in the artifacts for the report, so no number depends on a model | `pipeline.py` |
 | `pii.py` | masks personal data and secrets; heuristic, reports counts only | `pipeline.py` |
 | `injection.py` | Unicode normalisation, injection tripwire, size limits, system-prompt canary and leak check | `pipeline.py`, `agents.py` |
