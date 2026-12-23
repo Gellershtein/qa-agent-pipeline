@@ -100,7 +100,8 @@ def main(argv: list[str] | None = None) -> int:
     rt = sub.add_parser("run-tests", help="execute the generated tests of a finished run in a throwaway Docker container (opt-in)")
     rt.add_argument("run_dir", help="run folder, for example runs/20261220-101500")
     rt.add_argument("--setting", action="append", default=[], metavar="NAME=VALUE", help="value for app.setting(NAME); repeatable")
-    rt.add_argument("--timeout", type=int, default=120, help="seconds before the container is killed (default: 120)")
+    rt.add_argument("--url", default="", help="address of the tested site: the steps are done in a browser that can reach only this host")
+    rt.add_argument("--timeout", type=int, help="seconds before the container is killed (default: 120, with --url 600)")
     rt.add_argument("--build", action="store_true", help="build the runner image first when it is missing (needs network once)")
     rt.add_argument("--docker", default="docker", help="docker executable (default: docker)")
 
@@ -231,11 +232,11 @@ def main(argv: list[str] | None = None) -> int:
         return exit_code(data, args.gate)
 
     if args.cmd == "run-tests":
-        from .testrun import exit_code, run_tests
+        from .testrun import exit_code, run_tests, settings_from_env
 
         try:
-            settings = dict(item.split("=", 1) for item in args.setting)
-            data = run_tests(args.run_dir, settings=settings, timeout=args.timeout, build=args.build, docker=args.docker)
+            settings = settings_from_env() | dict(item.split("=", 1) for item in args.setting)
+            data = run_tests(args.run_dir, settings=settings, url=args.url, timeout=args.timeout or (600 if args.url else 120), build=args.build, docker=args.docker)
         except (*_ERRORS, json.JSONDecodeError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1

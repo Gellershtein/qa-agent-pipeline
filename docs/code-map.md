@@ -41,6 +41,7 @@ Jira tasks, Qase cases
 | `counts.py` | counts findings, tasks, cases and issues in the artifacts for the report, so no number depends on a model | `pipeline.py` |
 | `pii.py` | masks personal data and secrets; heuristic, reports counts only | `pipeline.py` |
 | `injection.py` | Unicode normalisation, injection tripwire, size limits, system-prompt canary and leak check | `pipeline.py`, `agents.py` |
+| `browser.py` | the browser of `run-tests --url`: a fixed list of actions, one host, an empty session and a picture per test | `testrun.py`, `autotests.py` (names of the actions) |
 | `testrun.py` | optional: runs the generated tests in a throwaway Docker container (no network, read-only, limits) and writes `test-run.md` / `test-run.json`; see [getting-started.md](getting-started.md) | `cli.py` |
 | `corpus.py` | runs `examples/corpus/` through the pipeline and compares each run with `manifest.json`; see [corpus.md](corpus.md) | `cli.py` |
 | `publish.py` | publish guard, Jira then Qase, dry run by default, receipt with history | `cli.py`, `telegram_bot.py` |

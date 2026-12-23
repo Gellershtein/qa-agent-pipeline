@@ -5,22 +5,26 @@ separate, explicit command. The container has no network, a read-only root, no c
 limit and a time limit, runs as an unprivileged user, and sees only a read-only copy of the tests plus a small harness
 (`conftest.py`) that provides the `app` fixture. The harness makes the outcome honest: a test that needs a value that was
 not supplied is reported as `missing-input`, a test that calls a helper the agent only sketched is reported as `draft`,
-and only the rest counts as `passed` or `failed`. Writes `test-run.json` and `test-run.md` into the run folder.
+and only the rest counts as `passed` or `failed`. With an address (`--url`) the actions of a test are carried out by a browser on
+the host, see `browser`; the container still has no network and only a pipe to it, and a step that could not be done is `blocked`. Writes `test-run.json` and `test-run.md` into the run folder.
 Called by `cli.py`.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import uuid
 from collections.abc import Callable
 from pathlib import Path
 
 from .autotests import validate
+from .browser import ACTIONS, check_url, open_session, serve
 from .connectors.errors import ConfigError
 from .connectors.http import redact
 
@@ -50,9 +54,63 @@ class App:
 def app():
     return App()
 '''
+# With a browser: the test process talks to the host through its own stdin and stdout, which pytest and the tests do not get.
+BROWSER_HARNESS = '''"""Harness for generated tests: every action of `app` is a request to the browser on the host."""
+import json
+import os
+
+import pytest
+
+_IN, _OUT = (os.fdopen(int(n), mode) for n, mode in zip(os.environ.pop("R2T_CHANNEL").split(","), ("r", "w")))
+
+
+class StepError(Exception):
+    pass
+
+
+def _ask(action, *args):
+    _OUT.write(json.dumps({"do": action, "args": args}) + "\\n")
+    _OUT.flush()
+    reply = json.loads(_IN.readline() or '{"error": "the browser is gone"}')
+    if "error" in reply:
+        raise StepError(f"app.{action}({', '.join(map(repr, args[:1]))}): {reply['error']}")
+    return reply["ok"]
+
+
+class App:
+    def setting(self, name):
+        return os.environ.get("R2T_SETTING_" + name.upper()) or None
+
+    def __getattr__(self, name):
+        if name in ACTIONS:
+            return lambda *args: _ask(name, *args)
+        raise NotImplementedError(f"app.{name} is a draft helper that is not implemented")
+
+
+ACTIONS = frozenset(%r)
+
+
+@pytest.fixture
+def app(request):
+    _ask("begin", request.node.name)
+    yield App()
+    _ask("end")
+''' % (sorted(ACTIONS),)
+BROWSER_MAIN = '''import os
+import sys
+
+import pytest
+
+replies, requests = os.dup(0), os.dup(1)
+os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
+os.dup2(2, 1)  # the report of pytest goes to stderr
+os.environ["R2T_CHANNEL"] = f"{replies},{requests}"
+sys.exit(pytest.main(sys.argv[1:]))
+'''
+SHOTS = "test-run"  # folder in the run with a picture of the last page of every test
 MAX_OUTPUT = 64_000  # characters of container output kept
 _LINE = re.compile(r"^(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b\s*(.*)$")
-_STATES = ("passed", "failed", "draft", "missing-input", "skipped", "error")
+_STATES = ("passed", "failed", "blocked", "draft", "missing-input", "skipped", "error")
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
 
@@ -68,6 +126,8 @@ def _classify(kind: str, rest: str) -> tuple[str, str, str]:
         return test, "passed", ""
     if "NotImplementedError" in detail and "draft helper" in detail:
         return test, "draft", detail
+    if "StepError" in detail:
+        return test, "blocked", detail.partition("StepError: ")[2] or detail
     return test, ("error" if kind == "ERROR" else "failed"), detail
 
 
@@ -82,6 +142,12 @@ def parse_summary(output: str) -> list[dict]:
     return results
 
 
+def settings_from_env() -> dict[str, str]:
+    """Values for `app.setting(name)` from the variables R2T_SETTING_<NAME>, so that a password is not typed into a command line."""
+    prefix = "R2T_SETTING_"
+    return {name.removeprefix(prefix).lower(): value for name, value in os.environ.items() if name.startswith(prefix) and value}
+
+
 def _docker(docker: str, run: Runner, *args: str, timeout: int | None = None, stdin: str | None = None):
     try:
         return run([docker, *args], capture_output=True, text=True, timeout=timeout, input=stdin)
@@ -91,8 +157,12 @@ def _docker(docker: str, run: Runner, *args: str, timeout: int | None = None, st
 
 def ensure_image(docker: str = "docker", run: Runner = subprocess.run, build: bool = False) -> None:
     """Make sure the runner image exists; build it (needs network once) when `build` is set, else explain how."""
-    if _docker(docker, run, "image", "inspect", IMAGE, timeout=60).returncode == 0:
+    # the list, not `image inspect`: Docker Desktop that was idle denies an image it has until the images are listed
+    found = _docker(docker, run, "image", "ls", "-q", IMAGE, timeout=60)
+    if found.returncode == 0 and found.stdout.strip():
         return
+    if found.returncode != 0:
+        raise ConfigError(f"Docker does not answer, is it running? {found.stderr.strip()[-200:]}")
     if not build:
         raise ConfigError(f"image {IMAGE} not found: run `req2test run-tests <run> --build` once to build it")
     done = _docker(docker, run, "build", "-t", IMAGE, "-", timeout=600, stdin=DOCKERFILE)
@@ -100,13 +170,45 @@ def ensure_image(docker: str = "docker", run: Runner = subprocess.run, build: bo
         raise ConfigError(f"image build failed: {(done.stderr or '').strip()[-300:]}")
 
 
+def _with_browser(cmd: list[str], url: str, shots: Path, timeout: int, stop: Callable[[], object], popen=subprocess.Popen,
+                  browser=open_session) -> tuple[str, int | None, bool]:
+    """Start the container, serve its requests from a browser and return (report, exit code, timed out)."""
+    expired = threading.Event()
+
+    def expire() -> None:
+        expired.set()
+        stop()
+
+    with browser(url, shots) as session, tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as report:
+        try:
+            process = popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=report, text=True)
+        except FileNotFoundError:
+            raise ConfigError("docker was not found: install Docker to run the generated tests") from None
+        timer = threading.Timer(timeout, expire)
+        timer.start()
+        try:
+            serve(session, process.stdout, process.stdin)
+            code = process.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            expire()
+            code = process.wait(timeout=60)
+        finally:
+            timer.cancel()
+            if process.poll() is None:
+                stop()
+                process.kill()
+        report.seek(0)
+        return report.read(), None if expired.is_set() else code, expired.is_set()
+
+
 def run_tests(
     run_dir: str | Path, *, settings: dict[str, str] | None = None, timeout: int = 120, build: bool = False,
-    docker: str = "docker", run: Runner = subprocess.run,
+    docker: str = "docker", run: Runner = subprocess.run, url: str = "", in_browser: Callable = _with_browser,
 ) -> dict:
     """Run `<run_dir>/autotests/tests` in a container and write test-run.json / test-run.md. Returns the result dict.
 
-    Refuses a run that did not finish or whose test files no longer pass the static filter (someone may have edited them)."""
+    Refuses a run that did not finish or whose test files no longer pass the static filter (someone may have edited them).
+    With `url` the actions of the tests are carried out in a browser on that site."""
     run_dir = Path(run_dir)
     meta = json.loads((run_dir / "run.json").read_text(encoding="utf-8")) if (run_dir / "run.json").is_file() else {}
     if meta.get("status") != "done":
@@ -118,7 +220,9 @@ def run_tests(
     again = "\n\n".join(f"### tests/{f.name}\n```python\n{f.read_text(encoding='utf-8').rstrip()}\n```" for f in files)
     if (issues := validate(again)):
         raise ConfigError("generated tests no longer pass the static filter: " + "; ".join(issues[:3]))
-    settings = settings or {}
+    settings = dict(settings or {})
+    if url:
+        settings.setdefault("base_url", check_url(url))
     for name in settings:
         if not re.fullmatch(r"[A-Za-z0-9_]+", name):
             raise ConfigError(f"setting name {name!r} must use letters, digits and underscores only")
@@ -131,26 +235,32 @@ def run_tests(
         (work / "tests").mkdir(parents=True)
         for f in files:
             shutil.copy(f, work / "tests" / f.name)
-        (work / "conftest.py").write_text(HARNESS, encoding="utf-8")
+        (work / "conftest.py").write_text(BROWSER_HARNESS if url else HARNESS, encoding="utf-8")
+        (work / "main.py").write_text(BROWSER_MAIN, encoding="utf-8")
         cmd = [
-            "run", "--rm", "--name", name, "--network", "none", "--read-only", "--tmpfs", "/tmp:size=16m",
+            "run", *(["-i"] if url else []), "--rm", "--name", name, "--network", "none", "--read-only", "--tmpfs", "/tmp:size=16m",
             "--memory", "256m", "--cpus", "1", "--pids-limit", "128", "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges", "-e", "COLUMNS=400", "-v", f"{work}:/work:ro", "-w", "/work",
         ]
         for key, value in settings.items():
             cmd += ["-e", f"R2T_SETTING_{key.upper()}={value}"]
-        cmd += [IMAGE, "python", "-m", "pytest", "-q", "-rA", "--tb=line", "-p", "no:cacheprovider", "tests"]
+        cmd += [IMAGE, "python", *(["main.py"] if url else ["-m", "pytest"]), "-q", "-rA", "--tb=line", "-p", "no:cacheprovider", "tests"]
         try:
-            done = _docker(docker, run, *cmd, timeout=timeout)
-            output, code = (done.stdout or "") + (done.stderr or ""), done.returncode
+            if url:
+                shutil.rmtree(run_dir / SHOTS, ignore_errors=True)
+                output, code, timed_out = in_browser(
+                    [docker, *cmd], url, run_dir / SHOTS, timeout, lambda: _docker(docker, run, "rm", "-f", name, timeout=60))
+            else:
+                done = _docker(docker, run, *cmd, timeout=timeout)
+                output, code = (done.stdout or "") + (done.stderr or ""), done.returncode
         except subprocess.TimeoutExpired:
             timed_out, output, code = True, "", None
             _docker(docker, run, "rm", "-f", name, timeout=60)
-    output = redact(output, tuple(settings.values()))[:MAX_OUTPUT]
+    output = redact(output, tuple(v for k, v in settings.items() if k != "base_url" or not url))[:MAX_OUTPUT]
     results = parse_summary(output)
     counts = {s: sum(1 for r in results if r["state"] == s) for s in _STATES}
     data = {
-        "image": IMAGE, "timeout_seconds": timeout, "timed_out": timed_out, "exit_code": code,
+        "image": IMAGE, "url": url, "timeout_seconds": timeout, "timed_out": timed_out, "exit_code": code,
         "counts": counts, "results": results, "output_tail": output[-2000:],
     }
     (run_dir / "test-run.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -163,8 +273,9 @@ def render(data: dict) -> str:
     c = data["counts"]
     lines = [
         "# Test run", "",
-        f"Executed in a throwaway container (`{data['image']}`: no network, read-only, limited memory, CPU and time).", "",
-        f"- passed: {c['passed']}", f"- failed: {c['failed']}", f"- error: {c['error']}",
+        f"Executed in a throwaway container (`{data['image']}`: no network, read-only, limited memory, CPU and time).",
+        *([f"The steps were done in a browser on {data['url']}; `{SHOTS}/` has the last page of every test."] if data.get("url") else []), "",
+        f"- passed: {c['passed']}", f"- failed: {c['failed']}", f"- blocked, a step could not be done: {c.get('blocked', 0)}", f"- error: {c['error']}",
         f"- draft helper not implemented: {c['draft']}", f"- missing input: {c['missing-input']}", f"- skipped: {c['skipped']}",
     ]
     if data["timed_out"]:
@@ -172,11 +283,15 @@ def render(data: dict) -> str:
     lines += ["", "| Test | State | Detail |", "|---|---|---|"]
     lines += [f"| {r['test']} | {r['state']} | {r['detail'].replace('|', '/')} |" for r in data["results"]]
     lines += ["", "Only `passed` and `failed` say something about the checked behaviour. `draft` and `missing-input` mean the test "
-              "cannot judge anything yet; see `autotests/MISSING.md`. Without a network the container cannot reach a real system, "
-              "so a passing test here proves the skeleton, not the product."]
+              "cannot judge anything yet; see `autotests/MISSING.md`."]
+    if data.get("url"):
+        lines += ["A failed test is a lead, not yet a defect: check the test and its picture first. `blocked` means that an element was not "
+                  "there: the product or the selector is wrong."]
+    else:
+        lines += ["Without a network the container cannot reach a real system, so a passing test here proves the skeleton, not the product."]
     return "\n".join(lines) + "\n"
 
 
 def exit_code(data: dict) -> int:
     """0 when nothing failed or errored and the run did not time out, else 1."""
-    return 1 if data["timed_out"] or data["counts"]["failed"] or data["counts"]["error"] else 0
+    return 1 if data["timed_out"] or data["counts"]["failed"] or data["counts"]["error"] or data["counts"].get("blocked") else 0

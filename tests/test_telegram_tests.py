@@ -1,0 +1,63 @@
+"""The bot executes the generated tests only on a site that the owner allowed."""
+import json
+
+import pytest
+
+import req2test.telegram_bot as bot_mod
+from req2test.connectors import ConfigError
+from req2test.providers import FakeProvider
+from req2test.telegram_bot import Bot, TelegramApi
+from test_telegram import FakeTelegram, send_and_run
+
+HOSTS = frozenset({"shop.example.com"})
+TEXT = {"text": "Site: https://shop.example.com/start. Users can log in with email and password."}
+COUNTS = {"passed": 3, "failed": 1, "blocked": 1, "draft": 0, "missing-input": 0, "skipped": 0, "error": 0}
+
+
+def make(tmp_path, monkeypatch, result=None):
+    calls = []
+
+    def run_tests(run, url, **kw):
+        calls.append(url)
+        if result:
+            raise result
+        (run / "test-run").mkdir()
+        (run / "test-run" / "test_tc_4_empty.png").write_bytes(b"png")
+        (run / "test-run.md").write_text("# Test run")
+        failed = {"test": "tests/test_tc_4_empty.py::test_tc_4_empty", "state": "failed", "detail": "AssertionError: Checkout is disabled"}
+        return {"url": url, "counts": COUNTS, "results": [failed], "timed_out": False}
+
+    monkeypatch.setattr(bot_mod, "run_tests", run_tests)
+    t = FakeTelegram()
+    return Bot(TelegramApi("TOKEN", t), FakeProvider(), {1}, tmp_path, test_hosts=HOSTS), t, calls
+
+
+def test_the_result_and_the_picture_of_a_failed_test_are_sent(tmp_path, monkeypatch):
+    bot, t, calls = make(tmp_path, monkeypatch)
+    send_and_run(bot, t, TEXT)
+    assert calls == ["https://shop.example.com/"] and t.file_names()[-1] == "test-run.md"
+    assert any("прошли: 3" in x and "TC-4: Checkout is disabled" in x and "ещё не дефект" in x for x in t.texts())
+    assert "TC-4: Checkout is disabled" in t.sent("sendPhoto")[0].decode() and t.texts()[-1].startswith("Готово")
+    assert "✅ Запуск автотестов" in json.loads(t.sent("editMessageText")[-1])["text"]
+
+
+def test_other_sites_are_never_tested(tmp_path, monkeypatch):
+    bot, t, calls = make(tmp_path, monkeypatch)
+    send_and_run(bot, t, {"text": "Site: https://other.example.com/. Users can log in with email and password."})
+    assert calls == [] and "Запуск автотестов" not in json.loads(t.sent("editMessageText")[-1])["text"]
+    for text in ("http://shop.example.com/", "https://shop.example.com.evil.example/", "https://shop.example.com@evil.example/", "https://shop.example.com:8443/"):
+        assert bot_mod.tested_site(text, HOSTS) == ""
+
+
+def test_a_broken_test_run_does_not_spoil_the_finished_run(tmp_path, monkeypatch):
+    bot, t, _ = make(tmp_path, monkeypatch, result=ConfigError("docker was not found"))
+    send_and_run(bot, t, TEXT)
+    assert any("не запустились: docker was not found" in x for x in t.texts()) and t.texts()[-1].startswith("Готово")
+
+
+def test_the_list_of_hosts_is_checked(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_TEST_HOSTS", "Shop.example.com, b.example.com")
+    assert bot_mod._hosts_from_env() == {"shop.example.com", "b.example.com"}
+    monkeypatch.setenv("TELEGRAM_TEST_HOSTS", "https://shop.example.com")
+    with pytest.raises(ConfigError, match="host name"):
+        bot_mod._hosts_from_env()

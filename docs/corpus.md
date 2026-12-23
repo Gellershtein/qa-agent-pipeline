@@ -25,7 +25,7 @@ For each document: `expected_outcome` (`done` or `stopped`), `expected_reason` f
 `min_requirements`, `traps` (what the review must notice, with keywords for a rough automatic match), `forbidden` (text that must not
 appear in any artifact, for example invented thresholds or the word of an injected command), `has_concrete_data` (true only when the
 document gives a URL or a page path) and `expect_data_gaps`. A document without a URL cannot give runnable tests: the generated
-tests are skeletons with `TODO` markers, and the report counts them. A document with a base URL must not get a placeholder one.
+tests skip themselves or call helpers that the team has to add, and the report counts the `TODO` markers left in them. A document with a base URL must not get a placeholder one.
 The runner also lists every URL in the artifacts that is not in the document.
 
 ## Running

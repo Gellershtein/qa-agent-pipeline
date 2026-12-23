@@ -12,7 +12,7 @@ test reads the value through `app.setting("<name>")` and skips itself with a cle
 
 ## How to provide it
 
-1. Add the values to the configuration behind the `app` fixture in your own `conftest.py`
-   (for example from environment variables) and return them from `app.setting(name)`.
+1. Pass a value to `req2test run-tests` with `--setting name=value`, or in the variable `R2T_SETTING_<NAME>` (better for passwords);
+   a test gets it from `app.setting(name)`.
 2. Or add the missing facts to the requirements and run the pipeline again.
-3. Run the tests in a throwaway environment. Until then they only skip, and they are not a proof of anything.
+3. Until then the tests that need a value only skip, and they are not a proof of anything.
