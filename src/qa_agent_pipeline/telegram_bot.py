@@ -5,11 +5,12 @@ Only chats on the allow-list are served, so a stranger cannot spend the owner's 
 the pipeline before any model call. A button can repeat a step or cancel a run, never skip a gate or a blocker.
 With TELEGRAM_TEST_HOSTS the generated tests of a finished run are executed against a site that the owner allowed, see `testrun`.
 With TELEGRAM_PUBLISH=on a button also publishes the tasks to Jira and the cases to Qase as soon as their step is done.
-Started from the CLI; the HTTP transport is injectable for tests. The texts for people are in Russian."""
+Started from the CLI; the HTTP transport is injectable for tests. The first thing a chat does is choose its language: the texts are in `bot_texts`, and the agents write in it too."""
 
 from __future__ import annotations
 
 import io
+import json
 import os
 import queue
 import re
@@ -24,6 +25,7 @@ from urllib.parse import urlparse
 
 from .agents import AGENTS, AgentSpec
 from .autotests import MISSING_FILE
+from .bot_texts import CHOOSE, DEFAULT, LANGUAGES, localized, numbers, tr
 from .connectors.errors import ApiError, ConfigError
 from .connectors.http import Transport, env, http_timeout, redact, urllib_transport
 from .counts import count_rows
@@ -46,128 +48,48 @@ MAX_PER_MINUTE = 20  # messages, commands and buttons served per chat in a minut
 # severity stop the run too. R2T_ON_INJECTION is for the command line and never weakens the bot.
 BOT_DEFAULT_POLICY = "strict"
 
-# The command menu that Telegram shows next to the input field.
-COMMANDS = (
-    ("start", "Что умеет бот"),
-    ("example", "Пример требований"),
-    ("status", "Как идёт прогон"),
-    ("cancel", "Отменить прогон"),
-    ("help", "Как пользоваться"),
-)
-# Shown by Telegram in an empty chat (at most 512 characters) and in the profile of the bot (at most 120).
-ABOUT = (
-    "Помощник тестировщика: из требований к сайту, приложению или API делает готовый набор для тестирования.\n\n"
-    "Проверит требования и найдёт пробелы, составит задачи, тест-кейсы и автотесты, в конце пришлёт отчёт.\n\n"
-    "Нажмите «Старт», чтобы начать."
-)
-ABOUT_SHORT = "Из требований к программе: ревью, задачи, тест-кейсы, автотесты и отчёт."
-WELCOME = (
-    "👋 Привет! Я помощник тестировщика: превращаю требования в готовый набор для тестирования.\n\n"
-    "Зачем это нужно: пробелы и противоречия в требованиях видны до разработки, а тест-кейсы не приходится писать с нуля.\n\n"
-    "Что вы получите:\n"
-    "🔍 ревью требований с вопросами\n"
-    "📋 задачи по найденным замечаниям\n"
-    "🧪 тест-кейсы со связью с требованиями\n"
-    "🤖 заготовки автотестов на pytest и их ревью\n"
-    "📊 отчёт о покрытии\n\n"
-    "{publish}\n\n"
-    "📤 Чтобы начать, пришлите требования сообщением или файлом .md / .txt. Нет своих под рукой? Возьмите пример.\n\n"
-    "Подробнее: /help"
-)
-HELP = (
-    "Пришлите требования сообщением или файлом .md / .txt (до 200 КБ). Можно частями: файл, пояснение, адрес сайта. "
-    "Я соберу их в один документ.\n\n"
-    "Я проверю их, составлю задачи, тест-модель с тест-кейсами, автотесты и отчёт. Файлы присылаю после каждого шага.\n"
-    "Если в требованиях есть блокер, остановлюсь и задам вопросы.\n\n"
-    "Сайт я не открываю: его адрес попадёт в тест-кейсы и автотесты.\n"
-    "Персональные данные и секреты маскируются до обращения к модели.\n"
-    "{tests}\n"
-    "{publish}\n\n"
-    "/example - пример требований\n/status - как идёт прогон\n/cancel - отменить прогон"
-)
-PUBLISH_OFF = "В Jira и Qase ничего не публикуется."
-PUBLISH_ON = "В Jira и Qase задачи и кейсы попадают только по вашей кнопке, снимок списка пришлю сразу."
-TESTS_OFF = "Автотесты не запускаются."
-TESTS_ON = "Автотесты запускаются в браузере только на разрешённых сайтах: "
-TEST_STEP = "Запуск автотестов в браузере"
+COMMANDS = ("start", "example", "status", "cancel", "language", "help")  # the menu next to the input field
+LANGUAGE_FILE = "bot-languages.json"  # in the folder of the runs: chat id -> language, so a restart does not ask again
 TEST_TIMEOUT = 600  # seconds for all tests of a run
 MAX_TEST_PHOTOS = 3  # pictures of failed tests that go to the chat; the rest stays in the run folder
-SEND_GUIDE = "Пришлите требования текстом (от 20 символов) или файлом .md / .txt до 200 КБ."
-REFUSAL = (
-    "Не принято. Я работаю только с требованиями к программам: сайту, приложению, API. "
-    "Просьбы, вопросы, инструкции и команды не выполняю.\n\nПример подходящего текста: /example"
-)
-EXAMPLE = """# Item quantity in an order
-
-R-1. The quantity of one item in an order is a whole number from 1 to 20, both bounds included.
-R-2. A new item is added to the order with quantity 1.
-R-3. When the user enters a fraction, text, an empty value or a number outside the range 1 to 20, the previous quantity stays and the page shows "Quantity must be a whole number from 1 to 20".
-R-4. The line total of an item is its unit price multiplied by its quantity. The order total is the sum of all line totals. Both are shown in dollars with two decimals.
-R-5. After every accepted change of quantity the page shows the new line total and the new order total without a reload.
-"""
-# What a person reads instead of an agent id.
-STEP_NAMES = {
-    "review": "Ревью требований",
-    "tasks": "Задачи",
-    "test-model": "Тест-модель и тест-кейсы",
-    "autotests": "Автотесты",
-    "autotests-review": "Ревью автотестов",
-    "report": "Отчёт",
-}
-# Step after which something can be published: (target, name in the list of steps, button, caption of the picture).
-PUBLISH_STEPS = {
-    "tasks": ("jira", "Задачи в Jira", "📌 Завести задачи в Jira", "Задачи в Jira"),
-    "test-model": ("qase", "Кейсы в Qase", "📌 Завести кейсы в Qase", "Кейсы в Qase"),
-}
-# What the file of a step is, shown under it together with the numbers of `step_caption`.
-STEP_NOTES = {
-    "review": "🔍 Ревью требований: что неясно, чего не хватает и что противоречит друг другу.",
-    "tasks": "📋 Задачи по замечаниям ревью: что уточнить или исправить в требованиях.",
-    "test-model": "🧪 Тест-модель: тест-кейсы с шагами, ожидаемым результатом и связью с требованиями.",
-    "autotests": "🤖 Автотесты на pytest, по файлу на тест-кейс.",
-    "autotests-review": "🧐 Ревью автотестов: второй агент сверил код с тест-кейсами.",
-    "report": "📊 Отчёт: итог прогона, покрытие, риски и следующие шаги.",
-}
-DETAILS_STEP = "Подробные снимки карточек"
+# Step after which something can be published, and where to.
+PUBLISH_STEPS = {"tasks": "jira", "test-model": "qase"}
 DETAILS_WAIT = 240  # seconds the end of a run waits for the pictures of the single items
 MAX_ARCHIVE = 45_000_000  # bytes; Telegram accepts files up to 50 MB from a bot
 _URL = re.compile(r"https?://\S+")
 MARKS = {"wait": "▫️", "run": "⏳", "done": "✅", "failed": "⚠️"}
 
 
-def step_name(spec: AgentSpec) -> str:
-    """The name of a step for the chat; the id when a new agent has no name yet."""
-    return STEP_NAMES.get(spec.id, spec.id)
+def step_name(spec: AgentSpec, language: str) -> str:
+    """The name of a step for the chat."""
+    return tr(language, f"step.{spec.id}")
 
 
-def step_caption(spec: AgentSpec, text: str) -> str:
+def step_caption(spec: AgentSpec, text: str, language: str) -> str:
     """The text under the file of a step: what it is and its numbers, counted by the program."""
-    n = dict(count_rows({spec.id: text}))
-    for word, name in (("blocker", "блокеров"), ("major", "серьёзных"), ("minor", "мелких"), ("high", "важных"), ("medium", "средних"),
-                       ("low", "мелких"), ("covered", "полностью"), ("partial", "частично"), ("missing", "нет")):
-        for key in ("Review findings", "Autotest review issues", "Traceability of test cases"):
-            n[key] = re.sub(rf"\b{word}\b", name, n[key])
-    ready = "можно продолжать" if n["Review verdict"] == "READY" else "нужны ответы человека"
-    facts = {
-        "review": f"Замечаний: {n['Review findings']}, вопросов: {n['Open questions']}. Вердикт: {ready}.",
-        "tasks": f"Задач: {n['Tasks']}.",
-        "test-model": f"Кейсов: {n['Test cases']}. Покрыто требований: {n['Requirements covered'].replace(' of ', ' из ')}.",
-        "autotests": f"Файлов: {n['Test files']}. Не хватает данных: {n['Missing inputs']}.",
-        "autotests-review": f"Замечаний: {n['Autotest review issues']}. Шаги кейсов в коде: {n['Traceability of test cases']}.",
-    }
-    return "\n".join(line for line in (STEP_NOTES.get(spec.id, ""), facts.get(spec.id, "")) if line)
+    n = {what: numbers(language, value) for what, value in count_rows({spec.id: text})}
+    ready = tr(language, "verdict.ready" if n["Review verdict"] == "READY" else "verdict.stop")
+    values = {
+        "review": {"findings": n["Review findings"], "questions": n["Open questions"], "verdict": ready},
+        "tasks": {"tasks": n["Tasks"]},
+        "test-model": {"cases": n["Test cases"], "covered": n["Requirements covered"]},
+        "autotests": {"files": n["Test files"], "missing": n["Missing inputs"]},
+        "autotests-review": {"issues": n["Autotest review issues"], "trace": n["Traceability of test cases"]},
+    }.get(spec.id)
+    note = tr(language, f"note.{spec.id}")
+    return f"{note}\n{tr(language, f'facts.{spec.id}', **values)}" if values else note
 
 
-def questions_from(review: str) -> str:
+def questions_from(review: str, language: str) -> str:
     """What a person has to answer after a blocker: the `[blocker]` findings and the open questions of a review."""
     parts = sections(review)
     blockers = [ln.strip() for ln in parts.get("findings", "").splitlines() if "[blocker]" in ln.lower()]
     questions = parts.get("open questions", "").strip()
     text = ""
     if blockers:
-        text += "Блокеры:\n" + "\n".join(blockers)
+        text += tr(language, "blockers") + "\n" + "\n".join(blockers)
     if questions:
-        text += ("\n\n" if text else "") + "Вопросы:\n" + questions
+        text += ("\n\n" if text else "") + tr(language, "questions") + "\n" + questions
     return text
 
 
@@ -177,6 +99,7 @@ class Session:
 
     chat_id: int
     parts: list[tuple[str, str]]  # (what the chat sees, text): a file, a message or a link, in the order of arrival
+    language: str = DEFAULT  # of the messages; the files of a run keep the language it started with
     is_example: bool = False  # the example is replaced by the first own message, not extended by it
     menu_id: int | None = None  # the message with the start buttons; there is only one at a time
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
@@ -205,15 +128,15 @@ class Session:
         """The list of steps with their state."""
         lines = []
         for a in AGENTS:
-            lines.append(f"{MARKS[self.marks[a.id]]} {step_name(a)}")
-            target, name, *_ = PUBLISH_STEPS.get(a.id, ("", ""))
+            lines.append(f"{MARKS[self.marks[a.id]]} {step_name(a, self.language)}")
+            target = PUBLISH_STEPS.get(a.id, "")
             if target and (self.publish or target in self.marks):
-                lines.append(f"{MARKS[self.marks.get(target, 'wait')]} {name}")
+                lines.append(f"{MARKS[self.marks.get(target, 'wait')]} {tr(self.language, f'step.{target}')}")
         if self.test_url:
-            lines.append(f"{MARKS[self.marks.get('tests', 'wait')]} {TEST_STEP}")
+            lines.append(f"{MARKS[self.marks.get('tests', 'wait')]} {tr(self.language, 'step.tests')}")
         if "details" in self.marks:
-            lines.append(f"{MARKS[self.marks['details']]} {DETAILS_STEP}")
-        return "Прогон\n\n" + "\n".join(lines)
+            lines.append(f"{MARKS[self.marks['details']]} {tr(self.language, 'step.details')}")
+        return tr(self.language, "progress") + "\n\n" + "\n".join(lines)
 
 
 class RateLimit:
@@ -281,6 +204,14 @@ class ChatControl(RunControl):
     def __init__(self, bot: "Bot", session: Session) -> None:
         self.bot, self.session = bot, session
 
+    def tr(self, key: str, **values: object) -> str:
+        """A text in the language of the chat."""
+        return tr(self.session.language, key, **values)
+
+    def name(self, spec: AgentSpec) -> str:
+        """The name of a step in the language of the chat."""
+        return step_name(spec, self.session.language)
+
     def _check_cancelled(self, spec: AgentSpec) -> None:
         """End the run if a person asked for it."""
         if self.session.cancelled.is_set():
@@ -303,10 +234,10 @@ class ChatControl(RunControl):
         can_publish = self.bot.publish and spec.id in PUBLISH_STEPS
         decision = ""
         if self.session.by_step and following:
-            choices = [("▶️ Дальше", "next"), ("⏩ Всё до конца", "rest"), ("🔁 Повторить шаг", "retry")]
+            choices = [(self.tr(f"btn.{action}"), action) for action in ("next", "rest", "retry")]
             if can_publish:
-                choices.insert(0, (PUBLISH_STEPS[spec.id][2], "publish"))
-            decision = self._ask(spec, f"Готово: {step_name(spec)}. Дальше: {step_name(following[0])}.", choices)
+                choices.insert(0, (self.tr(f"btn.publish.{PUBLISH_STEPS[spec.id]}"), "publish"))
+            decision = self._ask(spec, self.tr("ask.next", step=self.name(spec), following=self.name(following[0])), choices)
             if decision == "retry":
                 return True
         if can_publish and (self.session.publish or decision == "publish"):
@@ -320,7 +251,8 @@ class ChatControl(RunControl):
         self._check_cancelled(spec)
         self.session.marks[spec.id] = "failed"
         self.bot.show_progress(self.session)
-        return self._ask(spec, f"Шаг «{step_name(spec)}» не удался: {redact(str(error))}", [("🔁 Повторить шаг", "retry")]) == "retry"
+        text = self.tr("step.failed", step=self.name(spec), error=redact(str(error)))
+        return self._ask(spec, text, [(self.tr("btn.retry"), "retry")]) == "retry"
 
     def _ask(self, spec: AgentSpec, text: str, choices: list[tuple[str, str]]) -> str:
         """Show buttons and block until one is pressed. Raises `RunCancelled` on a cancel or after `DECISION_TIMEOUT`."""
@@ -330,7 +262,7 @@ class ChatControl(RunControl):
             session.waiting = token
         try:
             rows = [[(label, f"{action}:{session.id}:{token}")] for label, action in choices]
-            self.bot.say(session.chat_id, text, [*rows, [("✖️ Отменить", f"cancel:{session.id}")]])
+            self.bot.say(session.chat_id, text, [*rows, [(self.tr("btn.cancel"), f"cancel:{session.id}")]])
             self._check_cancelled(spec)  # a cancel that arrived just before `waiting` was set
             decision = session.decisions.get(timeout=self.bot.decision_timeout)
         except queue.Empty:
@@ -349,7 +281,7 @@ class Bot:
 
     def __init__(self, api: TelegramApi, provider: LLMProvider, allowed_chats: set[int], out_dir: str | Path = "runs",
                  per_minute: int = MAX_PER_MINUTE, publish: bool = False,
-                 test_hosts: frozenset[str] = frozenset()) -> None:
+                 test_hosts: frozenset[str] = frozenset(), languages: dict[int, str] | None = None) -> None:
         if not allowed_chats:
             raise ConfigError("TELEGRAM_ALLOWED_CHATS is empty: refusing to serve everyone with your model")
         self.api, self.provider, self.allowed, self.out_dir = api, provider, allowed_chats, Path(out_dir)
@@ -359,6 +291,8 @@ class Bot:
         self.test_hosts = test_hosts
         self.publish = publish  # the owner allows the chats to create items in Jira and Qase
         self.decision_timeout: float = DECISION_TIMEOUT
+        self.languages = dict(languages) if languages is not None else self._load_languages()
+        self.held: dict[int, dict] = {}  # chat id -> the message that waits until the chat has chosen its language
 
     @classmethod
     def from_env(cls, provider: LLMProvider, transport: Transport = urllib_transport) -> "Bot":
@@ -366,6 +300,52 @@ class Bot:
         allowed = {int(x) for x in env("TELEGRAM_ALLOWED_CHATS").replace(" ", "").split(",") if x}
         return cls(TelegramApi(env("TELEGRAM_BOT_TOKEN"), transport), provider, allowed, per_minute=_limit_from_env(),
                    publish=_publish_from_env(), test_hosts=_hosts_from_env())
+
+    # --- the language of a chat ---
+
+    def tr(self, chat_id: int, key: str, **values: object) -> str:
+        """A text in the language of this chat."""
+        return tr(self.languages.get(chat_id, DEFAULT), key, **values)
+
+    def _load_languages(self) -> dict[int, str]:
+        """The saved choices of the allowed chats; an unreadable file only means that the bot asks again."""
+        try:
+            saved = json.loads((self.out_dir / LANGUAGE_FILE).read_text(encoding="utf-8"))
+            return {int(chat): code for chat, code in saved.items() if int(chat) in self.allowed and code in LANGUAGES}
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    def ask_language(self, chat_id: int) -> None:
+        """Show the buttons with the languages."""
+        self.say(chat_id, CHOOSE, [[(name, f"lang:{code}") for code, name in LANGUAGES.items()]])
+
+    def _set_language(self, chat_id: int, code: str) -> None:
+        """Remember the language, translate the command menu of the chat and go on with the message that waited for the choice."""
+        first = chat_id not in self.languages
+        self.languages[chat_id] = code
+        try:
+            self.out_dir.mkdir(parents=True, exist_ok=True)
+            (self.out_dir / LANGUAGE_FILE).write_text(json.dumps(self.languages), encoding="utf-8")
+        except OSError as exc:
+            print(f"the language was not saved: {exc}", flush=True)
+        try:
+            self.api.call("setMyCommands", {"commands": _menu(code), "scope": {"type": "chat", "chat_id": chat_id}})
+        except ApiError as exc:
+            print(f"warning: {exc}", flush=True)
+        session = self.sessions.get(chat_id)
+        if session:
+            session.language = code
+        held = self.held.pop(chat_id, None)
+        if not first:
+            self.say(chat_id, self.tr(chat_id, "language.later" if self._running(chat_id) else "language.set"))
+            if session and not session.thread:  # the menu with the start buttons in the new language
+                self._offer(chat_id, session.parts, session.is_example)
+        elif held and (held.get("text") or "").startswith("/"):
+            self._on_command(chat_id, _command(held["text"]))
+        elif held and self.requirements_from(held):
+            self._on_requirements(chat_id, held)
+        else:
+            self._on_command(chat_id, "/start")
 
     # --- messages to the chat ---
 
@@ -390,7 +370,7 @@ class Bot:
         """Create or edit the progress message; when something was sent below it, move it to the end of the chat.
 
         A failure here never stops the run."""
-        buttons = [[("✖️ Отменить", f"cancel:{session.id}")]]
+        buttons = [[(tr(session.language, "btn.cancel"), f"cancel:{session.id}")]]
         try:
             if session.buried:
                 self._drop_progress(session)
@@ -429,32 +409,37 @@ class Bot:
         self._bury(chat_id)
         self.api.send_document(chat_id, name, mask_pii(data.decode("utf-8", "replace"))[0].encode(), mask_pii(caption)[0])
 
+    def send_text(self, session: Session, name: str, text: str, caption: str) -> None:
+        """Send a file of the run with its fixed headings in the language of the chat; the file on the disk stays as it is."""
+        self.send_masked(session.chat_id, name, localized(session.language, text).encode(), caption)
+
     def send_step(self, session: Session, spec: AgentSpec, path: Path) -> None:
         """Send the result of one step with a caption that explains it. The autotests go as an archive.
 
         A failed upload is reported and the run goes on."""
         chat_id = session.chat_id
         try:
-            caption = step_caption(spec, path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
+            caption = step_caption(spec, text, session.language)
             if spec.id != "autotests":
-                self.send_masked(chat_id, spec.artifact, path.read_bytes(), caption)
+                self.send_text(session, spec.artifact, text, caption)
                 return
             self._bury(chat_id)
-            when = f"Запущу их в конце на {session.test_url}" if session.test_url else "Не запускались: адреса из требований нет в списке разрешённых сайтов."
+            when = tr(session.language, "tests.later", url=session.test_url) if session.test_url else tr(session.language, "tests.never")
             self.api.send_document(
                 chat_id, "autotests.zip", _zip_tests(path.parent / "autotests"),
                 f"{caption}\n{when}",
             )
             gaps = path.parent / "autotests" / MISSING_FILE
-            if dict(count_rows({spec.id: path.read_text(encoding="utf-8")}))["Missing inputs"] != "0" and gaps.is_file():
-                self.send_masked(chat_id, MISSING_FILE, gaps.read_bytes(), "❓ Чего не хватает автотестам и какие кейсы от этого зависят.")
+            if dict(count_rows({spec.id: text}))["Missing inputs"] != "0" and gaps.is_file():
+                self.send_text(session, MISSING_FILE, gaps.read_text(encoding="utf-8"), tr(session.language, "missing.caption"))
         except ApiError as exc:
             print(f"sending {spec.artifact} failed: {exc}", flush=True)
-            self._say_quietly(chat_id, f"Не удалось отправить файл шага «{step_name(spec)}». Он сохранён в папке прогона.")
+            self._say_quietly(chat_id, tr(session.language, "send.failed", step=step_name(spec, session.language)))
 
     def publish_step(self, session: Session, spec: AgentSpec, run_dir: Path) -> None:
         """Create the items of a finished step and send one picture of the list. A failure is reported and the run goes on."""
-        target, name, _, caption = PUBLISH_STEPS[spec.id]
+        target, language = PUBLISH_STEPS[spec.id], session.language
         session.marks[target] = "run"
         self.show_progress(session)
         try:
@@ -462,19 +447,19 @@ class Bot:
         except (ApiError, ConfigError, ProviderError, OSError, ValueError) as exc:
             session.marks[target] = "failed"
             self.show_progress(session)
-            self._say_quietly(session.chat_id, f"{name}: не получилось. {redact(str(exc))}\nПрогон продолжается.")
+            self._say_quietly(session.chat_id, tr(language, "publish.failed", name=tr(language, f"step.{target}"), error=redact(str(exc))))
             return
         session.marks[target] = "done"
-        text = f"📌 {caption} созданы: {len(keys)}" + (f", {keys[0]} … {keys[-1]}" if len(keys) > 1 else f", {keys[0]}" if keys else "")
+        text = tr(language, f"created.{target}", n=len(keys)) + (f", {keys[0]} … {keys[-1]}" if len(keys) > 1 else f", {keys[0]}" if keys else "")
         if not keys or not signed_in():
-            self._say_quietly(session.chat_id, text + ("\nСнимка нет: владелец бота ещё не вошёл в браузере." if keys else ""))
+            self._say_quietly(session.chat_id, text + ("\n" + tr(language, "picture.signin") if keys else ""))
             return
         try:
             self._bury(session.chat_id)
             self.api.send_photo(session.chat_id, f"{target}.png", capture_list(run_dir, target).read_bytes(), text)
         except (ApiError, ConfigError, OSError) as exc:
             print(f"picture of {target} failed: {redact(str(exc))}", flush=True)
-            self._say_quietly(session.chat_id, text + "\nСнимок списка сделать не удалось.")
+            self._say_quietly(session.chat_id, text + "\n" + tr(language, "picture.failed"))
 
     def run_generated_tests(self, session: Session, run_dir: Path) -> None:
         """Execute the tests of a finished run on the allowed site and send the result with pictures. A failure is only reported."""
@@ -487,13 +472,13 @@ class Bot:
             print(f"tests were not run: {type(exc).__name__}: {redact(str(exc))}", flush=True)
             session.marks["tests"] = "failed"
             self.show_progress(session)
-            self._say_quietly(chat_id, f"Автотесты не запустились: {redact(str(exc))[:300]}")
+            self._say_quietly(chat_id, tr(session.language, "tests.failed", error=redact(str(exc))[:300]))
             return
         session.marks["tests"] = "done"
         self.show_progress(session)
-        self._say_quietly(chat_id, tests_summary(data))
+        self._say_quietly(chat_id, tests_summary(data, session.language))
         try:
-            self.send_masked(chat_id, "test-run.md", (run_dir / "test-run.md").read_bytes(), "🧪 Результат каждого автотеста.")
+            self.send_text(session, "test-run.md", (run_dir / "test-run.md").read_text(encoding="utf-8"), tr(session.language, "tests.caption"))
             bad = [r for r in data["results"] if r["state"] == "failed"]
             for result in bad[:MAX_TEST_PHOTOS]:
                 shot = run_dir / SHOTS / f"{result['test'].rsplit('::', 1)[-1]}.png"
@@ -527,22 +512,22 @@ class Bot:
         self.show_progress(session)
         session.details.join(DETAILS_WAIT)
         shots = sorted(p for target in ("jira", "qase") for p in (run_dir / FOLDER / target).glob("*.png"))
-        note = f"🗂 Подробные снимки карточек из Jira и Qase: {len(shots)}."
+        note = tr(session.language, "details.note", n=len(shots))
         if session.marks["details"] != "done":
-            note += " Сняты не все, остальные можно доснять командой evidence."
+            note += " " + tr(session.language, "details.partly")
         if not shots:
-            self._say_quietly(session.chat_id, "Подробные снимки карточек сделать не удалось. Их можно снять командой evidence.")
+            self._say_quietly(session.chat_id, tr(session.language, "details.none"))
             return
         data = _zip_files(shots, run_dir / FOLDER)
         if len(data) > MAX_ARCHIVE:
-            self._say_quietly(session.chat_id, note + " Архив слишком большой для чата, снимки лежат в папке прогона.")
+            self._say_quietly(session.chat_id, f"{note} {tr(session.language, 'details.big')}")
             return
         try:
             self._bury(session.chat_id)
             self.api.send_document(session.chat_id, "evidence.zip", data, note)
         except ApiError as exc:
             print(f"sending evidence.zip failed: {redact(str(exc))}", flush=True)
-            self._say_quietly(session.chat_id, note + " Отправить архив не удалось, снимки лежат в папке прогона.")
+            self._say_quietly(session.chat_id, f"{note} {tr(session.language, 'details.unsent')}")
 
     def _say_quietly(self, chat_id: int, text: str, buttons: list[list[tuple[str, str]]] | None = None) -> None:
         """`say` for a background thread: a Telegram failure is logged instead of raised."""
@@ -554,7 +539,7 @@ class Bot:
     # --- incoming updates ---
 
     def requirements_from(self, message: dict, more: bool = False) -> tuple[str, str] | None:
-        """(name for the chat, text) of a message: a small .md/.txt attachment with its caption, or plain text.
+        """(file name, text) of a message, `link` instead of the name for a bare link and nothing for plain text: a small .md/.txt attachment with its caption, or plain text.
 
         The first message needs at least 20 characters or a link; with `more` a short addition is accepted too.
         Returns None for anything else (commands, short text, other file types, oversized files)."""
@@ -574,7 +559,7 @@ class Bot:
         text = (message.get("text") or "").strip()
         if not text or text.startswith("/") or not (more or len(text) >= MIN_TEXT or _URL.search(text)):
             return None
-        return "ссылка" if not _URL.sub("", text).strip() else "сообщение", text
+        return "" if _URL.sub("", text).strip() else "link", text
 
     def handle(self, update: dict) -> None:
         """Process one update. Everything from a chat outside the allow-list is ignored without an answer."""
@@ -586,52 +571,58 @@ class Bot:
         serve, warn = self.limit.allow(chat_id)
         if not serve:
             if warn:
-                self.say(chat_id, f"Слишком много сообщений: не больше {self.limit.per_minute} в минуту. Подождите немного.")
+                self.say(chat_id, self.tr(chat_id, "limit", n=self.limit.per_minute))
             return
         if query:
             self._on_button(chat_id, query, message)
             return
         self._bury(chat_id)
         text = message.get("text") or ""
-        if text.startswith("/"):
-            self._on_command(chat_id, text.split()[0].split("@")[0].lower())
+        if chat_id not in self.languages:
+            self.held[chat_id] = message
+            self.ask_language(chat_id)
+        elif text.startswith("/"):
+            self._on_command(chat_id, _command(text))
         else:
             self._on_requirements(chat_id, message)
 
     def _on_command(self, chat_id: int, command: str) -> None:
         """Answer a command of the menu."""
         if command in ("/start", "/help"):
-            text = WELCOME if command == "/start" else HELP
-            self.say(chat_id, text.format(publish=PUBLISH_ON if self.publish else PUBLISH_OFF,
-                                            tests=TESTS_ON + ", ".join(sorted(self.test_hosts)) + "." if self.test_hosts else TESTS_OFF), [[("📄 Показать пример", "example")]])
+            publish = self.tr(chat_id, "publish.on" if self.publish else "publish.off")
+            tests = self.tr(chat_id, "tests.on", hosts=", ".join(sorted(self.test_hosts))) if self.test_hosts else self.tr(chat_id, "tests.off")
+            text = self.tr(chat_id, "welcome", publish=publish) if command == "/start" else self.tr(chat_id, "help", publish=publish, tests=tests)
+            self.say(chat_id, text, [[(self.tr(chat_id, "btn.example"), "example")]])
+        elif command == "/language":
+            self.ask_language(chat_id)
         elif command == "/example":
             self._offer_example(chat_id)
         elif command == "/status":
             session = self._running(chat_id)
             if not session:
-                self.say(chat_id, "Сейчас ничего не запущено. " + SEND_GUIDE)
+                self.say(chat_id, self.tr(chat_id, "idle", guide=self.tr(chat_id, "guide")))
             else:
-                self.say(chat_id, session.progress() + ("\n\nЖду вашего решения, кнопки выше." if session.waiting else ""))
+                self.say(chat_id, session.progress() + ("\n\n" + self.tr(chat_id, "waiting") if session.waiting else ""))
         elif command == "/cancel":
             self._cancel(chat_id)
         else:
-            self.say(chat_id, "Не знаю такой команды. " + SEND_GUIDE)
+            self.say(chat_id, self.tr(chat_id, "unknown.command", guide=self.tr(chat_id, "guide")))
 
     def _on_requirements(self, chat_id: int, message: dict) -> None:
         """Add the message to the document that is being collected, or start a new one, and ask how to run it."""
         if self._running(chat_id):
-            self.say(chat_id, "Прогон уже идёт. Дождитесь конца или отмените его: /cancel")
+            self.say(chat_id, self.tr(chat_id, "busy"))
             return
         pending = self.sessions.get(chat_id)
         if pending and pending.is_example:
             pending = None
         part = self.requirements_from(message, more=pending is not None)
         if part is None:
-            self.say(chat_id, SEND_GUIDE)
+            self.say(chat_id, self.tr(chat_id, "guide"))
             return
         parts = [*(pending.parts if pending else []), part]
         if sum(len(text.encode()) for _, text in parts) > MAX_UPLOAD:
-            self.say(chat_id, "Вместе получается больше 200 КБ, это сообщение не добавлено.")
+            self.say(chat_id, self.tr(chat_id, "too.big"))
             return
         self._offer(chat_id, parts)
 
@@ -640,7 +631,7 @@ class Bot:
 
         Telegram delivers a link, a file and a comment as separate messages, so all of them end up in one document."""
         old = self.sessions.get(chat_id)
-        session = Session(chat_id, parts, is_example)
+        session = Session(chat_id, parts, self.languages.get(chat_id, DEFAULT), is_example)
         with self.lock:
             self.sessions[chat_id] = session
         if old and old.menu_id is not None:
@@ -648,51 +639,56 @@ class Bot:
                 self.api.call("deleteMessage", {"chat_id": chat_id, "message_id": old.menu_id})
             except ApiError:
                 self._drop_buttons(chat_id, old.menu_id)  # too old to delete
-        cancel = [("✖️ Отменить", f"cancel:{session.id}")]
-        start = [[("▶️ Запустить всё", f"all:{session.id}")], [("👣 По шагам", f"steps:{session.id}")]]
-        if self.publish:
-            start.insert(1, [("📌 Запустить и завести в Jira и Qase", f"pub:{session.id}")])
-        names = ", ".join(name for name, _ in parts)
+        cancel = [(self.tr(chat_id, "btn.cancel"), f"cancel:{session.id}")]
+        start = [[(self.tr(chat_id, f"btn.{way}"), f"{way}:{session.id}")] for way in ("all", "pub", "steps") if way != "pub" or self.publish]
+        kinds = {"": self.tr(chat_id, "part.message"), "link": self.tr(chat_id, "part.link")}
+        names = ", ".join(kinds.get(name, name) for name, _ in parts)
         if is_example:
-            session.menu_id = self.say(chat_id, "Можно запустить этот пример или прислать свои требования.", [*start, cancel])
+            session.menu_id = self.say(chat_id, self.tr(chat_id, "got.example"), [*start, cancel])
         elif session.only_links():
-            session.menu_id = self.say(chat_id, f"Получено: {names}. Теперь пришлите сами требования.", [cancel])
+            session.menu_id = self.say(chat_id, self.tr(chat_id, "got.links", names=names), [cancel])
         else:
-            session.menu_id = self.say(chat_id, f"Получено: {names}. Можно прислать ещё или запускать.", [*start, cancel])
+            session.menu_id = self.say(chat_id, self.tr(chat_id, "got.all", names=names), [*start, cancel])
 
     def _offer_example(self, chat_id: int) -> None:
         """Send the example document and offer to run it."""
         if self._running(chat_id):
-            self.say(chat_id, "Прогон уже идёт. Дождитесь конца или отмените его: /cancel")
+            self.say(chat_id, self.tr(chat_id, "busy"))
             return
-        self.api.send_document(chat_id, "example.md", EXAMPLE.encode(), "Так могут выглядеть требования")
-        self._offer(chat_id, [("example.md", EXAMPLE)], is_example=True)
+        example = self.tr(chat_id, "example")
+        self.api.send_document(chat_id, "example.md", example.encode(), self.tr(chat_id, "example.caption"))
+        self._offer(chat_id, [("example.md", example)], is_example=True)
 
     def _on_button(self, chat_id: int, query: dict, message: dict) -> None:
         """Act on a button. A button of a finished run or of an answered question only says that it is out of date."""
         action, _, rest = (query.get("data") or "").partition(":")
         session_id, _, token = rest.partition(":")
-        note = ""
-        if action == "example":
+        note, busy = "", False
+        if action == "lang" and rest in LANGUAGES:
+            self._drop_buttons(chat_id, message.get("message_id"))
+            self._set_language(chat_id, rest)
+        elif chat_id not in self.languages:
+            self.ask_language(chat_id)
+        elif action == "example":
             self._offer_example(chat_id)
         elif action == "fix":
-            self.say(chat_id, "Ответьте на вопросы в тексте требований и пришлите исправленный документ целиком: сообщением или файлом.")
+            self.say(chat_id, self.tr(chat_id, "fix"))
             self._drop_buttons(chat_id, message.get("message_id"))
         elif action == "stop":  # the run has already ended at the blocker; this closes the question in the chat
-            self.say(chat_id, "Прогон остановлен, дальше ничего не запускается. Новые требования можно прислать в любой момент.")
+            self.say(chat_id, self.tr(chat_id, "stopped"))
             self._drop_buttons(chat_id, message.get("message_id"))
         else:
             session = self.sessions.get(chat_id)
             if not session or session.id != session_id:
-                note = "Эта кнопка уже не действует"
+                note = self.tr(chat_id, "button.old")
             elif action in ("all", "steps") or (action == "pub" and self.publish):
                 if not self._start(session, by_step=action == "steps", publish=action == "pub"):
-                    note = "Сейчас идёт другой прогон. Попробуйте, когда он закончится"
+                    note, busy = self.tr(chat_id, "busy.other"), True
             elif action == "cancel":
                 self._cancel(chat_id)
             elif not self._decide(session, token, action):
-                note = "Эта кнопка уже не действует"
-            if not note.startswith("Сейчас"):  # the start buttons stay usable while the bot is busy
+                note = self.tr(chat_id, "button.old")
+            if not busy:  # the start buttons stay usable while the bot is busy
                 self._drop_buttons(chat_id, message.get("message_id"))
         try:
             self.api.call("answerCallbackQuery", {"callback_query_id": query.get("id"), "text": note})
@@ -725,13 +721,13 @@ class Bot:
             if session:
                 session.cancelled.set()
         if not session:
-            self.say(chat_id, "Отменять нечего: прогон не запущен.")
+            self.say(chat_id, self.tr(chat_id, "cancel.none"))
         elif not session.thread:
-            self.say(chat_id, "Отменено. " + SEND_GUIDE)
+            self.say(chat_id, self.tr(chat_id, "cancel.done", guide=self.tr(chat_id, "guide")))
         elif waiting:
             session.decisions.put("cancel")
         else:
-            self.say(chat_id, "Останавливаю: текущий шаг закончится, следующий не начнётся.")
+            self.say(chat_id, self.tr(chat_id, "cancel.later"))
 
     def _start(self, session: Session, by_step: bool, publish: bool = False) -> bool:
         """Start the run in a background thread. Returns False while any run is active: the bot serves one at a time,
@@ -748,29 +744,29 @@ class Bot:
     def _work(self, session: Session) -> None:
         """Body of the run's thread: run the pipeline and tell the chat how it ended. Never raises."""
         text, buttons = "", None
-        self._say_quietly(session.chat_id, "Проверяю, что это требования к программе...")
+        self._say_quietly(session.chat_id, tr(session.language, "checking"))
         try:
             result = run_pipeline(
                 session.requirements, self.provider, self.out_dir,
                 on_injection=policy_from_env(BOT_DEFAULT_POLICY, "TELEGRAM_ON_INJECTION"), control=ChatControl(self, session),
-                source="telegram", intake=True,
+                source="telegram", intake=True, language=session.language,
             )
             if session.test_url and not session.cancelled.is_set():
                 self.run_generated_tests(session, result.run_dir)
             self.send_details(session, result.run_dir)
-            text = _summary(result)
+            text = _summary(result, session.language)
         except RunCancelled:
-            text = "Прогон отменён. Готовые шаги сохранены."
+            text = tr(session.language, "run.cancelled")
         except (NotRequirements, InjectionStop):  # no details: they would only help to rephrase an attack
-            text = REFUSAL
+            text = tr(session.language, "refusal")
         except HumanEscalation as exc:
-            text = self._explain_stop(session.chat_id, exc)
-            buttons = [[("✏️ Прислать исправленные требования", "fix")], [("⏹ Остановить прогон", "stop")]]
+            text = self._explain_stop(session, exc)
+            buttons = [[(tr(session.language, f"btn.{action}"), action)] for action in ("fix", "stop")]
         except (ProviderError, ApiError, OSError, ValueError) as exc:
-            text = f"Прогон не удался: {redact(str(exc))}"
+            text = tr(session.language, "run.failed", error=redact(str(exc)))
         except Exception as exc:  # the chat must learn that the run is over; the details stay on the owner's screen
             print(f"run failed: {type(exc).__name__}: {exc}", flush=True)
-            text = "Прогон не удался из-за внутренней ошибки."
+            text = tr(session.language, "run.crashed")
         finally:
             with self.lock:
                 if self.sessions.get(session.chat_id) is session:
@@ -781,11 +777,11 @@ class Bot:
             text = f"{text[:3400]}\n\n{session.progress()}"
         self._say_quietly(session.chat_id, text, buttons)
 
-    def _explain_stop(self, chat_id: int, exc: HumanEscalation) -> str:
+    def _explain_stop(self, session: Session, exc: HumanEscalation) -> str:
         """The message after a stop: the reason and the questions of the review, which is sent as a file too.
 
         The review is left out when the run never reached it or when it was withheld after a prompt leak."""
-        text = f"Остановился, нужно решение человека: {exc}"
+        text = tr(session.language, "run.stop", reason=exc)
         run_dir = getattr(exc, "run_dir", None)
         review = run_dir / "review.md" if run_dir else None
         if exc.step != "review" or not review or not review.is_file():
@@ -794,10 +790,10 @@ class Bot:
         if content.startswith(LEAK_MARK):
             return text
         try:
-            self.send_masked(chat_id, "review.md", content.encode(), step_caption(AGENTS[0], content))
+            self.send_text(session, "review.md", content, step_caption(AGENTS[0], content, session.language))
         except ApiError as error:
             print(f"sending review.md failed: {error}", flush=True)
-        questions = questions_from(content)
+        questions = questions_from(content, session.language)
         return f"{text}\n\n{questions}" if questions else text
 
     # --- polling ---
@@ -809,9 +805,10 @@ class Bot:
         name = ""
         try:
             name = self.api.call("getMe").get("username", "")
-            self.api.call("setMyCommands", {"commands": [{"command": c, "description": d} for c, d in COMMANDS]})
-            self.api.call("setMyDescription", {"description": ABOUT})
-            self.api.call("setMyShortDescription", {"short_description": ABOUT_SHORT})
+            for code, extra in (("en", {}), ("ru", {"language_code": "ru"})):  # English for every app that is not in Russian
+                self.api.call("setMyCommands", {"commands": _menu(code), **extra})
+                self.api.call("setMyDescription", {"description": tr(code, "about"), **extra})
+                self.api.call("setMyShortDescription", {"short_description": tr(code, "about.short"), **extra})
         except ApiError as exc:
             if exc.status in (401, 404):
                 raise ConfigError("Telegram rejected TELEGRAM_BOT_TOKEN: check it with @BotFather") from None
@@ -844,18 +841,28 @@ class Bot:
                     print(f"error handling update {update.get('update_id')}: {exc}", flush=True)
 
 
+def _menu(language: str) -> list[dict]:
+    """The command menu in one language."""
+    return [{"command": c, "description": tr(language, f"cmd.{c}")} for c in COMMANDS]
+
+
+def _command(text: str) -> str:
+    """`/status` of `/status@SomeBot now`."""
+    return text.split()[0].split("@")[0].lower()
+
+
 def _keyboard(rows: list[list[tuple[str, str]]]) -> dict:
     """An inline keyboard from rows of (label, callback data)."""
     return {"inline_keyboard": [[{"text": label, "callback_data": data} for label, data in row] for row in rows]}
 
 
-def _summary(result: RunResult) -> str:
+def _summary(result: RunResult, language: str) -> str:
     """The closing message of a finished run."""
-    text = "Готово, все шаги пройдены."
+    text = tr(language, "run.done")
     if result.pii.total:
-        text += f" До обращения к модели замаскировано персональных данных и секретов: {result.pii.total}."
+        text += tr(language, "run.masked", n=result.pii.total)
     if result.missing_inputs:
-        text += f" Автотестам не хватает данных: {result.missing_inputs}, список пришёл отдельным файлом после автотестов."
+        text += tr(language, "run.missing", n=result.missing_inputs)
     return text
 
 
@@ -866,19 +873,18 @@ def _test_line(result: dict) -> str:
     return f"{'TC-' + number.group(1) if number else name}: {result['detail'].removeprefix('AssertionError: ')}"
 
 
-def tests_summary(data: dict) -> str:
+def tests_summary(data: dict, language: str) -> str:
     """The result of the executed tests for the chat."""
     c = data["counts"]
-    text = f"🧪 Автотесты на {data['url']}\n✅ прошли: {c['passed']}\n❌ упали: {c['failed']}"
-    for state, label in (("blocked", "🚧 шаг не выполнился"), ("missing-input", "⏭ не хватает данных"), ("draft", "✏️ черновики"),
-                         ("skipped", "⏭ пропущены"), ("error", "⚠️ ошибки в тестах")):
+    text = tr(language, "tests.head", url=data["url"], passed=c["passed"], failed=c["failed"])
+    for state in ("blocked", "missing-input", "draft", "skipped", "error"):
         if c[state]:
-            text += f"\n{label}: {c[state]}"
+            text += f"\n{tr(language, f'tests.{state}')}: {c[state]}"
     if data["timed_out"]:
-        text += "\nВремя вышло, выполнены не все."
+        text += "\n" + tr(language, "tests.timeout")
     bad = [_test_line(r)[:200] for r in data["results"] if r["state"] == "failed"]
     if bad:
-        text += "\n\nУпали:\n" + "\n".join(bad[:15]) + "\n\nУпавший тест ещё не дефект: сначала проверьте тест и снимок."
+        text += "\n\n" + "\n".join([tr(language, "tests.list"), *bad[:15]]) + "\n\n" + tr(language, "tests.hint")
     return text
 
 

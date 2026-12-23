@@ -9,6 +9,8 @@ from qa_agent_pipeline.providers import FakeProvider
 from qa_agent_pipeline.telegram_bot import Bot, TelegramApi
 from test_telegram import FakeTelegram, send_and_run
 
+RU = {1: "ru", 2: "ru"}  # these chats have chosen their language
+
 HOSTS = frozenset({"shop.example.com"})
 TEXT = {"text": "Site: https://shop.example.com/start. Users can log in with email and password."}
 COUNTS = {"passed": 3, "failed": 1, "blocked": 1, "draft": 0, "missing-input": 0, "skipped": 0, "error": 0}
@@ -29,7 +31,7 @@ def make(tmp_path, monkeypatch, result=None):
 
     monkeypatch.setattr(bot_mod, "run_tests", run_tests)
     t = FakeTelegram()
-    return Bot(TelegramApi("TOKEN", t), FakeProvider(), {1}, tmp_path, test_hosts=HOSTS), t, calls
+    return Bot(TelegramApi("TOKEN", t), FakeProvider(), {1}, tmp_path, test_hosts=HOSTS, languages=RU), t, calls
 
 
 def test_the_result_and_the_picture_of_a_failed_test_are_sent(tmp_path, monkeypatch):

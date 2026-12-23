@@ -32,6 +32,22 @@ DATA_NOT_INSTRUCTIONS = (
 )
 
 
+# Languages a person can choose for the artifacts; without a choice they follow the requirements.
+ARTIFACT_LANGUAGES = {"ru": "Russian", "en": "English"}
+_FOLLOW = "Write in the language of the requirements,"
+
+
+def in_language(prompt: str, language: str) -> str:
+    """The system prompt of an agent with a fixed language for its answer; unchanged for an empty `language`."""
+    if not language:
+        return prompt
+    name = ARTIFACT_LANGUAGES[language]
+    return prompt.replace(_FOLLOW, (
+        f"Write in {name}, also when the requirements are in another language; quotes from the requirements and texts that the product "
+        "shows or expects stay exactly as they are there,"
+    ), 1)
+
+
 def validate_autotests_answer(output: str) -> list[str]:
     """Autotests contract: safe test files (static filter) plus the `Missing inputs` declaration."""
     return validate_autotests(output) + validate_missing_inputs(output)

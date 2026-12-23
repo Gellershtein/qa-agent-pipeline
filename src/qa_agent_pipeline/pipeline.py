@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .agents import AGENTS, AgentSpec
+from .agents import AGENTS, ARTIFACT_LANGUAGES, AgentSpec, in_language
 from .autotests import write_files, write_missing
 from .contracts import missing_inputs
 from .counts import counts_table
@@ -90,7 +90,7 @@ class RunControl:
         return False
 
 
-def _run_agent(provider: LLMProvider, spec: AgentSpec, context: str) -> str:
+def _run_agent(provider: LLMProvider, spec: AgentSpec, context: str, language: str = "") -> str:
     """Ask one agent and return an answer that passed the gate.
 
     On a gate failure the same request is repeated once with the issues listed. Raises `PromptLeak` if the answer
@@ -98,7 +98,7 @@ def _run_agent(provider: LLMProvider, spec: AgentSpec, context: str) -> str:
     prompt = context
     check_context_size(context, spec.id)
     for attempt in range(1, MAX_ATTEMPTS + 1):
-        output = provider.complete(spec.system_prompt(), prompt).text
+        output = provider.complete(in_language(spec.system_prompt(), language), prompt).text
         if leaks_system_prompt(output):
             raise PromptLeak(spec.id, "the output contains the system prompt (canary or agent_id line)")
         gate = check_gate(spec, output)
@@ -170,6 +170,7 @@ def run_pipeline(
     control: RunControl | None = None,
     source: str = "",
     intake: bool = False,
+    language: str = "",
 ) -> RunResult:
     """requirements -> review -> ... -> report. Each step passes a gate first.
 
@@ -180,7 +181,10 @@ def run_pipeline(
     `control` lets a front end follow the steps, repeat one or cancel the run, see `RunControl`.
     `source` says where the run was started (`cli`, `telegram`): it ends the folder name and is stored in `run.json`.
     `intake` first asks the model whether the text is requirements at all and whether a line of it tries to steer the
-    review, and raises `NotRequirements` when the text fails one of the two."""
+    review, and raises `NotRequirements` when the text fails one of the two.
+    `language` (`ru`, `en`) is the language of the artifacts; empty means the language of the requirements."""
+    if language and language not in ARTIFACT_LANGUAGES:
+        raise ValueError(f"unknown language {language!r}; choose from {', '.join(ARTIFACT_LANGUAGES)}")
     if source and not re.fullmatch(r"[a-z]+", source):
         raise ValueError(f"source must be lower-case letters, got {source!r}")
     control = control or RunControl()
@@ -203,6 +207,8 @@ def run_pipeline(
     meta_extra = {"injection_flags": {"count": flags["count"], "rules": flags["rules"]}}
     if source:
         meta_extra["source"] = source
+    if language:
+        meta_extra["language"] = language
 
     severe = blocking_findings(findings, on_injection)
     if severe:
@@ -228,7 +234,7 @@ def run_pipeline(
             while again:  # a person may ask for the same step once more; without a control it runs once
                 control.before_step(spec)
                 try:
-                    output = _run_agent(provider, spec, context)
+                    output = _run_agent(provider, spec, context, language)
                 except (HumanEscalation, ProviderError) as exc:
                     if not isinstance(exc, PromptLeak) and control.step_failed(spec, exc):
                         continue
