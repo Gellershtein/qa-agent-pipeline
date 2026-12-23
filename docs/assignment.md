@@ -12,7 +12,7 @@ The original text: [assignment.pdf](assignment.pdf) (in Russian). The table foll
 | 6 | Error handling, protection from prompt injection, no tasks or cases when the requirements have blockers | [`blockers.py`](../src/qa_agent_pipeline/blockers.py), [`injection.py`](../src/qa_agent_pipeline/injection.py), [security.md](security.md) | `run` on [contradicting rules](../examples/corpus/08-discount-rules.md) stops after the review |
 | 7 | A golden dataset of at least six cases | [`evals/cases/`](../evals/cases) | 48 cases: correct, ambiguity, contradiction, boundary, injection, critical, and also hallucination and rephrasing |
 | 8 | Automated evaluation of expected and forbidden behaviour with an LLM as a judge | [`evals/`](../src/qa_agent_pipeline/evals), [evals.md](evals.md) | `eval --judge <provider> --repeats 3 --gate` |
-| 9 | Saved artifacts and a final report with the pass rate | [`report.py`](../src/qa_agent_pipeline/evals/report.py), [example of a run](../examples/sample-run) | `eval --out <folder>` writes the report |
+| 9 | Saved artifacts and a final report with the pass rate | [`report.py`](../src/qa_agent_pipeline/evals/report.py), [a run on a real model](../examples/real-run/README.md), [evaluation report](eval-report/2026-12-23.md) | 137 of 144 checks passed (95 %); `eval --out <folder>` writes the report |
 
 ## Three decisions to know about
 
