@@ -82,6 +82,8 @@ so a chat id is the safer entry. A name removed from the list loses its access a
 - Requirements go through the same masking, gates and stops as in `qa-agent-pipeline run`. No button skips a gate or a blocker.
 - Only requirements are accepted. An intake check refuses orders, questions, guides and other texts before any agent works, and
   requirements with a line that tries to steer the review.
+- With `R2T_ORCHESTRATOR=ai` a model also checks the content of every answer; the chat gets a message when an answer is sent back
+  ([the AI orchestrator](architecture.md#the-ai-orchestrator)).
 - Injection policy is `strict` for the bot: findings of medium severity and above end the run before any model call. `TELEGRAM_ON_INJECTION`
   sets `stop` or `flag` instead; `R2T_ON_INJECTION` is for the command line and does not change the bot.
 - Requirements are limited to 200 KB, checked on the reported size and on the downloaded bytes.
