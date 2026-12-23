@@ -143,6 +143,7 @@ qa-agent-pipeline eval --provider claude --judge codex --repeats 5 --gate
 
 | Задача | Страница |
 |---|---|
+| Сверить проект с заданием | [Assignment](docs/assignment.md) |
 | Установить и сделать первый прогон | [Getting started](docs/getting-started.md) |
 | Выбрать и настроить модель | [Providers](docs/providers.md) |
 | Подключить Confluence, Jira и Qase | [Connectors](docs/connectors.md) |
