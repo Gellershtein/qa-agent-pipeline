@@ -37,6 +37,7 @@ R2T_OPENAI_MODEL=<local model name> qa-agent-pipeline bot --provider openai-comp
    failed tests with up to three pictures and `test-run.md`. Needs Docker and Chrome.
    When the tests sign in, the bot first asks the person for the user name and the password. It deletes the message, keeps the values in memory until
    the tests end and does not use `R2T_SETTING_<NAME>`. After 10 minutes, or with the button, the tests start without them.
+   Values that arrive within an hour after the question has closed are deleted too and never become requirements.
 7. When a step fails, a button repeats it. After a blocker the bot sends `review.md`, lists the blockers and open questions and asks for corrected
    requirements; another button closes the run.
 

@@ -7,6 +7,7 @@ The transport is injectable, so tests run without a network."""
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import os
 import random
@@ -145,11 +146,17 @@ def urllib_transport(method: str, url: str, headers: dict[str, str], body: bytes
         with opener.open(req, timeout=http_timeout()) as resp:
             return resp.status, resp.read(), dict(resp.headers.items())
     except urllib.error.HTTPError as exc:
-        return exc.code, exc.read(), dict(exc.headers.items()) if exc.headers else {}
+        try:
+            body = exc.read()
+        except (OSError, http.client.HTTPException):  # the status is known, only the explanation is lost
+            body = b""
+        return exc.code, body, dict(exc.headers.items()) if exc.headers else {}
     except urllib.error.URLError as exc:
         raise NetworkError(f"cannot reach {redact(url)}: {redact(str(exc.reason))}") from exc
     except (TimeoutError, socket.timeout) as exc:
         raise NetworkError(f"timeout while calling {redact(url)}") from exc
+    except (OSError, http.client.HTTPException) as exc:  # reset, closed without an answer, cut off in the middle
+        raise NetworkError(f"connection to {redact(url)} was lost: {type(exc).__name__}") from exc
 
 
 def require_project(client: "JsonClient", path: str, what: str) -> None:
