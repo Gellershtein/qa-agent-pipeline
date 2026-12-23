@@ -71,6 +71,21 @@ flowchart LR
 | **Проверка** | ревью созданных автотестов | `autotests-review.md` |
 | **Отчёт** | итог прогона на одну страницу | `report.md` |
 
+### Агенты
+
+| Агент | Навык | Можно | Нельзя |
+|---|---|---|---|
+| [`review`](src/qa_agent_pipeline/agent_defs/review.md) | `requirement-review` | искать пробелы, задавать вопросы, остановить прогон блокером | менять требования, отвечать на свои вопросы |
+| [`tasks`](src/qa_agent_pipeline/agent_defs/tasks.md) | `task-management` | превращать замечания и вопросы в задачи | добавлять новые замечания, создавать что-либо в трекере |
+| [`test-model`](src/qa_agent_pipeline/agent_defs/test-model.md) | `test-design` | проектировать кейсы, помечать допущения | придумывать ожидаемый результат |
+| [`autotests`](src/qa_agent_pipeline/agent_defs/autotests.md) | `test-automation` | писать тесты по готовым кейсам | менять кейсы, запускать код, придумывать адреса и пароли |
+| [`autotests-review`](src/qa_agent_pipeline/agent_defs/autotests-review.md) | `test-code-review` | находить слабые тесты | переписывать тесты |
+| [`report`](src/qa_agent_pipeline/agent_defs/report.md) | `reporting` | подводить итог, называть риски | менять числа и решения |
+| [`orchestrator`](src/qa_agent_pipeline/agent_defs/orchestrator.md) | `orchestration` | запускать агентов по порядку, вернуть ответ один раз, остановить прогон | пропускать проверки, делать чужую работу, публиковать |
+
+Агенты отвечают только текстом: инструментов, файлов и сети у них нет. Исключение: на Codex агент может читать файлы ([подробнее](docs/security.md)).
+Что получается на настоящей модели, видно в [примере прогона](examples/real-run/README.md): 11 замечаний, 11 задач, 25 тест-кейсов, покрыты 6 требований из 6.
+
 У каждого шага свой агент: файл роли и отдельный [навык](src/qa_agent_pipeline/skills). Оркестратор написан обычным кодом: он задаёт порядок
 шагов, проверяет ответы и записывает ход прогона в `run.json`.
 

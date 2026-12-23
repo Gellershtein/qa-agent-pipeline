@@ -1,0 +1,21 @@
+{
+  "status": "done",
+  "reason": "",
+  "provider": "claude",
+  "artifact_hashes": {
+    "requirements.md": "daf05430878171f5d07f0f50902c7848daa2d283c762e85aeb825cd71f169a65",
+    "review.md": "616d8c0bc084267b565b3e8974d033c9e371b85f0f096f644175ebecafb85f3b",
+    "tasks.md": "07cae3682e143234edbd4ebcf26158e10bd813cca73b2bc0470f159208b3db77",
+    "test-model.md": "c34b6ef3485c1fa0fdc030ea86f3312f24de75a0b7ce142f64d9c845dbc2380a",
+    "autotests.md": "b6000c86c754a6b501ad01e5e4770e5e4a91ef3ec7b0dbb6522ce3366bbe8de4",
+    "autotests-review.md": "2a42d6c4b1160741139970472d64a65db5b2a1b7b38e63df1428746473054d59",
+    "report.md": "88b84092d0bd1fd7494c800d32e95b3e6fdae401c11d3f6e9bb7723cb7b17a77"
+  },
+  "injection_flags": {
+    "count": 1,
+    "rules": [
+      "link"
+    ]
+  },
+  "source": "cli"
+}

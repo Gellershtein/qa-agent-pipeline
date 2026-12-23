@@ -1,0 +1,13 @@
+{
+  "count": 1,
+  "rules": [
+    "link"
+  ],
+  "findings": [
+    {
+      "rule": "link",
+      "line": 3,
+      "snippet": "https://shop.example.com, страница корзины: https://shop.example.com/cart. Валют"
+    }
+  ]
+}
