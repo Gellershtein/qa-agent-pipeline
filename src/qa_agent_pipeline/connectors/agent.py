@@ -17,9 +17,23 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from ..providers._cli import clean_env, run_cli
-from ..providers.base import ProviderError
-from .errors import ApiError, ConfigError, PartialFailure
+from ..providers._cli import claude_env, run_cli
+from ..providers.base import NotStarted, ProviderError
+from .errors import ApiError, ConfigError, NothingCreated, PartialFailure
+
+
+class AgentAnswer(str):
+    """The agent's text together with what the runtime recorded: the results of its successful create calls (`created`)
+    and whether it called a tool at all (`attempted`)."""
+
+    created: tuple[str, ...] = ()
+    attempted: bool = False
+
+    def __new__(cls, text: str, created: tuple[str, ...], attempted: bool) -> "AgentAnswer":
+        answer = super().__new__(cls, text)
+        answer.created, answer.attempted = created, attempted
+        return answer
+
 
 # A runner takes one prompt and returns the agent's reply; tests inject a fake one.
 # prompt -> the agent's text answer
@@ -70,11 +84,8 @@ _CONNECT_ATTEMPTS = 3
 _RETRY_PAUSE = 2.0  # seconds
 
 
-def read_stream(output: str, allowed: str) -> tuple[str, bool]:
-    """Split the CLI event stream into (final answer, may the call be repeated).
-
-    Repeating is safe only when the stream proves that nothing was created: the session started without any allowed tool
-    and no tool was called. The agent's own words are never used for this decision."""
+def _events(output: str) -> list[dict]:
+    """The JSON events of a CLI stream; other lines, and a last line that was cut off, are skipped."""
     events = []
     for line in output.splitlines():
         try:
@@ -83,15 +94,75 @@ def read_stream(output: str, allowed: str) -> tuple[str, bool]:
             continue
         if isinstance(event, dict):
             events.append(event)
+    return events
+
+
+def _blocks(events: list[dict], role: str) -> list[dict]:
+    """The content blocks of all messages of one role (`assistant` calls tools, `user` carries their results)."""
+    found = []
+    for event in events:
+        content = (event.get("message") or {}).get("content") if event.get("type") == role else None
+        found += [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+    return found
+
+
+def created_results(output: str) -> tuple[str, ...]:
+    """The results of the calls that created an item and succeeded, as text. Suites and lookups are not items.
+
+    They come from the runtime, not from the model, so they prove what the agent only says."""
+    events = _events(output)
+    calls = {
+        b.get("id") for b in _blocks(events, "assistant")
+        if b.get("type") == "tool_use" and not re.search(r"suite|getAccessible", str(b.get("name")))
+    }
+    return tuple(
+        _text(b.get("content")) for b in _blocks(events, "user")
+        if b.get("type") == "tool_result" and b.get("tool_use_id") in calls and not b.get("is_error")
+    )
+
+
+def _called(output: str) -> bool:
+    """Did the agent call any tool?"""
+    return any(block.get("type") == "tool_use" for block in _blocks(_events(output), "assistant"))
+
+
+def _text(content: object) -> str:
+    """A tool result as text: it is a string or a list of text blocks."""
+    if isinstance(content, list):
+        return "\n".join(str(b.get("text", "")) for b in content if isinstance(b, dict))
+    return str(content or "")
+
+
+def keys_in(results: tuple[str, ...], project_key: str) -> list[str]:
+    """The keys of the created items: a key of the project, or the numeric `id` for a service that answers only with it."""
+    keys = []
+    for text in results:
+        found = re.search(rf"\b{re.escape(project_key)}-\d+\b", text)
+        number = None if found else re.search(r'"id"\s*:\s*"?(\d+)', text)
+        if found or number:
+            keys.append(found.group(0) if found else f"{project_key}-{number.group(1)}")
+    return list(dict.fromkeys(keys))
+
+
+def agent_failure(exc: ProviderError, project_key: str, what: str) -> ApiError:
+    """What a failed agent call means for the receipt: nothing was created for certain, or a half-finished write with the known keys."""
+    if isinstance(exc, NotStarted):
+        return NothingCreated(f"{what} failed: {exc}")
+    keys = keys_in(created_results(exc.output), project_key)
+    return PartialFailure(f"{what} failed: {exc}. Already created: {', '.join(keys) or 'unknown, check the remote project'}", keys)
+
+
+def read_stream(output: str, allowed: str) -> tuple[str, bool]:
+    """Split the CLI event stream into (final answer, may the call be repeated).
+
+    Repeating is safe only when the stream proves that nothing was created: the session started without any allowed tool
+    and no tool was called. The agent's own words are never used for this decision."""
+    events = _events(output)
     start = next((e for e in events if e.get("type") == "system" and e.get("subtype") == "init"), None)
     final = next((e for e in reversed(events) if e.get("type") == "result"), None)
     if start is None or final is None:
-        raise ProviderError("the publishing agent returned no readable event stream; check the remote project before a new attempt")
-    called = any(
-        isinstance(block, dict) and block.get("type") == "tool_use"
-        for e in events if e.get("type") == "assistant"
-        for block in (e.get("message") or {}).get("content") or []
-    )
+        raise ProviderError("the publishing agent returned no readable event stream; check the remote project before a new attempt", output)
+    called = _called(output)
     has_tool = bool(set(allowed.split(",")) & set(start.get("tools") or []))
     return str(final.get("result") or ""), not has_tool and not called
 
@@ -128,12 +199,13 @@ def claude_runner(
         argv += ["--strict-mcp-config", "--mcp-config", config]
         try:
             for attempt in range(1, _CONNECT_ATTEMPTS + 1):
-                answer, repeat = read_stream(run_cli(argv, prompt, env=clean_env()), allowed)
+                output = run_cli(argv, prompt, env=claude_env())
+                answer, repeat = read_stream(output, allowed)
                 if not repeat:
-                    return answer
+                    return AgentAnswer(answer, created_results(output), _called(output))
                 if attempt < _CONNECT_ATTEMPTS:
                     time.sleep(_RETRY_PAUSE)
-            raise ProviderError(
+            raise NotStarted(
                 f"the MCP tools did not load in {_CONNECT_ATTEMPTS} attempts, nothing was created: check the server and its sign-in"
             )
         finally:
@@ -151,10 +223,12 @@ def data_block(lines: list[str]) -> str:
     return f"BEGIN-{mark}\n" + "\n".join(lines) + f"\nEND-{mark}"
 
 
+# What an agent may put before a line although it was not asked to: a list marker, a table bar, code or bold marks.
+_LEAD = r"^\s*(?:[-*]\s+|\d+[.)]\s+|\|\s*)?[`*]*"
 # A report line for a created item: `PROJ-12 | title`.
-_KEY_LINE = re.compile(r"^\s*([A-Z][A-Z0-9]*-\d+)\s*\|")
+_KEY_LINE = re.compile(_LEAD + r"([A-Z][A-Z0-9]*-\d+)[`*]*\s*\|")
 # A report line for an item that failed: `FAILED | title | reason`.
-_FAILED_LINE = re.compile(r"^\s*FAILED\s*\|\s*([^|]*?)\s*(?:\|.*)?$")
+_FAILED_LINE = re.compile(_LEAD + r"FAILED[`*]*\s*\|\s*([^|]*?)\s*(?:\|.*)?$")
 
 
 def read_report(answer: str, project_key: str, titles: list[str], noun: str) -> list[str]:
@@ -162,7 +236,10 @@ def read_report(answer: str, project_key: str, titles: list[str], noun: str) -> 
 
     The answer is untrusted text: only `KEY-n | title` and `FAILED | title | reason` lines count, every key must belong
     to `project_key`, none may repeat, and there must be exactly one per item. Anything else raises: a `PartialFailure`
-    carrying the valid keys when some exist (so they are recorded), otherwise an `ApiError`."""
+    carrying the valid keys when some exist (so they are recorded), otherwise an `ApiError`.
+
+    When the runtime recorded the tool calls (`AgentAnswer`), the words must match them: fewer successful create calls than
+    reported keys is an error, and keys that the answer lost are taken from the results of the calls."""
     keys: list[str] = []
     problems: list[str] = []
     failed: list[str] = []
@@ -182,8 +259,15 @@ def read_report(answer: str, project_key: str, titles: list[str], noun: str) -> 
             failed.append(miss.group(1))
     if len(keys) > len(titles):
         problems.append(f"more keys than {noun}")
+    proven = None
+    if isinstance(answer, AgentAnswer):
+        proven = keys_in(answer.created, project_key)
+        if len(answer.created) < len(keys):
+            problems.append(f"only {len(answer.created)} create call(s) succeeded")
+            keys = [k for k in keys if k in proven]
     if not failed and not problems and len(keys) == len(titles):
         return keys
+    keys = list(dict.fromkeys([*keys, *(proven or [])]))
     message = f"expected {len(titles)} created {noun}, the agent reported {len(keys)} valid"
     if problems:
         message += f" ({'; '.join(problems[:3])})"
@@ -191,4 +275,6 @@ def read_report(answer: str, project_key: str, titles: list[str], noun: str) -> 
     if keys:
         at = failed[0] if failed else (titles[len(keys)] if len(keys) < len(titles) else "")
         raise PartialFailure(f"{message}\nAlready created: {', '.join(keys)}", keys, at)
+    if isinstance(answer, AgentAnswer) and not answer.attempted:
+        raise NothingCreated(message)
     raise ApiError(message)

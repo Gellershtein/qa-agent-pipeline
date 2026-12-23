@@ -249,7 +249,10 @@ def main(argv: list[str] | None = None) -> int:
         from .telegram_bot import Bot
 
         try:
-            bot = Bot.from_env(get_provider(args.provider))
+            provider = get_provider(args.provider)
+            if provider.name == "codex":
+                raise ConfigError("the bot does not run on codex: it can read files of this computer, and the texts come from a chat")
+            bot = Bot.from_env(provider)
             name = bot.prepare()
         except (ConfigError, ValueError) as exc:
             print(f"error: {exc}", file=sys.stderr)

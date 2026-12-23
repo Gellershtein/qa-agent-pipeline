@@ -10,7 +10,15 @@ from dataclasses import dataclass
 
 
 class ProviderError(RuntimeError):
-    """A model backend failed (missing binary, HTTP error, empty output)."""
+    """A model backend failed (missing binary, HTTP error, empty output). `output` is what it had printed until then."""
+
+    def __init__(self, message: str, output: str = "") -> None:
+        super().__init__(message)
+        self.output = output
+
+
+class NotStarted(ProviderError):
+    """The backend did no work at all, so nothing can have changed anywhere and the call may be repeated."""
 
 
 @dataclass(frozen=True)
@@ -28,5 +36,5 @@ class LLMProvider(ABC):
     name: str = "abstract"
 
     @abstractmethod
-    def complete(self, system: str, prompt: str, *, max_tokens: int = 4096) -> LLMResponse:
+    def complete(self, system: str, prompt: str, *, max_tokens: int | None = None) -> LLMResponse:
         """Run one prompt and return the model's text."""

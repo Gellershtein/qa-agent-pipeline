@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .agents import AGENTS
 from .connectors import ConfigError, JiraMcpTracker, JiraTracker, QaseManagement, QaseMcpManagement
-from .connectors.errors import PartialFailure
+from .connectors.errors import NothingCreated, PartialFailure
 from .gates import needs_human
 
 # publish targets, in the order they are written (Jira first)
@@ -93,6 +93,18 @@ def _record(
     (run / "published.json").write_text(json.dumps(journal, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
+def _restore(run: Path, target: str, before: dict | None) -> None:
+    """Put the entry of a target back to what it was before the write in progress was noted."""
+    journal = _journal(run)
+    journal.pop(target, None)
+    if before is not None:
+        journal[target] = before
+    if journal:
+        (run / "published.json").write_text(json.dumps(journal, indent=2, ensure_ascii=False), encoding="utf-8")
+    else:
+        (run / "published.json").unlink(missing_ok=True)
+
+
 def publish_run(
     run_dir: str | Path,
     targets: tuple[str, ...],
@@ -147,12 +159,24 @@ def publish_run(
             plan.append((target, mode, lambda qase=qase: qase.publish(texts["test-model.md"])))
     out: dict[str, list[str]] = {}
     for target, mode, action in plan:
+        # An agent can be cut off at any moment, so its write is on the receipt before it starts, and a repeat needs `again`.
+        started = apply and mode == "mcp"
+        before = _journal(run).get(target)
+        if started:
+            _record(run, target, [], False, mode, suite=suites.get(target, ""))
         try:
             out[target] = action()
         except PartialFailure as exc:
             if apply:
+                _restore(run, target, before)
                 _record(run, target, exc.created, False, mode, exc.existing, suites.get(target, ""))
             raise
+        except (NothingCreated, ConfigError):
+            if started:
+                _restore(run, target, before)
+            raise
+        if started:
+            _restore(run, target, before)
         if apply:
             _record(run, target, out[target], True, mode, suite=suites.get(target, ""))
     return out
