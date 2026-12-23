@@ -86,6 +86,7 @@ so a chat id is the safer entry. A name removed from the list loses its access a
   ([the AI orchestrator](architecture.md#the-ai-orchestrator)).
 - Injection policy is `strict` for the bot: findings of medium severity and above end the run before any model call. `TELEGRAM_ON_INJECTION`
   sets `stop` or `flag` instead; `R2T_ON_INJECTION` is for the command line and does not change the bot.
+- A request that lost its connection is sent again after 1 and 3 seconds, so a message or a file may arrive twice.
 - Requirements are limited to 200 KB, checked on the reported size and on the downloaded bytes.
 - Every text file is masked for personal data and secrets again before it is sent.
 - Generated tests are sent as `autotests.zip`. They are executed only when the owner lists the host of the tested site in `TELEGRAM_TEST_HOSTS`

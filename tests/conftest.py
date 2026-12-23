@@ -15,3 +15,5 @@ def no_personal_configuration(monkeypatch, tmp_path_factory):
             monkeypatch.delenv(name)
     # and no test may use the signed-in browser of the person who runs the tests
     monkeypatch.setenv("R2T_BROWSER_PROFILE", str(tmp_path_factory.getbasetemp() / "no-profile"))
+    # a lost connection is tried again at once
+    monkeypatch.setattr("qa_agent_pipeline.telegram_api.RETRY_PAUSES", (0, 0))
