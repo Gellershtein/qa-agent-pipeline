@@ -3,6 +3,7 @@
 It adds no analysis of its own; it calls `run_pipeline` in a background thread and follows it through a `RunControl`.
 Only chats on the allow-list are served, so a stranger cannot spend the owner's model quota, and masking happens inside
 the pipeline before any model call. A button can repeat a step or cancel a run, never skip a gate or a blocker.
+With TELEGRAM_TEST_HOSTS the generated tests of a finished run are executed against a site that the owner allowed, see `testrun`.
 With TELEGRAM_PUBLISH=on a button also publishes the tasks to Jira and the cases to Qase as soon as their step is done.
 Started from the CLI; the HTTP transport is injectable for tests. The texts for people are in Russian."""
 
@@ -19,6 +20,7 @@ import zipfile
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlparse
 
 from .agents import AGENTS, AgentSpec
 from .connectors.errors import ApiError, ConfigError
@@ -33,6 +35,7 @@ from .pipeline import InjectionStop, NotRequirements, RunCancelled, RunControl, 
 from .providers import LLMProvider, ProviderError
 from .publish import publish_run
 from .telegram_api import TelegramApi
+from .testrun import SHOTS, run_tests, settings_from_env
 
 MAX_UPLOAD = 200_000  # bytes of requirements text we accept, checked on the reported size and on the downloaded bytes
 MIN_TEXT = 20  # a shorter message is not a requirements document
@@ -76,12 +79,18 @@ HELP = (
     "Я проверю их, составлю задачи, тест-модель с тест-кейсами, автотесты и отчёт. Файлы присылаю после каждого шага.\n"
     "Если в требованиях есть блокер, остановлюсь и задам вопросы.\n\n"
     "Сайт я не открываю: его адрес попадёт в тест-кейсы и автотесты.\n"
-    "Персональные данные и секреты маскируются до обращения к модели. Автотесты не запускаются.\n"
+    "Персональные данные и секреты маскируются до обращения к модели.\n"
+    "{tests}\n"
     "{publish}\n\n"
     "/example - пример требований\n/status - как идёт прогон\n/cancel - отменить прогон"
 )
 PUBLISH_OFF = "В Jira и Qase ничего не публикуется."
 PUBLISH_ON = "В Jira и Qase задачи и кейсы попадают только по вашей кнопке, снимок списка пришлю сразу."
+TESTS_OFF = "Автотесты не запускаются."
+TESTS_ON = "Автотесты запускаются в браузере только на разрешённых сайтах: "
+TEST_STEP = "Запуск автотестов в браузере"
+TEST_TIMEOUT = 600  # seconds for all tests of a run
+MAX_TEST_PHOTOS = 3  # pictures of failed tests that go to the chat; the rest stays in the run folder
 SEND_GUIDE = "Пришлите требования текстом (от 20 символов) или файлом .md / .txt до 200 КБ."
 REFUSAL = (
     "Не принято. Я работаю только с требованиями к программам: сайту, приложению, API. "
@@ -141,6 +150,7 @@ class Session:
     menu_id: int | None = None  # the message with the start buttons; there is only one at a time
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
     by_step: bool = False  # wait for a button after every step
+    test_url: str = ""  # allowed site of the requirements; its tests are executed at the end
     publish: bool = False  # create the tasks and cases without asking at each of them
     thread: threading.Thread | None = None  # set when the run has started
     cancelled: threading.Event = field(default_factory=threading.Event)
@@ -166,6 +176,8 @@ class Session:
             target, name, *_ = PUBLISH_STEPS.get(a.id, ("", ""))
             if target and (self.publish or target in self.marks):
                 lines.append(f"{MARKS[self.marks.get(target, 'wait')]} {name}")
+        if self.test_url:
+            lines.append(f"{MARKS[self.marks.get('tests', 'wait')]} {TEST_STEP}")
         return "Прогон\n\n" + "\n".join(lines)
 
 
@@ -209,6 +221,23 @@ def _publish_from_env() -> bool:
     if value not in ("on", "off"):
         raise ConfigError("TELEGRAM_PUBLISH must be on or off")
     return value == "on"
+
+
+def _hosts_from_env() -> frozenset[str]:
+    """TELEGRAM_TEST_HOSTS: host names, comma-separated, on which the bot may run generated tests; empty = never."""
+    hosts = frozenset(h.strip().lower() for h in os.environ.get("TELEGRAM_TEST_HOSTS", "").split(",") if h.strip())
+    if bad := [h for h in hosts if not re.fullmatch(r"[a-z0-9.-]+", h)]:
+        raise ConfigError(f"TELEGRAM_TEST_HOSTS: {bad[0]!r} is not a host name such as shop.example.com")
+    return hosts
+
+
+def tested_site(text: str, hosts: frozenset[str]) -> str:
+    """The first https address in the requirements whose host the owner allowed, without its path; empty when there is none."""
+    for url in _URL.findall(text):
+        parts = urlparse(url.rstrip(".,;:)>]\"'"))
+        if parts.scheme == "https" and parts.netloc.lower() in hosts:
+            return f"https://{parts.netloc.lower()}/"
+    return ""
 
 
 class ChatControl(RunControl):
@@ -283,13 +312,15 @@ class Bot:
     """Long-polling bot. The polling thread answers commands and buttons, one background thread runs the pipeline."""
 
     def __init__(self, api: TelegramApi, provider: LLMProvider, allowed_chats: set[int], out_dir: str | Path = "runs",
-                 per_minute: int = MAX_PER_MINUTE, publish: bool = False) -> None:
+                 per_minute: int = MAX_PER_MINUTE, publish: bool = False,
+                 test_hosts: frozenset[str] = frozenset()) -> None:
         if not allowed_chats:
             raise ConfigError("TELEGRAM_ALLOWED_CHATS is empty: refusing to serve everyone with your model")
         self.api, self.provider, self.allowed, self.out_dir = api, provider, allowed_chats, Path(out_dir)
         self.sessions: dict[int, Session] = {}  # chat id -> its current document
         self.lock = threading.Lock()  # guards `sessions` and `Session.waiting`
         self.limit = RateLimit(per_minute)
+        self.test_hosts = test_hosts
         self.publish = publish  # the owner allows the chats to create items in Jira and Qase
         self.decision_timeout: float = DECISION_TIMEOUT
 
@@ -298,7 +329,7 @@ class Bot:
         """Build a bot from TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_CHATS (comma-separated chat ids)."""
         allowed = {int(x) for x in env("TELEGRAM_ALLOWED_CHATS").replace(" ", "").split(",") if x}
         return cls(TelegramApi(env("TELEGRAM_BOT_TOKEN"), transport), provider, allowed, per_minute=_limit_from_env(),
-                   publish=_publish_from_env())
+                   publish=_publish_from_env(), test_hosts=_hosts_from_env())
 
     # --- messages to the chat ---
 
@@ -346,7 +377,7 @@ class Bot:
             gaps = len(missing_inputs(path.read_text(encoding="utf-8")) or [])
             self.api.send_document(
                 chat_id, "autotests.zip", _zip_tests(path.parent / "autotests"),
-                f"Автотесты на pytest, не запускались. Не хватает данных: {gaps}, список в MISSING.md",
+                f"Автотесты на pytest. Не хватает данных: {gaps}, список в MISSING.md",
             )
         except ApiError as exc:
             print(f"sending {spec.artifact} failed: {exc}", flush=True)
@@ -375,6 +406,32 @@ class Bot:
         except (ApiError, ConfigError, OSError) as exc:
             print(f"picture of {target} failed: {redact(str(exc))}", flush=True)
             self._say_quietly(session.chat_id, text + "\nСнимок списка сделать не удалось.")
+
+    def run_generated_tests(self, session: Session, run_dir: Path) -> None:
+        """Execute the tests of a finished run on the allowed site and send the result with pictures. A failure is only reported."""
+        chat_id = session.chat_id
+        session.marks["tests"] = "run"
+        self.show_progress(session)
+        try:
+            data = run_tests(run_dir, url=session.test_url, settings=settings_from_env(), timeout=TEST_TIMEOUT, build=True)
+        except Exception as exc:  # the run itself is done; the chat must still get its closing message
+            print(f"tests were not run: {type(exc).__name__}: {redact(str(exc))}", flush=True)
+            session.marks["tests"] = "failed"
+            self.show_progress(session)
+            self._say_quietly(chat_id, f"Автотесты не запустились: {redact(str(exc))[:300]}")
+            return
+        session.marks["tests"] = "done"
+        self.show_progress(session)
+        self._say_quietly(chat_id, tests_summary(data))
+        try:
+            self.send_masked(chat_id, "test-run.md", (run_dir / "test-run.md").read_bytes())
+            bad = [r for r in data["results"] if r["state"] == "failed"]
+            for result in bad[:MAX_TEST_PHOTOS]:
+                shot = run_dir / SHOTS / f"{result['test'].rsplit('::', 1)[-1]}.png"
+                if shot.is_file():
+                    self.api.send_photo(chat_id, shot.name, shot.read_bytes(), mask_pii(_test_line(result))[0][:1000])
+        except (ApiError, OSError) as exc:
+            print(f"sending the test results failed: {redact(str(exc))}", flush=True)
 
     def start_details(self, session: Session, run_dir: Path) -> None:
         """Take the pictures of the single items in the background, once per run, while the next steps go on."""
@@ -450,7 +507,8 @@ class Bot:
         """Answer a command of the menu."""
         if command in ("/start", "/help"):
             text = WELCOME if command == "/start" else HELP
-            self.say(chat_id, text.format(publish=PUBLISH_ON if self.publish else PUBLISH_OFF), [[("📄 Показать пример", "example")]])
+            self.say(chat_id, text.format(publish=PUBLISH_ON if self.publish else PUBLISH_OFF,
+                                            tests=TESTS_ON + ", ".join(sorted(self.test_hosts)) + "." if self.test_hosts else TESTS_OFF), [[("📄 Показать пример", "example")]])
         elif command == "/example":
             self._offer_example(chat_id)
         elif command == "/status":
@@ -587,6 +645,7 @@ class Bot:
             if any(s.thread for s in self.sessions.values()):
                 return False
             session.by_step, session.publish = by_step, publish
+            session.test_url = tested_site(session.requirements, self.test_hosts)
             session.thread = threading.Thread(target=self._work, args=(session,), daemon=True)
         session.thread.start()
         return True
@@ -601,6 +660,8 @@ class Bot:
                 on_injection=policy_from_env(BOT_DEFAULT_POLICY, "TELEGRAM_ON_INJECTION"), control=ChatControl(self, session),
                 source="telegram", intake=True,
             )
+            if session.test_url and not session.cancelled.is_set():
+                self.run_generated_tests(session, result.run_dir)
             text = _summary(result)
         except RunCancelled:
             text = "Прогон отменён. Готовые шаги сохранены."
@@ -696,6 +757,29 @@ def _summary(result: RunResult) -> str:
         text += f" До обращения к модели замаскировано персональных данных и секретов: {result.pii.total}."
     if result.missing_inputs:
         text += f" Автотестам не хватает данных: {result.missing_inputs}, список в MISSING.md."
+    return text
+
+
+def _test_line(result: dict) -> str:
+    """One test for the chat: the number of its case and what went wrong."""
+    name = result["test"].rsplit("::", 1)[-1]
+    number = re.match(r"test_tc_(\d+)_", name)
+    return f"{'TC-' + number.group(1) if number else name}: {result['detail'].removeprefix('AssertionError: ')}"
+
+
+def tests_summary(data: dict) -> str:
+    """The result of the executed tests for the chat."""
+    c = data["counts"]
+    text = f"🧪 Автотесты на {data['url']}\n✅ прошли: {c['passed']}\n❌ упали: {c['failed']}"
+    for state, label in (("blocked", "🚧 шаг не выполнился"), ("missing-input", "⏭ не хватает данных"), ("draft", "✏️ черновики"),
+                         ("skipped", "⏭ пропущены"), ("error", "⚠️ ошибки в тестах")):
+        if c[state]:
+            text += f"\n{label}: {c[state]}"
+    if data["timed_out"]:
+        text += "\nВремя вышло, выполнены не все."
+    bad = [_test_line(r)[:200] for r in data["results"] if r["state"] == "failed"]
+    if bad:
+        text += "\n\nУпали:\n" + "\n".join(bad[:15]) + "\n\nУпавший тест ещё не дефект: сначала проверьте тест и снимок."
     return text
 
 

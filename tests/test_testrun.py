@@ -1,10 +1,12 @@
 import json
 import subprocess
+import sys
+from contextlib import contextmanager
 
 import pytest
 
 from req2test.connectors.errors import ConfigError
-from req2test.testrun import DOCKERFILE, IMAGE, exit_code, parse_summary, render, run_tests
+from req2test.testrun import BROWSER_HARNESS, BROWSER_MAIN, DOCKERFILE, IMAGE, exit_code, parse_summary, render, run_tests, settings_from_env
 
 TEST = '''import pytest
 
@@ -33,7 +35,7 @@ class FakeDocker:
     def __call__(self, cmd, **kw):
         self.calls.append((cmd, kw))
         if cmd[1] == "image":
-            return subprocess.CompletedProcess(cmd, 0 if self.image_present else 1, "", "")
+            return subprocess.CompletedProcess(cmd, 0, "a3f0\n" if self.image_present else "", "")
         if cmd[1] == "build":
             self.image_present = True
             return subprocess.CompletedProcess(cmd, 0, "", "")
@@ -122,3 +124,68 @@ def test_exit_code_and_render():
     text = render({"image": IMAGE, "timeout_seconds": 5, "timed_out": False,
                    "counts": {"passed": 1, "failed": 0, "error": 0, "draft": 0, "missing-input": 0, "skipped": 0}, "results": []})
     assert "proves the skeleton, not the product" in text
+
+
+def test_docker_that_does_not_answer_is_not_a_missing_image(tmp_path):
+    def down(cmd, **kw):
+        return subprocess.CompletedProcess(cmd, 1, "", "Cannot connect to the Docker daemon")
+
+    with pytest.raises(ConfigError, match="is it running"):
+        run_tests(make_run(tmp_path), run=down)
+
+
+def test_with_an_address_the_container_still_has_no_network(tmp_path):
+    seen = {}
+
+    def in_browser(cmd, url, shots, timeout, stop):
+        seen.update(cmd=cmd, url=url, shots=shots)
+        return "PASSED tests/a.py::test_a\nFAILED tests/a.py::test_b - conftest.StepError: app.click('x'): gone\n", 1, False
+
+    data = run_tests(make_run(tmp_path), url="https://shop.example.com/", run=FakeDocker(), in_browser=in_browser)
+    assert seen["cmd"][:3] == ["docker", "run", "-i"] and "none" in seen["cmd"] and "main.py" in seen["cmd"]
+    assert seen["url"] == "https://shop.example.com/" and "R2T_SETTING_BASE_URL=https://shop.example.com/" in seen["cmd"]
+    assert data["counts"]["blocked"] == 1 and data["results"][1]["detail"] == "app.click('x'): gone" and exit_code(data) == 1
+    assert "a lead, not yet a defect" in (tmp_path / "test-run.md").read_text(encoding="utf-8")
+
+
+def test_the_harness_talks_to_the_browser_over_its_own_pipe(tmp_path, monkeypatch):
+    """The real harness and pytest in a child process, with a stand-in for the browser and without Docker."""
+    from req2test.testrun import _with_browser
+
+    (tmp_path / "conftest.py").write_text(BROWSER_HARNESS)
+    (tmp_path / "main.py").write_text(BROWSER_MAIN)
+    (tmp_path / "test_tc_1_a.py").write_text(
+        "def test_tc_1_a(app):\n    print('noise')\n    app.goto('/')\n    assert app.text('title') == 'Shop'\n\n\n"
+        "def test_tc_1_b(app):\n    app.click('gone')\n\n\ndef test_tc_1_c(app):\n    app.send_mail()\n"
+    )
+    log = []
+
+    class Page:
+        def begin(self, test):
+            log.append(test)
+
+        def end(self):
+            log.append("end")
+
+        def do(self, action, args):
+            log.append((action, *args))
+            if action == "click":
+                raise TimeoutError("Timeout 5000ms exceeded")
+            return "Shop" if action == "text" else None
+
+    @contextmanager
+    def browser(url, shots):
+        yield Page()
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("COLUMNS", "400")
+    out, code, late = _with_browser([sys.executable, "main.py", "-q", "-rA", "--tb=line", "-p", "no:cacheprovider", "."],
+                                    "https://shop.example.com", tmp_path, 30, lambda: None, browser=browser)
+    assert [r["state"] for r in parse_summary(out)] == ["passed", "blocked", "draft"] and code == 1 and not late
+    assert log == ["test_tc_1_a", ("goto", "/"), ("text", "title"), "end", "test_tc_1_b", ("click", "gone"), "end", "test_tc_1_c", "end"]
+
+
+def test_settings_come_from_the_environment(monkeypatch):
+    monkeypatch.setenv("R2T_SETTING_PASSWORD", "x")
+    monkeypatch.setenv("R2T_SETTING_EMPTY", "")
+    assert settings_from_env() == {"password": "x"}

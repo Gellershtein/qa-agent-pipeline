@@ -10,6 +10,7 @@ The texts of the bot are in Russian; the artifacts follow the language of the re
 | `TELEGRAM_BOT_TOKEN` | the token from @BotFather |
 | `TELEGRAM_ALLOWED_CHATS` | comma-separated chat ids that may use the bot |
 | `TELEGRAM_PUBLISH` | `on` lets the chats create tasks in Jira and cases in Qase with a button; `off` by default |
+| `TELEGRAM_TEST_HOSTS` | hosts, comma-separated, on which the bot may run the generated tests at the end of a run; empty = never |
 | `TELEGRAM_MAX_PER_MINUTE` | messages, commands and buttons served per chat in a minute, 20 by default |
 
 At the start the bot checks the token and publishes its command menu and its description, which Telegram shows in an empty chat. Stop it with Ctrl+C; a run that is under way ends with it.
@@ -31,7 +32,9 @@ R2T_OPENAI_MODEL=<local model name> req2test bot --provider openai-compatible
 5. With `TELEGRAM_PUBLISH=on` there is one more start button: run and publish. The tasks go to Jira right after their step and the cases to Qase
    after theirs, and each time the bot sends one picture of the created list. In the step-by-step mode the question after these two steps has a
    button for it. The pictures of the single items are taken in the background and stay in the run folder.
-6. When a step fails, a button repeats it. After a blocker the bot sends `review.md`, lists the blockers and open questions and asks for corrected
+6. When the site of the requirements is in `TELEGRAM_TEST_HOSTS`, the finished run ends with its tests in a browser: the chat gets the counts, the
+   failed tests with up to three pictures and `test-run.md`. Needs Docker, Chrome and the values of `R2T_SETTING_<NAME>`.
+7. When a step fails, a button repeats it. After a blocker the bot sends `review.md`, lists the blockers and open questions and asks for corrected
    requirements; another button closes the run.
 
 | Command | What it does |
@@ -55,7 +58,8 @@ Documents that have not started yet are kept in memory only and are gone after a
   sets `stop` or `flag` instead; `R2T_ON_INJECTION` is for the command line and does not change the bot.
 - Requirements are limited to 200 KB, checked on the reported size and on the downloaded bytes.
 - Every text file is masked for personal data and secrets again before it is sent.
-- Generated tests are sent as `autotests.zip` and are never executed.
+- Generated tests are sent as `autotests.zip`. They are executed only when the owner lists the host of the tested site in `TELEGRAM_TEST_HOSTS`
+  and the requirements contain its https address; the test code runs in a container without a network ([security](security.md)).
 - The bot publishes to Jira and Qase only with `TELEGRAM_PUBLISH=on` and only after a button. The checks are those of `req2test publish` (no blocker in
   the review, unchanged files), except that the later steps of the run are still under way. If one of them fails, the created items stay;
   `req2test cleanup` removes them.

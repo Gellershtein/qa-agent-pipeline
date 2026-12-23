@@ -39,7 +39,7 @@ You should see `Done. Artifacts in runs/<timestamp>`. Open the folder:
 | `review.md` | findings (`F-n`, severity, which requirement), open questions (`Q-n`), verdict |
 | `tasks.md` | tracker tasks for the findings and questions |
 | `test-model.md` | test model and cases (`TC-n`) with a coverage map |
-| `autotests/`, `autotests.md` | pytest skeletons; they are parsed, never run |
+| `autotests/`, `autotests.md` | pytest tests; a run only parses them, `run-tests` executes them |
 | `autotests/MISSING.md` | what the tests lacked and could not take from the requirements (see below) |
 | `autotests-review.md` | a check of the tests against the cases |
 | `report.md` | the summary of the run |
@@ -137,12 +137,18 @@ The pipeline never runs the tests. To execute them yourself in a throwaway Docke
 ```bash
 req2test run-tests runs/<timestamp> --build          # --build only the first time: builds a small image with pytest (needs network once)
 req2test run-tests runs/<timestamp> --setting base_url=https://staging.example.com
+R2T_SETTING_PASSWORD=... req2test run-tests runs/<timestamp> --url https://shop.example.com/     # in a browser on the tested site
 ```
 
-The container has no network, so a test cannot reach a real system; it checks the skeleton. The result goes to `test-run.md` and `test-run.json`
-in the run folder: `passed`, `failed`, `draft` (the test calls a helper the agent only sketched), `missing-input` (a value from
+With `--url` the steps of the tests (`app.goto`, `app.fill`, `app.click` and the others listed in the `test-automation` skill) are done by a fresh
+Chrome on your computer. The test code stays in the container without a network and only sends the names of these actions; the browser can
+reach only the host of the address and has none of your sign-ins. Each test starts in an empty session. `test-run/` gets a picture of the last page of
+every test. Values for `app.setting(...)` come from `--setting name=value` or from `R2T_SETTING_<NAME>`. Needs `pip install '.[browser]'` and Google Chrome.
+Use a test environment: the tests really click and submit forms.
+
+Without `--url` a test cannot reach a real system; the run checks only the skeleton. The result goes to `test-run.md` and `test-run.json`
+in the run folder: `passed`, `failed`, `blocked` (a step could not be done: no such element, or the page did not load), `draft` (the test calls a helper the agent only sketched), `missing-input` (a value from
 `MISSING.md` was not supplied). Exit code `1` when a test failed, errored or timed out. Needs Docker.
 
-An honest caveat: the pipeline never executes the tests and they are only skeletons. They become working tests after you
-provide the listed values (or add the missing facts to the requirements and run again), complete the `# TODO:` steps and
-run them yourself in a throwaway environment. A skipped test proves nothing, and a green run says only what the assertions check.
+An honest caveat: a failed test is a lead, not yet a defect. The test was written by a model, so read it and look at its picture first. A skipped test
+proves nothing, and a green run says only what the assertions check.

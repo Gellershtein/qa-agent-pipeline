@@ -74,7 +74,7 @@ A test keeps the skills and the gates in step: every heading the gate requires m
 | Requirement review agent (`review`) | finds ambiguity, contradictions and gaps, decides the verdict | `requirement-review` |
 | Task management agent (`tasks`) | turns findings and questions into tracker tasks | `task-management` |
 | Test design agent (`test-model`) | test model, test cases and the coverage map | `test-design` |
-| Test automation agent (`autotests`) | pytest skeletons, parsed and never run | `test-automation` |
+| Test automation agent (`autotests`) | pytest tests; the run parses them and never executes them | `test-automation` |
 | Test code review agent (`autotests-review`) | checks the tests against the cases | `test-code-review` |
 | Reporting agent (`report`) | the summary of the run | `reporting` |
 | Orchestrator | order, gates, stops, artifacts | `orchestration` |

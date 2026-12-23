@@ -29,7 +29,11 @@
   (`autotests.py`) allows a short list of imports, refuses `open`, `exec`, `eval`, `compile`, `__import__`, `getattr`, `setattr`,
   `delattr`, `vars`, `type`, `dir`, `breakpoint`, `importlib`, `pytest.importorskip` and every dunder attribute except `__name__` and
   `__doc__`, and flags `assert <constant>` and `assert (a, b)`. It is a heuristic filter, not a sandbox: it can be bypassed by code
-  it does not model. Run generated tests only in a throwaway environment (container or VM without secrets or network).
+  it does not model.
+  With `--url` the container still has no network. The test code can only send lines through a pipe, and `browser.py` accepts a fixed list of actions with
+  text arguments: no script, no file, no address of another site. The browser is a fresh Chrome without the profile of the person, and its resolver
+  knows only the host of the tested site, so neither a test nor a redirect reaches the local network. The values of `R2T_SETTING_*` are visible to
+  the tests and to the tested site: use accounts made for tests. The bot does this only for the hosts in `TELEGRAM_TEST_HOSTS`. Run generated tests only in a throwaway environment (container or VM without secrets or network).
 - **Dry run by default, and a guard in code.** `publish` sends nothing without `--apply`. It also refuses, dry run included, a run
   whose `run.json` is not `done`, whose review is missing, has an open `[blocker]` finding or an unreadable verdict, or whose `tasks.md` /
   `test-model.md` differ from the SHA-256 recorded when the run finished. Each file is read once; the text that was hashed is the text sent. The verdict written by the model is not trusted alone.
@@ -64,6 +68,7 @@ Everything that is not listed is refused by the program or the runtime, not by a
 | Exported subagents in Claude Code | read files of the project folder | read `.env` and keys, write, run commands, use the network | `tools: Read` and `.claude/settings.json` |
 | Exported orchestrator in Claude Code | the same, call the subagents, write to `artifacts/` | write anywhere else, change its own permissions, publish | `.claude/settings.json` |
 | `req2test evidence` and the pictures of the bot | open the pages and the list of the items in the receipt of one run and take a picture; select the Qase suite of the run, close a product hint | click anything else, type, send a form, open another address, see a password | `evidence.py`, a browser profile the person signed in to |
+| Generated tests in `run-tests --url` | ask for the listed browser actions on the tested site | use the network, open another site, run a script in the page, read files | the container of `testrun.py`, `browser.py` |
 | `req2test cleanup --apply` | delete the items listed in the receipt of one run | delete anything without the `req2test` mark | `cleanup.py`, no model involved |
 
 Each model agent also has a `## Permissions` part in its role file (`src/req2test/agent_defs/<id>.md`): what it may do, what it must not, and
