@@ -8,7 +8,7 @@ A chat first chooses its language, Russian or English. The messages, the caption
 | Variable | Meaning |
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | the token from @BotFather |
-| `TELEGRAM_ALLOWED_CHATS` | comma-separated chat ids that may use the bot |
+| `TELEGRAM_ALLOWED_CHATS` | the allow-list: comma-separated chat ids that may start runs; everybody else is a guest |
 | `TELEGRAM_PUBLISH` | `on` lets the chats create tasks in Jira and cases in Qase with a button; `off` by default |
 | `TELEGRAM_TEST_HOSTS` | hosts, comma-separated, on which the bot may run the generated tests at the end of a run; empty = never |
 | `TELEGRAM_MAX_PER_MINUTE` | messages, commands and buttons served per chat in a minute, 20 by default |
@@ -42,6 +42,7 @@ R2T_OPENAI_MODEL=<local model name> qa-agent-pipeline bot --provider openai-comp
 |---|---|
 | `/start` | greets, says what the bot is for and what it returns |
 | `/help` | explains how to use it |
+| `/about` | opens the pages about the project: idea, run, agents, gates, security, integrations, browser tests, evals, technology |
 | `/example` | sends sample requirements that can be run at once |
 | `/status` | shows the state of the run |
 | `/language` | asks for the language again; the files of a run that is under way keep the old one |
@@ -55,9 +56,18 @@ The agents write in the chosen language; quotes from the requirements and texts 
 gates and connectors read, are translated only in the copy that goes to a Russian chat; the files in the run folder keep them. `qa-agent-pipeline run
 --language ru` does the same for the command line.
 
+## Guests
+
+A person who is not on the allow-list chooses a language, gets a greeting with the number of the chat to pass to the owner, and can read the pages
+about the project or download them as one file. The pages are `about/<language>/*.md` in the package; the first line of a file is its title.
+
+A guest cannot start a run, take the example or press the button of somebody else: the check stands before everything else in `Bot.handle`. What a guest
+sends is not stored, not downloaded and not shown to the model. A guest gets at most 15 answers in a minute and all guests together 90; the rest is
+dropped without an answer. Groups get no answer at all. To let a person in, add the chat id to `TELEGRAM_ALLOWED_CHATS` and restart the bot.
+
 ## Safety defaults
 
-- The bot refuses to start with an empty allow-list and silently ignores every other chat.
+- The bot refuses to start with an empty allow-list. Other chats only get the pages about the project.
 - Requirements go through the same masking, gates and stops as in `qa-agent-pipeline run`. No button skips a gate or a blocker.
 - Only requirements are accepted. An intake check refuses orders, questions, guides and other texts before any agent works, and
   requirements with a line that tries to steer the review.

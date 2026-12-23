@@ -14,6 +14,7 @@ CHOOSE = "🌐 Выберите язык. На нём будут сообщен�
 
 RU = {
     "cmd.start": "Что умеет бот",
+    "cmd.about": "О проекте: как он устроен",
     "cmd.example": "Пример требований",
     "cmd.status": "Как идёт прогон",
     "cmd.cancel": "Отменить прогон",
@@ -48,7 +49,7 @@ RU = {
         "Персональные данные и секреты маскируются до обращения к модели.\n"
         "{tests}\n"
         "{publish}\n\n"
-        "/example - пример требований\n/status - как идёт прогон\n/cancel - отменить прогон\n/language - сменить язык"
+        "/about - о проекте\n/example - пример требований\n/status - как идёт прогон\n/cancel - отменить прогон\n/language - сменить язык"
     ),
     "publish.off": "В Jira и Qase ничего не публикуется.",
     "publish.on": "В Jira и Qase задачи и кейсы попадают только по вашей кнопке, снимок списка пришлю сразу.",
@@ -63,6 +64,16 @@ RU = {
     "language.set": "Готово, дальше на русском. Сменить язык: /language",
     "language.later": "Готово, дальше на русском. Файлы текущего прогона останутся на прежнем языке.",
     # buttons
+    "guest": (
+        "👋 Привет! Это бот проекта qa-agent-pipeline. Он превращает требования к программе в ревью, задачи, тест-кейсы, автотесты и отчёт.\n\n"
+        "Запускать прогоны могут только люди из белого списка. А почитать, как всё устроено, может каждый: нажмите «О проекте».\n\n"
+        "Нужен доступ? Передайте владельцу бота номер вашего чата: {chat}"
+    ),
+    "project.index": "📚 О проекте\n\nВыберите тему. Всё сразу можно скачать одним файлом.",
+    "project.file": "📚 Всё о проекте одним файлом.",
+    "btn.about": "📚 О проекте",
+    "btn.about.all": "📥 Скачать одним файлом",
+    "btn.about.index": "☰ Темы",
     "btn.example": "📄 Показать пример",
     "btn.all": "▶️ Запустить всё",
     "btn.pub": "📌 Запустить и завести в Jira и Qase",
@@ -171,6 +182,7 @@ R-5. После каждого принятого изменения колич�
 
 EN = {
     "cmd.start": "What the bot can do",
+    "cmd.about": "About the project: how it works",
     "cmd.example": "Sample requirements",
     "cmd.status": "State of the run",
     "cmd.cancel": "Cancel the run",
@@ -204,7 +216,7 @@ EN = {
         "Personal data and secrets are masked before the model sees the text.\n"
         "{tests}\n"
         "{publish}\n\n"
-        "/example - sample requirements\n/status - state of the run\n/cancel - cancel the run\n/language - change the language"
+        "/about - about the project\n/example - sample requirements\n/status - state of the run\n/cancel - cancel the run\n/language - change the language"
     ),
     "publish.off": "Nothing is published to Jira and Qase.",
     "publish.on": "Tasks and cases go to Jira and Qase only when you press the button; I send a picture of the list at once.",
@@ -218,6 +230,16 @@ EN = {
     "limit": "Too many messages: no more than {n} in a minute. Please wait a little.",
     "language.set": "Done, English from now on. Change the language: /language",
     "language.later": "Done, English from now on. The files of the current run stay in the previous language.",
+    "guest": (
+        "👋 Hi! This is the bot of the project qa-agent-pipeline. It turns software requirements into a review, tasks, test cases, autotests and a report.\n\n"
+        "Only people on the allow-list can start a run. Everybody can read how it works: press \"About the project\".\n\n"
+        "Need access? Give the owner of the bot the number of your chat: {chat}"
+    ),
+    "project.index": "📚 About the project\n\nChoose a topic. You can also download everything as one file.",
+    "project.file": "📚 Everything about the project in one file.",
+    "btn.about": "📚 About the project",
+    "btn.about.all": "📥 Download as one file",
+    "btn.about.index": "☰ Topics",
     "btn.example": "📄 Show a sample",
     "btn.all": "▶️ Run everything",
     "btn.pub": "📌 Run and create in Jira and Qase",

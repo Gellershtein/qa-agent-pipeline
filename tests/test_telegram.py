@@ -380,7 +380,7 @@ def test_a_wrong_limit_is_refused(monkeypatch, value):
 def test_prepare_refuses_a_rejected_token_and_publishes_the_menu(tmp_path):
     t = FakeTelegram()
     make_bot(tmp_path, t).prepare()
-    assert [c["command"] for c in json.loads(t.sent("setMyCommands")[0])["commands"]] == ["start", "example", "status", "cancel", "language", "help"]
+    assert [c["command"] for c in json.loads(t.sent("setMyCommands")[-1])["commands"]] == ["start", "about", "example", "status", "cancel", "language", "help"]
 
     def rejected(method, url, headers, body):
         return 401, json.dumps({"ok": False, "description": "Unauthorized"}).encode(), {}

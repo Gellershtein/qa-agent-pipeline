@@ -52,6 +52,7 @@ Jira tasks, Qase cases
 | `intake.py` | two one-word model checks: the text is requirements, and no line of it steers the review; anything else is refused | `pipeline.py` (for the bot) |
 | `telegram_bot.py` | long-polling Telegram bot: allow-list, rate limit, command menu, buttons that steer a run and publish its steps | `cli.py` |
 | `bot_texts.py` | every text of the bot in Russian and English, translated headings for the files in the chat | `telegram_bot.py` |
+| `bot_about.py` | the pages about the project for the chat, from `about/<language>/*.md` | `telegram_bot.py` |
 | `telegram_api.py` | the Bot API client: JSON calls, file download and upload, no token in errors | `telegram_bot.py` |
 
 ### `providers/`
