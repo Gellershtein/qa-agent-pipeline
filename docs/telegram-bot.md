@@ -31,10 +31,12 @@ R2T_OPENAI_MODEL=<local model name> qa-agent-pipeline bot --provider openai-comp
 3. One message shows the state of every step and always stays at the end of the chat. The file of a step arrives as soon as the step is done; the
    text under it says what it is and gives its numbers, counted by the program.
 4. In the step-by-step mode the bot waits after each step: go on, run the rest without stops, repeat the step or cancel.
-5. With `TELEGRAM_PUBLISH=on` there is one more start button: run and publish. The tasks go to Jira right after their step and the cases to Qase
+5. With `TELEGRAM_PUBLISH=on` the bot asks after the tasks whether to create them in Jira, and after the test cases whether to create them in Qase.
+   The next step starts after the decision. Without one for an hour the run goes on and creates nothing.
+   One more start button publishes without asking. The tasks go to Jira right after their step and the cases to Qase
    after theirs, and each time the bot sends one picture of the created list. In the step-by-step mode the question after these two steps has a
    button for it. The pictures of the single items are taken in the background and come at the end of the run as `evidence.zip`.
-   A run that was started without publishing ends with a button that does the same afterwards. The closing message always says what was created in
+   What was neither created nor declined during the run can be created with a button at its end. The closing message always says what was created in
    Jira and Qase, or that nothing was.
 6. When the site of the requirements is in `TELEGRAM_TEST_HOSTS`, the finished run ends with its tests in a browser: the chat gets the counts, the
    failed tests with up to three pictures and `test-run.md`. Needs Docker and Chrome.

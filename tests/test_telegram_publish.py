@@ -191,3 +191,28 @@ def test_a_review_only_run_has_nothing_to_publish(world):
     bot, t, _, _ = world
     send_and_run(bot, t, TEXT, "check").thread.join(5)
     assert "post" not in t.buttons()
+
+
+def test_the_run_asks_after_the_step_and_waits_for_the_decision(world):
+    bot, t, log, _ = world
+    bot.publish_timeout = 5.0
+    session = send_and_run(bot, t, TEXT, "cases")
+    wait_until(lambda: session.waiting and session.waiting in t.buttons().get("publish", ""))
+    assert "Завести такие же в Jira?" in t.texts()[-1] and t.file_names()[-1] == "tasks.md" and log == []
+    press(bot, t.buttons()["publish"])
+    wait_until(lambda: session.asked == "test-model" and session.waiting and session.waiting in t.buttons().get("skip", ""))
+    assert log == ["jira"] and "Завести такие же в Qase?" in t.texts()[-1]
+    press(bot, t.buttons()["skip"])
+    session.thread.join(5)
+    assert log == ["jira"] and "Заведено: задачи в Jira (2)." in t.texts()[-1]
+    assert "post" not in t.buttons()  # a declined target is not offered again
+
+
+def test_step_by_step_does_not_ask_twice(world):
+    bot, t, log, _ = world
+    bot.publish_timeout = 5.0
+    session = send_and_run(bot, t, TEXT, "steps")
+    wait_until(lambda: session.waiting and session.waiting in t.buttons().get("rest", ""))
+    press(bot, t.buttons()["rest"])
+    session.thread.join(5)
+    assert not session.thread.is_alive() and log == [] and "post" in t.buttons()
