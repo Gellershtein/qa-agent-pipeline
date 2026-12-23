@@ -47,6 +47,8 @@ from .testrun import SHOTS, credentials_needed, executed, run_tests
 MAX_UPLOAD = 200_000  # bytes of requirements text we accept, checked on the reported size and on the downloaded bytes
 MIN_TEXT = 20  # a shorter message is not a requirements document
 DECISION_TIMEOUT = 3600  # seconds a run waits for a button before it is cancelled
+QUESTIONS_TIMEOUT = 180  # seconds a run waits after the review for somebody who wants to answer its questions; then it goes on
+ANSWERS_TIMEOUT = 900  # seconds it waits for the answers once a person has said that they come
 MAX_PER_MINUTE = 20  # messages, commands and buttons served per chat in a minute when TELEGRAM_MAX_PER_MINUTE is unset
 # Injection policy of the bot when TELEGRAM_ON_INJECTION is unset: anyone in a chat can send a file, so findings of medium
 # severity stop the run too. R2T_ON_INJECTION is for the command line and never weakens the bot.
@@ -112,6 +114,14 @@ def questions_from(review: str, language: str) -> str:
     return text
 
 
+class Answered(RunCancelled):
+    """A person answered the questions of the review: this run ends and a new one starts with the answers in the requirements."""
+
+    def __init__(self, step: str, answers: str) -> None:
+        super().__init__(step, "started again with the answers of a person")
+        self.answers = answers
+
+
 @dataclass
 class Session:
     """One requirements document in one chat, from its arrival to the end of its run."""
@@ -126,9 +136,15 @@ class Session:
     test_url: str = ""  # allowed site of the requirements; its tests are executed at the end
     publish: bool = False  # create the tasks and cases without asking at each of them
     stop_after: str | None = None  # the last agent of a short run
+    questions: str = ""  # what the review of this run asked
+    answered: bool = False  # the questions of the review were answered once; they do not hold up the run again
+    before: "Session | None" = None  # the run whose questions were answered, to ask again when the answers are refused
+    answering: bool = False  # the next text message of the chat brings the answers
+    answers: queue.Queue = field(default_factory=queue.Queue)
     thread: threading.Thread | None = None  # set when the run has started
     cancelled: threading.Event = field(default_factory=threading.Event)
     waiting: str = ""  # token of the question that is open now; a button with another token is out of date
+    asked: str = ""  # the step the open question is about
     decisions: queue.Queue = field(default_factory=queue.Queue)
     login: tuple[str, ...] = ()  # names of the values the tests wait for; the next message of the chat brings them
     login_answer: queue.Queue = field(default_factory=queue.Queue)  # the values themselves, never stored anywhere else
@@ -275,20 +291,60 @@ class ChatControl(RunControl):
         self._check_cancelled(spec)
         steps = self.session.steps()
         following = steps[steps.index(spec) + 1:]
+        ask = spec.id == "review" and self._has_questions(path)
         can_publish = self.bot.publish and spec.id in PUBLISH_STEPS
         decision = ""
         if self.session.by_step and following:
             choices = [(self.tr(f"btn.{action}"), action) for action in ("next", "rest", "retry")]
+            if ask:
+                choices.append((self.tr("btn.answer"), "answer"))
             if can_publish:
                 choices.insert(0, (self.tr(f"btn.publish.{PUBLISH_STEPS[spec.id]}"), "publish"))
             decision = self._ask(spec, self.tr("ask.next", step=self.name(spec), following=self.name(following[0])), choices)
             if decision == "retry":
                 return True
+        elif ask and following and not self.session.answered:
+            decision = self._ask_questions(spec)
+        if decision == "answer":
+            self._take_answers(spec)
         if can_publish and (self.session.publish or decision == "publish"):
             self.bot.publish_step(self.session, spec, path.parent)
         if spec.id == list(PUBLISH_STEPS)[-1]:  # both lists are done: the single items can wait for nobody
             self.bot.start_details(self.session, path.parent)
         return False
+
+    def _has_questions(self, path: Path) -> bool:
+        """Remember the open questions of the review; False when it asked nothing."""
+        content = path.read_text(encoding="utf-8")
+        if dict(count_rows({"review": content}))["Open questions"] != "0":
+            self.session.questions = sections(content).get("open questions", "").strip()
+        return bool(self.session.questions)
+
+    def _ask_questions(self, spec: AgentSpec) -> str:
+        """Show the questions of the review. The run waits a short time and then goes on, so nobody has to be there."""
+        minutes = max(1, int(self.bot.questions_timeout // 60))
+        text = self.tr("ask.questions", minutes=minutes, questions=self.session.questions[:3000])
+        return self._ask(spec, text, [(self.tr("btn.go"), "next"), (self.tr("btn.answer"), "answer")],
+                         timeout=self.bot.questions_timeout, otherwise="next")
+
+    def _take_answers(self, spec: AgentSpec) -> None:
+        """Wait for the message with the answers and start again with them. Without an answer the run goes on."""
+        session = self.session
+        with self.bot.lock:
+            session.answering = True
+        try:
+            if session.answers.empty():  # not when the person has already written them instead of pressing the button
+                self.bot._say_quietly(session.chat_id, self.tr("answers.send"))
+            text = session.answers.get(timeout=self.bot.answers_timeout)
+        except queue.Empty:
+            text = ""
+        finally:
+            with self.bot.lock:
+                session.answering = False
+        self._check_cancelled(spec)
+        if text:
+            raise Answered(spec.id, text)
+        self.bot._say_quietly(session.chat_id, self.tr("answers.none"))
 
     def decided(self, spec: AgentSpec, decision: Decision) -> None:
         """Tell the chat when the AI orchestrator sent an answer back."""
@@ -303,17 +359,20 @@ class ChatControl(RunControl):
         text = self.tr("step.failed", step=self.name(spec), error=redact(str(error)))
         return self._ask(spec, text, [(self.tr("btn.retry"), "retry")]) == "retry"
 
-    def _ask(self, spec: AgentSpec, text: str, choices: list[tuple[str, str]]) -> str:
-        """Show buttons and block until one is pressed. Raises `RunCancelled` on a cancel or after `DECISION_TIMEOUT`."""
+    def _ask(self, spec: AgentSpec, text: str, choices: list[tuple[str, str]], timeout: float = 0, otherwise: str = "") -> str:
+        """Show buttons and block until one is pressed. Raises `RunCancelled` on a cancel or after `DECISION_TIMEOUT`.
+
+        With `otherwise` a question without an answer within `timeout` is taken as this choice instead."""
         session = self.session
         token = uuid.uuid4().hex[:8]
+        message_id = None
         with self.bot.lock:
-            session.waiting = token
+            session.waiting, session.asked = token, spec.id
         try:
             rows = [[(label, f"{action}:{session.id}:{token}")] for label, action in choices]
             for attempt in range(1, ASK_ATTEMPTS + 1):
                 try:
-                    self.bot.say(session.chat_id, text, [*rows, [(self.tr("btn.cancel"), f"cancel:{session.id}")]])
+                    message_id = self.bot.say(session.chat_id, text, [*rows, [(self.tr("btn.cancel"), f"cancel:{session.id}")]])
                     break
                 except ApiError:
                     if attempt == ASK_ATTEMPTS:
@@ -321,8 +380,11 @@ class ChatControl(RunControl):
                     session.cancelled.wait(self.bot.ask_pause * attempt)
                     self._check_cancelled(spec)
             self._check_cancelled(spec)  # a cancel that arrived just before `waiting` was set
-            decision = session.decisions.get(timeout=self.bot.decision_timeout)
+            decision = session.decisions.get(timeout=timeout or self.bot.decision_timeout)
         except queue.Empty:
+            if otherwise:
+                self.bot._drop_buttons(session.chat_id, message_id)
+                return otherwise
             raise RunCancelled(spec.id, "no answer from a person in time") from None
         finally:
             with self.bot.lock:
@@ -356,6 +418,9 @@ class Bot:
         self.test_hosts = test_hosts
         self.publish = publish  # the owner allows the chats to create items in Jira and Qase
         self.decision_timeout: float = DECISION_TIMEOUT
+        self.questions_timeout: float = QUESTIONS_TIMEOUT
+        self.answers_timeout: float = ANSWERS_TIMEOUT
+        self.ended: dict[int, Session] = {}  # chat id -> its last run when the review ended it with questions that can still be answered
         self.languages = dict(languages) if languages is not None else self._load_languages()
         self.held: dict[int, dict] = {}  # chat id -> the message that waits until the chat has chosen its language
 
@@ -718,6 +783,8 @@ class Bot:
         if session and session.login and text and not text.startswith("/"):
             self._on_login(session, text, message.get("message_id"))
             return
+        if text and not text.startswith("/") and self._on_answers(chat_id, text):
+            return
         if self._is_late_login(chat_id, text):
             self._delete_login(chat_id, message.get("message_id"))
             self.say(chat_id, self.tr(chat_id, "login.late"))
@@ -729,6 +796,49 @@ class Bot:
             self._on_command(chat_id, _command(text))
         else:
             self._on_requirements(chat_id, message)
+
+    def _on_answers(self, chat_id: int, text: str) -> bool:
+        """Take a message as the answers to the questions of the review. False when no question is open in this chat."""
+        session = self._running(chat_id)
+        if not session:
+            ended = self.ended.get(chat_id)
+            if not ended or not ended.answering:
+                return False
+            self._restart(ended, text)
+            return True
+        with self.lock:
+            asked = bool(session.waiting and session.questions and "review" == session.asked)
+            if not asked and not session.answering:
+                return False
+            session.answers.put(text)
+            session.answering, session.waiting = False, ""
+        if asked:  # written at once, without the button
+            session.decisions.put("answer")
+        return True
+
+    def _restart(self, old: Session, answers: str) -> None:
+        """Start the run once more with the questions and the answers added to the requirements, and send the new document."""
+        chat_id, language = old.chat_id, old.language
+        part = tr(language, "answers.section", questions=old.questions, answers=answers.strip())
+        parts = [*old.parts, (tr(language, "part.answers"), part)]
+        if sum(len(text.encode()) for _, text in parts) > MAX_UPLOAD:
+            self._say_quietly(chat_id, tr(language, "too.big"))
+            return
+        session = Session(chat_id, parts, language, answered=True, before=old)
+        with self.lock:
+            busy = any(s.thread for s in self.sessions.values())
+            if not busy:
+                self.sessions[chat_id] = session
+        if busy or not self._start(session, old.by_step, old.publish, old.stop_after):
+            old.answering = True
+            self.ended[chat_id] = old
+            self._say_quietly(chat_id, tr(language, "answers.busy"))
+            return
+        self.ended.pop(chat_id, None)
+        try:
+            self.send_masked(chat_id, "requirements.md", session.requirements.encode(), tr(language, "answers.taken"))
+        except ApiError as exc:
+            print(f"sending requirements.md failed: {exc}", flush=True)
 
     def _on_login(self, session: Session, text: str, message_id: int | None) -> None:
         """Take the values the tests wait for and delete the message that carried them. They are not logged, saved or shown to a model."""
@@ -883,6 +993,7 @@ class Bot:
         session = Session(chat_id, parts, self.languages.get(chat_id, DEFAULT), is_example)
         with self.lock:
             self.sessions[chat_id] = session
+        self.ended.pop(chat_id, None)  # new requirements close the questions of the last run
         if old and old.menu_id is not None:
             try:
                 self.api.call("deleteMessage", {"chat_id": chat_id, "message_id": old.menu_id})
@@ -925,10 +1036,20 @@ class Bot:
         elif action in ("fix", "stop") and self._running(chat_id):  # a button of an earlier run
             note = self.tr(chat_id, "button.old")
             self._drop_buttons(chat_id, message.get("message_id"))
+        elif action == "answer" and not token:  # the review ended the run; in a run that goes on the button has a token
+            ended = self.ended.get(chat_id)
+            if ended and ended.id == session_id and not self._running(chat_id):
+                ended.answering = True
+                self.say(chat_id, self.tr(chat_id, "answers.send"))
+            else:
+                note = self.tr(chat_id, "button.old")
+            self._drop_buttons(chat_id, message.get("message_id"))
         elif action == "fix":
+            self.ended.pop(chat_id, None)
             self.say(chat_id, self.tr(chat_id, "fix"))
             self._drop_buttons(chat_id, message.get("message_id"))
         elif action == "stop":  # the run has already ended at the blocker; this closes the question in the chat
+            self.ended.pop(chat_id, None)
             self.say(chat_id, self.tr(chat_id, "stopped"))
             self._drop_buttons(chat_id, message.get("message_id"))
         else:
@@ -959,7 +1080,7 @@ class Bot:
     def _decide(self, session: Session, token: str, action: str) -> bool:
         """Hand a decision to the waiting run. Returns False when the question is not open any more (a second press)."""
         with self.lock:
-            if not token or session.waiting != token or action not in ("next", "rest", "retry", "publish"):
+            if not token or session.waiting != token or action not in ("next", "rest", "retry", "publish", "answer"):
                 return False
             session.waiting = ""
         session.decisions.put(action)
@@ -974,6 +1095,8 @@ class Bot:
             waiting = bool(session and session.waiting)
             if session:
                 session.cancelled.set()
+                if session.answering:
+                    session.answers.put("")
                 if session.login:  # the tests wait for the values: nothing more comes
                     session.login = ()
                     session.login_answer.put(None)
@@ -1000,7 +1123,8 @@ class Bot:
 
     def _work(self, session: Session) -> None:
         """Body of the run's thread: run the pipeline and tell the chat how it ended. Never raises."""
-        text, buttons = "", None
+        text, buttons, answers = "", None, ""
+        self.ended.pop(session.chat_id, None)
         try:
             self._say_quietly(session.chat_id, tr(session.language, "checking"))
             result = run_pipeline(
@@ -1013,13 +1137,21 @@ class Bot:
                 self.run_generated_tests(session, result.run_dir)
             self.send_details(session, result.run_dir)
             text = _summary(result, session.language, short=session.stop_after is not None)
+            if session.stop_after == "review" and session.questions:
+                text += "\n" + tr(session.language, "answers.offer")
+                buttons = [self._answer_row(session)]
+        except Answered as exc:
+            text, answers = tr(session.language, "answers.restart"), exc.answers
         except RunCancelled:
             text = tr(session.language, "run.cancelled")
         except (NotRequirements, InjectionStop):  # no details: they would only help to rephrase an attack
-            text = tr(session.language, "refusal")
+            text = tr(session.language, "answers.refused" if session.before else "refusal")
+            buttons = [self._answer_row(session.before)] if session.before else None
         except HumanEscalation as exc:
             text = self._explain_stop(session, exc)
             buttons = [[(tr(session.language, f"btn.{action}"), action)] for action in ("fix", "stop")]
+            if exc.step == "review" and session.questions:
+                buttons.insert(0, self._answer_row(session))
         except (ProviderError, ApiError, OSError, ValueError) as exc:
             text = tr(session.language, "run.failed", error=redact(str(exc)))
         except Exception as exc:  # the chat must learn that the run is over; the details stay on the owner's screen
@@ -1034,6 +1166,13 @@ class Bot:
             self._drop_progress(session)
             text = f"{text[:3400]}\n\n{session.progress()}"
         self._say_quietly(session.chat_id, text, buttons)
+        if answers:
+            self._restart(session, answers)
+
+    def _answer_row(self, session: Session) -> list[tuple[str, str]]:
+        """The button that answers the questions of a run that has ended. The run is kept until new requirements come."""
+        self.ended[session.chat_id] = session
+        return [(tr(session.language, "btn.answer"), f"answer:{session.id}")]
 
     def _explain_stop(self, session: Session, exc: HumanEscalation) -> str:
         """The message after a stop: the reason and the questions of the review, which is sent as a file too.
@@ -1051,7 +1190,7 @@ class Bot:
             self.send_text(session, "review.md", content, step_caption(AGENTS[0], content, session.language))
         except ApiError as error:
             print(f"sending review.md failed: {error}", flush=True)
-        questions = questions_from(content, session.language)
+        questions = session.questions = questions_from(content, session.language)
         return f"{text}\n\n{questions}" if questions else text
 
     # --- polling ---
