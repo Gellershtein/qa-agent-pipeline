@@ -33,6 +33,7 @@ def test_claude_cli_call_is_hermetic(monkeypatch):
     assert "--system-prompt" not in argv and not any("SYSTEM TEXT" in a or "r2t-abc" in a for a in argv)
     assert "JIRA_API_TOKEN" not in seen["env"] and "TELEGRAM_BOT_TOKEN" not in seen["env"]
     assert seen["env"]["ANTHROPIC_API_KEY"] == "key"
+    assert seen["env"]["CLAUDE_CODE_DISABLE_ATTACHMENTS"] == "1" and seen["env"]["CLAUDE_CODE_DISABLE_FILE_MENTIONS"] == "1"
     assert not Path(argv[argv.index("--system-prompt-file") + 1]).exists()  # the temporary file is removed
 
 
@@ -41,12 +42,17 @@ def test_codex_runs_non_interactively_without_approval_prompts(monkeypatch):
 
     seen = {}
 
-    def fake(cmd, text):
-        seen["cmd"] = cmd
+    def fake(cmd, text, env=None, cwd=None):
+        seen.update(cmd=cmd, env=env, cwd=cwd, inside=list(Path(cwd).iterdir()))
         return "answer"
 
     monkeypatch.setattr(codex_mod, "run_cli", fake)
+    monkeypatch.setenv("JIRA_API_TOKEN", "secret")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "secret")
+    monkeypatch.setenv("OPENAI_API_KEY", "own")
     assert codex_mod.CodexProvider().complete("sys", "hi").text == "answer"
+    assert "JIRA_API_TOKEN" not in seen["env"] and "TELEGRAM_BOT_TOKEN" not in seen["env"] and seen["env"]["OPENAI_API_KEY"] == "own"
+    assert seen["cwd"] != str(Path.cwd()) and seen["inside"] == [] and not Path(seen["cwd"]).exists()
     assert "approval_policy=\"never\"" in seen["cmd"] and seen["cmd"][-1] == "-"
 
 
@@ -106,3 +112,56 @@ def test_openai_compatible_drops_reasoning_that_leaked_into_the_answer(monkeypat
 
     _compat_answer(monkeypatch, {"message": {"content": "Let me think.\n## Verdict\n</think>\n\n## Summary\nok"}, "finish_reason": "stop"})
     assert OpenAICompatProvider("http://localhost:1/v1", "m").complete("s", "p").text == "## Summary\nok"
+
+
+def _claude_api(monkeypatch, create):
+    """Install a stand-in for the `anthropic` package whose `messages.create` is `create`."""
+    import sys
+    from types import SimpleNamespace
+
+    error = type("AnthropicError", (Exception,), {})
+    client = SimpleNamespace(messages=SimpleNamespace(create=create))
+    monkeypatch.setitem(sys.modules, "anthropic", SimpleNamespace(Anthropic=lambda: client, AnthropicError=error))
+    return error
+
+
+def test_claude_api_refuses_a_cut_off_answer_and_takes_its_limit_from_the_environment(monkeypatch):
+    from types import SimpleNamespace
+
+    from qa_agent_pipeline.providers.claude import ClaudeProvider
+
+    seen, reason = {}, ["end_turn"]
+
+    def create(**kwargs):
+        seen.update(kwargs)
+        return SimpleNamespace(stop_reason=reason[0], content=[SimpleNamespace(type="text", text="half a document")])
+
+    _claude_api(monkeypatch, create)
+    monkeypatch.setenv("R2T_CLAUDE_MAX_TOKENS", "20000")
+    assert ClaudeProvider(mode="api").complete("s", "p").text == "half a document" and seen["max_tokens"] == 20000
+    reason[0] = "max_tokens"
+    with pytest.raises(ProviderError, match="R2T_CLAUDE_MAX_TOKENS"):
+        ClaudeProvider(mode="api").complete("s", "p")
+    monkeypatch.setenv("R2T_CLAUDE_MAX_TOKENS", "many")
+    with pytest.raises(ValueError):
+        ClaudeProvider(mode="api")
+
+
+def test_a_failed_claude_api_call_is_a_provider_error(monkeypatch):
+    from qa_agent_pipeline.providers.claude import ClaudeProvider
+
+    def create(**kwargs):
+        raise error("overloaded")
+
+    error = _claude_api(monkeypatch, create)
+    with pytest.raises(ProviderError, match="overloaded"):
+        ClaudeProvider(mode="api").complete("s", "p")
+
+
+def test_the_bot_refuses_codex(monkeypatch, capsys):
+    from qa_agent_pipeline.cli import main
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "1:x")
+    monkeypatch.setenv("TELEGRAM_ALLOWED_CHATS", "1")
+    assert main(["bot", "--provider", "codex"]) == 1
+    assert "codex" in capsys.readouterr().err

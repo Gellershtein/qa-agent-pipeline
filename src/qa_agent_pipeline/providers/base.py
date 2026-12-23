@@ -36,5 +36,5 @@ class LLMProvider(ABC):
     name: str = "abstract"
 
     @abstractmethod
-    def complete(self, system: str, prompt: str, *, max_tokens: int = 4096) -> LLMResponse:
+    def complete(self, system: str, prompt: str, *, max_tokens: int | None = None) -> LLMResponse:
         """Run one prompt and return the model's text."""

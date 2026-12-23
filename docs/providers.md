@@ -33,9 +33,12 @@ qa-agent-pipeline run examples/requirements.md --provider claude
 R2T_CLAUDE_MODE=api R2T_CLAUDE_MODEL=<model id> qa-agent-pipeline run examples/requirements.md
 ```
 
+In API mode an answer may take `R2T_CLAUDE_MAX_TOKENS` tokens (default 16000); an answer that was cut off is an error, not a document.
+
 ## Codex
 
-`codex exec -` with the system prompt and the user prompt sent on stdin.
+`codex exec -` with the system prompt and the user prompt sent on stdin. It starts in an empty folder and gets no tokens of other systems.
+The Telegram bot does not run on Codex, because Codex can read files.
 
 ## OpenAI-compatible servers (Ollama, LM Studio, vLLM)
 

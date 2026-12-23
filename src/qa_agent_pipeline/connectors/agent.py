@@ -17,7 +17,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from ..providers._cli import clean_env, run_cli
+from ..providers._cli import claude_env, run_cli
 from ..providers.base import NotStarted, ProviderError
 from .errors import ApiError, ConfigError, NothingCreated, PartialFailure
 
@@ -199,7 +199,7 @@ def claude_runner(
         argv += ["--strict-mcp-config", "--mcp-config", config]
         try:
             for attempt in range(1, _CONNECT_ATTEMPTS + 1):
-                output = run_cli(argv, prompt, env=clean_env())
+                output = run_cli(argv, prompt, env=claude_env())
                 answer, repeat = read_stream(output, allowed)
                 if not repeat:
                     return AgentAnswer(answer, created_results(output), _called(output))
