@@ -170,6 +170,8 @@ class Session:
     progress_id: int | None = None  # the message that is edited as the run goes on
     buried: bool = False  # something was sent below the progress message, so the next change sends it anew
     details: threading.Thread | None = None  # takes the pictures of the single items
+    created: dict[str, int] = field(default_factory=dict)  # target -> how many items this run created there
+    run_dir: Path | None = None  # of a finished run whose results can still be published
 
     @property
     def requirements(self) -> str:
@@ -438,6 +440,7 @@ class Bot:
         self.decision_timeout: float = DECISION_TIMEOUT
         self.questions_timeout: float = QUESTIONS_TIMEOUT
         self.answers_timeout: float = ANSWERS_TIMEOUT
+        self.finished: dict[int, Session] = {}  # chat id -> its last run when its results were not published
         self.ended: dict[int, Session] = {}  # chat id -> its last run when the review ended it with questions that can still be answered
         self.languages = dict(languages) if languages is not None else self._load_languages()
         self.held: dict[int, dict] = {}  # chat id -> the message that waits until the chat has chosen its language
@@ -607,6 +610,8 @@ class Bot:
         try:
             text = path.read_text(encoding="utf-8")
             caption = step_caption(spec, text, session.language, session.requirements)
+            if session.publish and spec.id in PUBLISH_STEPS:
+                caption += "\n" + tr(session.language, f"next.{PUBLISH_STEPS[spec.id]}")
             if spec.id != "autotests":
                 self.send_text(session, spec.artifact, text, caption)
                 return
@@ -623,26 +628,29 @@ class Bot:
             print(f"sending {spec.artifact} failed: {exc}", flush=True)
             self._say_quietly(chat_id, tr(session.language, "send.failed", step=step_name(spec, session.language)))
 
-    def publish_step(self, session: Session, spec: AgentSpec, run_dir: Path) -> None:
-        """Create the items of a finished step and send one picture of the list. A failure is reported and the run goes on."""
+    def publish_step(self, session: Session, spec: AgentSpec, run_dir: Path, running: bool = True) -> None:
+        """Create the items of a finished step and send one picture of the list. A failure is reported and the run goes on.
+
+        `running` is off when the whole run has already ended."""
         target, language = PUBLISH_STEPS[spec.id], session.language
         session.marks[target] = "run"
         self.show_progress(session)
         try:
-            keys = publish_run(run_dir, (target,), apply=True, running=True)[target]
+            keys = publish_run(run_dir, (target,), apply=True, running=running)[target]
         except (ApiError, ConfigError, ProviderError, OSError, ValueError) as exc:
             session.marks[target] = "failed"
             self.show_progress(session)
-            self._say_quietly(session.chat_id, tr(language, "publish.failed", name=tr(language, f"step.{target}"), error=redact(str(exc))))
+            self._say_quietly(session.chat_id, tr(language, "publish.failed" if running else "publish.failed.after", name=tr(language, f"step.{target}"), error=redact(str(exc))))
             return
-        session.marks[target] = "done"
+        session.marks[target], session.created[target] = "done", len(keys)
         text = tr(language, f"created.{target}", n=len(keys)) + (f", {keys[0]} … {keys[-1]}" if len(keys) > 1 else f", {keys[0]}" if keys else "")
         if not keys or not signed_in():
             self._say_quietly(session.chat_id, text + ("\n" + tr(language, "picture.signin") if keys else ""))
             return
         try:
             self._bury(session.chat_id)
-            self.api.send_photo(session.chat_id, f"{target}.png", capture_list(run_dir, target).read_bytes(), text)
+            self.api.send_photo(session.chat_id, f"{target}.png", capture_list(run_dir, target).read_bytes(),
+                                text + "\n" + tr(language, "picture.proof"))
         except Exception as exc:  # the items exist: whatever the browser does, the chat must get their keys and the run goes on
             print(f"picture of {target} failed: {redact(str(exc))}", flush=True)
             self._say_quietly(session.chat_id, text + "\n" + tr(language, "picture.failed"))
@@ -1053,6 +1061,11 @@ class Bot:
         elif action in ("fix", "stop") and self._running(chat_id):  # a button of an earlier run
             note = self.tr(chat_id, "button.old")
             self._drop_buttons(chat_id, message.get("message_id"))
+        elif action == "post":
+            note = self._start_publishing(chat_id, session_id)
+            busy = note == self.tr(chat_id, "busy.other")
+            if not busy:
+                self._drop_buttons(chat_id, message.get("message_id"))
         elif action == "answer" and not token:  # the review ended the run; in a run that goes on the button has a token
             ended = self.ended.get(chat_id)
             if ended and ended.id == session_id and not self._running(chat_id):
@@ -1141,6 +1154,7 @@ class Bot:
     def _work(self, session: Session) -> None:
         """Body of the run's thread: run the pipeline and tell the chat how it ended. Never raises."""
         text, buttons, answers = "", None, ""
+        self.finished.pop(session.chat_id, None)
         self.ended.pop(session.chat_id, None)
         try:
             self._say_quietly(session.chat_id, tr(session.language, "checking"))
@@ -1157,6 +1171,11 @@ class Bot:
             if session.stop_after == "review" and session.questions:
                 text += "\n" + tr(session.language, "answers.offer")
                 buttons = [self._answer_row(session)]
+            text += "\n" + self._published(session)
+            if self._unpublished(session):
+                session.run_dir = result.run_dir
+                self.finished[session.chat_id] = session
+                buttons = [*(buttons or []), [(tr(session.language, "btn.publish.after"), f"post:{session.id}")]]
         except Answered as exc:
             text, answers = tr(session.language, "answers.restart"), exc.answers
         except RunCancelled:
@@ -1185,6 +1204,46 @@ class Bot:
         self._say_quietly(session.chat_id, text, buttons)
         if answers:
             self._restart(session, answers)
+
+    def _unpublished(self, session: Session) -> list[AgentSpec]:
+        """The finished steps of a run whose results a person can still send to Jira or Qase."""
+        return [a for a in session.steps() if self.publish and a.id in PUBLISH_STEPS and PUBLISH_STEPS[a.id] not in session.marks]
+
+    def _published(self, session: Session) -> str:
+        """What the run created in Jira and Qase, for its closing message."""
+        made = [tr(session.language, f"made.{target}", n=n) for target, n in session.created.items()]
+        return tr(session.language, "made", items=", ".join(made)) if made else tr(session.language, "made.nothing")
+
+    def _publish_after(self, session: Session) -> None:
+        """Body of the thread that publishes the results of a finished run after a button. Never raises."""
+        try:
+            for spec in self._unpublished(session):
+                self.publish_step(session, spec, session.run_dir, running=False)
+            if session.created:
+                self.start_details(session, session.run_dir)
+            self.send_details(session, session.run_dir)
+        except Exception as exc:  # the receipt in the run folder says what exists
+            print(f"publishing failed: {type(exc).__name__}: {redact(str(exc))}", flush=True)
+        finally:
+            with self.lock:
+                if self.sessions.get(session.chat_id) is session:
+                    del self.sessions[session.chat_id]
+            self._drop_progress(session)
+        self._say_quietly(session.chat_id, f"{self._published(session)}\n\n{session.progress()}")
+
+    def _start_publishing(self, chat_id: int, session_id: str) -> str:
+        """Publish the results of the last run of the chat. Returns a note for the button when that is not possible."""
+        with self.lock:
+            session = self.finished.get(chat_id)
+            if not session or session.id != session_id or not self.publish:
+                return self.tr(chat_id, "button.old")
+            if any(s.thread for s in self.sessions.values()):
+                return self.tr(chat_id, "busy.other")
+            del self.finished[chat_id]
+            session.thread = threading.Thread(target=self._publish_after, args=(session,), daemon=True)
+            self.sessions[chat_id] = session
+        session.thread.start()
+        return ""
 
     def _answer_row(self, session: Session) -> list[tuple[str, str]]:
         """The button that answers the questions of a run that has ended. The run is kept until new requirements come."""
