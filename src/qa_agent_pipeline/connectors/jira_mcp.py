@@ -8,9 +8,8 @@ from __future__ import annotations
 
 from ..injection import check_item_count
 from ..providers.base import ProviderError
-from .agent import AgentRunner, claude_runner, data_block, read_report
+from .agent import AgentRunner, agent_failure, claude_runner, data_block, read_report
 from .base import TaskTracker
-from .errors import ApiError
 from .http import env
 from .parse import TaskItem, parse_tasks
 
@@ -59,7 +58,7 @@ class JiraMcpTracker(TaskTracker):
         return cls(env("JIRA_PROJECT"), runner, dry_run)
 
     def create_tasks(self, tasks_markdown: str) -> list[str]:
-        """Return one key (or `(dry-run) title`) per task; an agent failure becomes `ApiError`.
+        """Return one key (or `(dry-run) title`) per task; an agent failure becomes an `ApiError` that knows what was created.
 
         `read_report` checks the agent's answer against the expected tasks, so a missing or malformed line fails loudly.
         """
@@ -72,5 +71,5 @@ class JiraMcpTracker(TaskTracker):
         try:
             answer = self.runner(self.last_prompt)
         except ProviderError as exc:
-            raise ApiError(f"Jira MCP agent failed: {exc}") from exc
+            raise agent_failure(exc, self.project_key, "Jira MCP agent") from exc
         return read_report(answer, self.project_key, [t.title for t in tasks], "issues")

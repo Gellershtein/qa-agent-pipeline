@@ -140,6 +140,10 @@ If a target fails half-way, the command prints the error and then
   `QASE_PROJECT`, none may repeat, and there must be one per item. If some items were created and others failed, the
   created keys are recorded and an unfinished MCP target is refused on the next `--apply` until you check the remote
   project and pass `--again`.
+- **What the agent did, not what it says.** The program reads the tool calls recorded by the runtime. Fewer successful create calls
+  than reported keys is an error, and keys that the answer lost are taken from the results of the calls.
+- **Before an MCP write** the target is recorded with `complete: false`, so even a killed process leaves a receipt. The entry is removed
+  again only when it is certain that nothing was created (the tools did not load, a setting is missing).
 - **Half-way failures.** A write that stops (an API error, or an answer of the wrong shape) is reported with the keys
   already created and written to `published.json` with `"complete": false`.
 - **Receipt.** `published.json` holds, per target, `items`, `complete`, `mode`, `at` and, after a repeat, `history`:

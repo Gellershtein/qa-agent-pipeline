@@ -152,6 +152,14 @@ def urllib_transport(method: str, url: str, headers: dict[str, str], body: bytes
         raise NetworkError(f"timeout while calling {redact(url)}") from exc
 
 
+def require_project(client: "JsonClient", path: str, what: str) -> None:
+    """Refuse to go on when the project itself cannot be read: then a 404 for an item means "no access", not "deleted"."""
+    try:
+        client.request("GET", path)
+    except NotFound:
+        raise ConfigError(f"{what} is not visible with these settings, nothing was deleted") from None
+
+
 def basic_auth(user: str, token: str) -> str:
     """The value of an HTTP Basic `Authorization` header for `user` and `token`."""
     return "Basic " + base64.b64encode(f"{user}:{token}".encode()).decode()

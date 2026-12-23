@@ -14,11 +14,13 @@ from qa_agent_pipeline.connectors.qase import QaseManagement
 class Server:
     """Fake REST service: path -> GET body; a missing path answers 404."""
 
-    def __init__(self, items):
-        self.items, self.deleted = items, []
+    def __init__(self, items, access=True):
+        self.items, self.deleted, self.access = items, [], access
 
     def __call__(self, method, url, headers, body):
         path = url.split("example.com")[1].split("?")[0]
+        if self.access and path in ("/rest/api/3/project/PROJ", "/v1/project/DEMO"):
+            return 200, b"{}"
         if path not in self.items:
             return 404, b"{}"
         if method == "DELETE":
@@ -122,3 +124,14 @@ def test_a_qase_plan_without_the_api_names_the_cases_to_delete_by_hand(tmp_path,
 def test_a_run_that_published_nothing_is_an_error(tmp_path, capsys):
     assert main(["cleanup", str(tmp_path)]) == 1
     assert "no published.json" in capsys.readouterr().err
+
+
+def test_a_project_without_access_is_not_taken_for_deleted_items(tmp_path, monkeypatch):
+    run = run_with(tmp_path, jira={"items": ["PROJ-1"]}, qase={"items": ["DEMO-1"]})
+    before = (run / "published.json").read_text()
+    use(monkeypatch, "JiraTracker", tracker(Server({}, access=False)))
+    use(monkeypatch, "QaseManagement", qase(Server({}, access=False)))
+    for target in ("jira", "qase"):
+        with pytest.raises(ConfigError, match="not visible"):
+            cleanup_run(run, (target,), apply=True)
+    assert (run / "published.json").read_text() == before

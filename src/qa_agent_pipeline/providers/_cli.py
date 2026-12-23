@@ -10,7 +10,7 @@ import re
 import shutil
 import subprocess
 
-from .base import ProviderError
+from .base import NotStarted, ProviderError
 
 # Variables that carry credentials: the model CLI does not need them, so it does not get them.
 # Matches names that look like credentials: known service prefixes or a _TOKEN/_SECRET/_PASSWORD/_KEY suffix.
@@ -34,15 +34,17 @@ def run_cli(argv: list[str], stdin_text: str, timeout: int = 600, env: dict[str,
     The prompt goes on stdin, not argv, so it does not show up in the process list.
     Raises ProviderError if the binary is missing, the call times out, the exit code is non-zero or the output is empty."""
     if shutil.which(argv[0]) is None:
-        raise ProviderError(f"binary not found on PATH: {argv[0]}")
+        raise NotStarted(f"binary not found on PATH: {argv[0]}")
     try:
         proc = subprocess.run(
             argv, input=stdin_text, capture_output=True, text=True, timeout=timeout, check=False, env=env
         )
     except subprocess.TimeoutExpired as exc:
-        raise ProviderError(f"{argv[0]} timed out after {timeout}s") from exc
+        printed = exc.stdout or ""  # bytes even in text mode
+        printed = printed.decode("utf-8", "replace") if isinstance(printed, bytes) else printed
+        raise ProviderError(f"{argv[0]} timed out after {timeout}s", printed) from exc
     if proc.returncode != 0:
-        raise ProviderError(f"{argv[0]} exited {proc.returncode}: {proc.stderr.strip()[:500]}")
+        raise ProviderError(f"{argv[0]} exited {proc.returncode}: {proc.stderr.strip()[:500]}", proc.stdout)
     if not proc.stdout.strip():
         raise ProviderError(f"{argv[0]} returned empty output")
     return proc.stdout.strip()
