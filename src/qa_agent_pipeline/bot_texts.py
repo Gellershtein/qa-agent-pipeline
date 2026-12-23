@@ -109,9 +109,11 @@ RU = {
     ),
     "part.answers": "ответы",
     "answers.section": (
-        "## Уточнения к требованиям\n\nГде уточнение расходится с текстом выше, продукт работает по уточнению.\n\n"
-        "Что было неясно:\n{questions}\n\nКак должно быть:\n{answers}"
+        "## Уточнения к требованиям\n\nГде уточнение расходится с текстом выше, продукт работает по уточнению. "
+        "Новое значение действует и во всех правилах и сообщениях выше, где стоит прежнее."
     ),
+    "answers.questions": "Что было неясно:",
+    "answers.answers": "Как должно быть:",
     "btn.fix": "✏️ Прислать исправленные требования",
     "btn.stop": "⏹ Остановить прогон",
     "btn.publish.jira": "📌 Завести задачи в Jira",
@@ -318,9 +320,11 @@ EN = {
     ),
     "part.answers": "answers",
     "answers.section": (
-        "## Clarifications of the requirements\n\nWhere a clarification differs from the text above, the product works as the clarification says.\n\n"
-        "What was unclear:\n{questions}\n\nHow it must be:\n{answers}"
+        "## Clarifications of the requirements\n\nWhere a clarification differs from the text above, the product works as the clarification says. "
+        "A new value also replaces the old one in every rule and message above."
     ),
+    "answers.questions": "What was unclear:",
+    "answers.answers": "How it must be:",
     "btn.fix": "✏️ Send corrected requirements",
     "btn.stop": "⏹ Stop the run",
     "btn.publish.jira": "📌 Create the tasks in Jira",
