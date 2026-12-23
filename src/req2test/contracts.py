@@ -19,10 +19,11 @@ from .md import sections, verdict_word
 # severity words accepted in a review finding
 SEVERITY = r"(?:blocker|major|minor)"
 # `- F-1 [major] (R-2, R-3) "quote": problem`; a remark about many requirements may name a range: `(R-1 to R-7)` or `(R-1..R-7)`;
-# a finding about text without an id says so: `(no id)`, `(Acceptance)` or `(Out of scope)`; a vague `(everything)` is refused
+# a finding about text without an id says so, `(no id)`, or names the part of the document, `(Out of scope)`; a vague `(everything)` is refused
+_PLACE = r"(?:R-\d+(?:\s*(?:\bto\b|\.\.\.?|\u2026|\u2013|-)\s*R-\d+)?|(?!r[\s-]*\d)(?!(?:everything|all|general|various|many|several|others?|more|rest|none|n/a)\b)[^\W\d_][^(),\n]{1,60})"
 _FINDING = re.compile(
     rf"^\s*[-*]\s*F-\d+\s*\[{SEVERITY}\]\s*"
-    r"\((?:R-\d+(?:\s*(?:,|\bto\b|\.\.\.?|\u2026|\u2013|-)\s*R-\d+)*|no id|acceptance(?: criteria)?|(?:out of )?scope)\)\s*\S",
+    rf"\({_PLACE}(?:\s*(?:,|;|\band\b)\s*{_PLACE})*\)\s*\S",
     re.IGNORECASE,
 )
 # an indented list item under a finding: a detail of that finding. An item with its own F-n id or severity is a finding, not a detail
@@ -40,7 +41,7 @@ _COVERAGE_NOTE = re.compile(r"(?i)^\s*[-*>]?\s*[*_]{0,2}notes?\b[*_]{0,2}\s*:")
 _ISSUE = re.compile(
     r"^\s*[-*]\s*\[(?:high|medium|low)\]\s*"
     r"(?:all\s+(?:tests|test\s+cases|cases|files)|TC-\d+(?:\s*(?:,\s*and\b|,|\u2026|\.\.\.?|\u2013|\u2014|-|\b(?:to|through|and|и|по|до)\b)\s*(?:TC-)?\d+)*)"
-    r"\s*:\s*\S",
+    r"(?:\s*\([^()\n]{1,80}\))?\s*:\s*\S",  # `all tests (TC-1 to TC-20):`, `TC-4 (login):`
     re.IGNORECASE,
 )
 # `TC-1: covered|partial|missing - reason`
