@@ -157,7 +157,7 @@ def render_missing(items: list[tuple[str, str]]) -> str:
         "",
         "## How to provide it",
         "",
-        "1. Pass a value to `req2test run-tests` with `--setting name=value`, or in the variable `R2T_SETTING_<NAME>` (better for passwords);",
+        "1. Pass a value to `qa-agent-pipeline run-tests` with `--setting name=value`, or in the variable `R2T_SETTING_<NAME>` (better for passwords);",
         "   a test gets it from `app.setting(name)`.",
         "2. Or add the missing facts to the requirements and run the pipeline again.",
         "3. Until then the tests that need a value only skip, and they are not a proof of anything.",

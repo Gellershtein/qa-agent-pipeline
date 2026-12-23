@@ -1,9 +1,9 @@
 import pytest
 
-from req2test.agents import AGENTS
-from req2test.gates import HumanEscalation
-from req2test.pipeline import run_pipeline
-from req2test.providers import FakeProvider, LLMResponse
+from qa_agent_pipeline.agents import AGENTS
+from qa_agent_pipeline.gates import HumanEscalation
+from qa_agent_pipeline.pipeline import run_pipeline
+from qa_agent_pipeline.providers import FakeProvider, LLMResponse
 
 
 def test_pipeline_writes_all_artifacts(tmp_path):
@@ -73,7 +73,7 @@ def test_the_source_of_a_run_is_in_the_folder_name_and_in_run_json(tmp_path):
 
     import pytest
 
-    from req2test.cli import main
+    from qa_agent_pipeline.cli import main
 
     source = tmp_path / "req.md"
     source.write_text("Users can log in with email and password.", encoding="utf-8")

@@ -1,6 +1,6 @@
 # Telegram bot
 
-`req2test bot [--provider NAME]` takes requirements in a chat, runs the pipeline and sends the files of every step back.
+`qa-agent-pipeline bot [--provider NAME]` takes requirements in a chat, runs the pipeline and sends the files of every step back.
 The texts of the bot are in Russian; the artifacts follow the language of the requirements.
 
 ## Setup
@@ -18,7 +18,7 @@ At the start the bot checks the token and publishes its command menu and its des
 To keep everything on your own computer, run the bot on a local model ([providers](providers.md)):
 
 ```bash
-R2T_OPENAI_MODEL=<local model name> req2test bot --provider openai-compatible
+R2T_OPENAI_MODEL=<local model name> qa-agent-pipeline bot --provider openai-compatible
 ```
 
 ## In the chat
@@ -52,7 +52,7 @@ Documents that have not started yet are kept in memory only and are gone after a
 ## Safety defaults
 
 - The bot refuses to start with an empty allow-list and silently ignores every other chat.
-- Requirements go through the same masking, gates and stops as in `req2test run`. No button skips a gate or a blocker.
+- Requirements go through the same masking, gates and stops as in `qa-agent-pipeline run`. No button skips a gate or a blocker.
 - Only requirements are accepted. An intake check refuses orders, questions, guides and other texts before any agent works, and
   requirements with a line that tries to steer the review.
 - Injection policy is `strict` for the bot: findings of medium severity and above end the run before any model call. `TELEGRAM_ON_INJECTION`
@@ -61,9 +61,9 @@ Documents that have not started yet are kept in memory only and are gone after a
 - Every text file is masked for personal data and secrets again before it is sent.
 - Generated tests are sent as `autotests.zip`. They are executed only when the owner lists the host of the tested site in `TELEGRAM_TEST_HOSTS`
   and the requirements contain its https address; the test code runs in a container without a network ([security](security.md)).
-- The bot publishes to Jira and Qase only with `TELEGRAM_PUBLISH=on` and only after a button. The checks are those of `req2test publish` (no blocker in
+- The bot publishes to Jira and Qase only with `TELEGRAM_PUBLISH=on` and only after a button. The checks are those of `qa-agent-pipeline publish` (no blocker in
   the review, unchanged files), except that the later steps of the run are still under way. If one of them fails, the created items stay;
-  `req2test cleanup` removes them.
+  `qa-agent-pipeline cleanup` removes them.
 - Publishing uses the default connectors, an agent with MCP tools ([connectors](connectors.md)), also when the bot itself runs on a local model.
 - A picture of a list cannot be masked. It shows the page as the signed-in person sees it, with names; allow only chats that may see that.
-  Pictures need the sign-in of `req2test evidence --sign-in`.
+  Pictures need the sign-in of `qa-agent-pipeline evidence --sign-in`.

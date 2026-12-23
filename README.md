@@ -35,13 +35,13 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e '.[dev]'
 
 # что настроено и чего не хватает
-req2test doctor
+qa-agent-pipeline doctor
 
 # без ключей и без модели: показывает механику
-req2test run examples/requirements.md --provider fake
+qa-agent-pipeline run examples/requirements.md --provider fake
 
 # настоящая модель
-req2test run examples/requirements.md --provider claude
+qa-agent-pipeline run examples/requirements.md --provider claude
 ```
 
 Подробная инструкция: [Getting started](docs/getting-started.md). Посмотреть результат без установки можно в
@@ -65,7 +65,7 @@ flowchart LR
 | **Проверка** | ревью созданных автотестов | `autotests-review.md` |
 | **Отчёт** | итог прогона на одну страницу | `report.md` |
 
-У каждого шага свой агент: файл роли и отдельный [навык](src/req2test/skills). Оркестратор написан обычным кодом: он задаёт порядок
+У каждого шага свой агент: файл роли и отдельный [навык](src/qa_agent_pipeline/skills). Оркестратор написан обычным кодом: он задаёт порядок
 шагов, проверяет ответы и записывает ход прогона в `run.json`.
 
 ## Почему результату можно доверять
@@ -83,20 +83,20 @@ flowchart LR
 
 | Команда | Что делает |
 |---|---|
-| `req2test doctor` | проверяет Python, модели и подключения, подсказывает следующий шаг |
-| `req2test init` | создаёт локальный `.env` из `.env.example` |
-| `req2test run <файл или confluence:страница>` | запускает весь путь; с `--publish` публикует после чистого прогона |
-| `req2test publish <папка прогона>` | публикует готовый прогон в Jira и Qase; без `--apply` только показывает |
-| `req2test evidence <папка прогона>` | сохраняет скриншоты созданных задач Jira и кейсов Qase в `evidence/`; вход в браузере один раз: `--sign-in`, дальше снимки делаются сами после публикации |
-| `req2test cleanup <папка прогона>` | удаляет из Jira и Qase то, что создал этот прогон; без `--apply` только показывает, без скриншотов не удаляет |
-| `req2test run-tests <папка прогона>` | выполняет созданные автотесты в одноразовом Docker-контейнере; с `--url` в браузере на тестируемом сайте, со снимком каждого теста |
-| `req2test eval` | оценивает агентов на кейсах с известным ответом |
-| `req2test corpus` | прогоняет 12 документов и сравнивает результат с ожидаемым |
-| `req2test export` | выгружает агентов и навыки в формат Claude Code |
-| `req2test bot` | Telegram-бот с меню и кнопками: принимает требования, присылает файлы после каждого шага |
-| `req2test providers` | показывает доступные модели |
+| `qa-agent-pipeline doctor` | проверяет Python, модели и подключения, подсказывает следующий шаг |
+| `qa-agent-pipeline init` | создаёт локальный `.env` из `.env.example` |
+| `qa-agent-pipeline run <файл или confluence:страница>` | запускает весь путь; с `--publish` публикует после чистого прогона |
+| `qa-agent-pipeline publish <папка прогона>` | публикует готовый прогон в Jira и Qase; без `--apply` только показывает |
+| `qa-agent-pipeline evidence <папка прогона>` | сохраняет скриншоты созданных задач Jira и кейсов Qase в `evidence/`; вход в браузере один раз: `--sign-in`, дальше снимки делаются сами после публикации |
+| `qa-agent-pipeline cleanup <папка прогона>` | удаляет из Jira и Qase то, что создал этот прогон; без `--apply` только показывает, без скриншотов не удаляет |
+| `qa-agent-pipeline run-tests <папка прогона>` | выполняет созданные автотесты в одноразовом Docker-контейнере; с `--url` в браузере на тестируемом сайте, со снимком каждого теста |
+| `qa-agent-pipeline eval` | оценивает агентов на кейсах с известным ответом |
+| `qa-agent-pipeline corpus` | прогоняет 12 документов и сравнивает результат с ожидаемым |
+| `qa-agent-pipeline export` | выгружает агентов и навыки в формат Claude Code |
+| `qa-agent-pipeline bot` | Telegram-бот с меню и кнопками: принимает требования, присылает файлы после каждого шага |
+| `qa-agent-pipeline providers` | показывает доступные модели |
 
-Параметры команды: `req2test <команда> --help`. Коды выхода: `0` готово, `1` ошибка, `2` нужен человек. Код 2 означает обычную
+Параметры команды: `qa-agent-pipeline <команда> --help`. Коды выхода: `0` готово, `1` ошибка, `2` нужен человек. Код 2 означает обычную
 остановку: причина в `review.md`.
 
 ## Модели
@@ -112,7 +112,7 @@ flowchart LR
 
 ```bash
 R2T_OPENAI_BASE_URL=http://localhost:11434/v1 R2T_OPENAI_MODEL=<модель> \
-  req2test run requirements.md --provider openai-compatible
+  qa-agent-pipeline run requirements.md --provider openai-compatible
 ```
 
 ## Оценка качества
@@ -122,10 +122,10 @@ R2T_OPENAI_BASE_URL=http://localhost:11434/v1 R2T_OPENAI_MODEL=<модель> \
 
 ```bash
 # офлайн: показывает механику, а не качество
-req2test eval --provider fake
+qa-agent-pipeline eval --provider fake
 
 # настоящий замер; судья не должен совпадать с проверяемой моделью
-req2test eval --provider claude --judge codex --repeats 5 --gate
+qa-agent-pipeline eval --provider claude --judge codex --repeats 5 --gate
 ```
 
 В отчёте есть доля успешных прогонов по категориям с доверительным интервалом, нестабильные кейсы и цитаты судьи по каждой ошибке.
@@ -166,7 +166,7 @@ req2test eval --provider claude --judge codex --repeats 5 --gate
 
 <details><summary><b>Можно ли запустить созданные автотесты?</b></summary>
 
-Да: `req2test run-tests <папка прогона> --url https://адрес-сайта`. Нужны Docker, Chrome и `pip install '.[browser]'`. Пароли и селекторы, которых нет
+Да: `qa-agent-pipeline run-tests <папка прогона> --url https://адрес-сайта`. Нужны Docker, Chrome и `pip install '.[browser]'`. Пароли и селекторы, которых нет
 в требованиях, перечислены в `autotests/MISSING.md`. Тесты, которым они нужны, пропускаются, пока вы их не укажете.
 </details>
 
@@ -177,7 +177,7 @@ req2test eval --provider claude --judge codex --repeats 5 --gate
 
 <details><summary><b>Справится ли небольшая локальная модель?</b></summary>
 
-Она может не пройти проверки. Сначала измерьте: `req2test eval --provider openai-compatible`.
+Она может не пройти проверки. Сначала измерьте: `qa-agent-pipeline eval --provider openai-compatible`.
 </details>
 
 ## Состояние проекта

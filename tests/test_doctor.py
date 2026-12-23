@@ -1,7 +1,7 @@
 import pytest
 
-from req2test.cli import main
-from req2test.doctor import FAIL, OK, WARN, init_env, render, run_checks, usable_provider
+from qa_agent_pipeline.cli import main
+from qa_agent_pipeline.doctor import FAIL, OK, WARN, init_env, render, run_checks, usable_provider
 
 ENV = ["R2T_CLAUDE_MODE", "R2T_OPENAI_MODEL", "JIRA_PROJECT", "JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_API_TOKEN", "QASE_PROJECT",
        "QASE_API_TOKEN", "CONFLUENCE_URL", "CONFLUENCE_API_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_ALLOWED_CHATS", "ANTHROPIC_API_KEY"]

@@ -59,7 +59,7 @@ def mcp_config_file(server: str, url: str) -> str:
     """Write a minimal MCP config that knows only `server` and return its path (the caller deletes the file).
 
     Why: a user-wide config could expose other servers (mail, files, chat) to a prompt-injected agent."""
-    handle, path = tempfile.mkstemp(prefix="req2test-mcp-", suffix=".json")
+    handle, path = tempfile.mkstemp(prefix="qa-agent-pipeline-mcp-", suffix=".json")
     with os.fdopen(handle, "w", encoding="utf-8") as fh:
         json.dump({"mcpServers": {server: {"type": "http", "url": url}}}, fh)
     return path

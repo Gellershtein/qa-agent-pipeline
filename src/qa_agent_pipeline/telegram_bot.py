@@ -516,7 +516,7 @@ class Bot:
         try:
             capture(run_dir)
             session.marks["details"] = "done"
-        except Exception as exc:  # the pictures can be taken again with `req2test evidence`
+        except Exception as exc:  # the pictures can be taken again with `qa-agent-pipeline evidence`
             print(f"screenshots failed: {type(exc).__name__}: {redact(str(exc))}", flush=True)
             session.marks["details"] = "failed"
 

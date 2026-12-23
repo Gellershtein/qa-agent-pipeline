@@ -4,11 +4,11 @@ import threading
 
 import pytest
 
-import req2test.telegram_bot as bot_mod
-from req2test.connectors import ApiError, ConfigError
-from req2test.providers import FakeProvider
-from req2test.publish import PublishBlocked, check_publishable
-from req2test.telegram_bot import Bot, TelegramApi
+import qa_agent_pipeline.telegram_bot as bot_mod
+from qa_agent_pipeline.connectors import ApiError, ConfigError
+from qa_agent_pipeline.providers import FakeProvider
+from qa_agent_pipeline.publish import PublishBlocked, check_publishable
+from qa_agent_pipeline.telegram_bot import Bot, TelegramApi
 from test_telegram import FakeTelegram, press, send_and_run, wait_until
 
 TEXT = {"text": "Users can log in with email and password and reset it."}

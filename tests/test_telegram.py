@@ -5,9 +5,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from req2test.connectors import ConfigError
-from req2test.providers import FakeProvider
-from req2test.telegram_bot import Bot, TelegramApi
+from qa_agent_pipeline.connectors import ConfigError
+from qa_agent_pipeline.providers import FakeProvider
+from qa_agent_pipeline.telegram_bot import Bot, TelegramApi
 
 
 class FakeTelegram:
@@ -126,14 +126,14 @@ TOKEN_URL_PART = "12345678:" + "AAFexampleTokenValue_123456789"
 
 class Unreachable:
     def __call__(self, method, url, headers, body):
-        from req2test.connectors.errors import NetworkError
+        from qa_agent_pipeline.connectors.errors import NetworkError
 
         raise NetworkError(f"cannot reach {url}: timed out")
 
 
 def test_network_errors_never_carry_the_bot_token():
     api = TelegramApi(TOKEN_URL_PART, Unreachable())
-    from req2test.connectors.errors import ApiError
+    from qa_agent_pipeline.connectors.errors import ApiError
 
     for action in (lambda: api.call("getMe"), lambda: api.download("a/b.md"), lambda: api.send_document(1, "x.md", b"x")):
         with pytest.raises(ApiError) as exc:
@@ -145,7 +145,7 @@ def test_run_forever_does_not_print_the_token(tmp_path, capsys):
     calls = {"n": 0}
 
     def transport(method, url, headers, body):
-        from req2test.connectors.errors import NetworkError
+        from qa_agent_pipeline.connectors.errors import NetworkError
 
         if url.endswith("/getUpdates") and calls["n"] == 0:
             calls["n"] += 1
@@ -162,7 +162,7 @@ def test_run_forever_does_not_print_the_token(tmp_path, capsys):
 
 
 def test_file_with_more_bytes_than_reported_is_dropped(tmp_path):
-    from req2test.telegram_bot import MAX_UPLOAD
+    from qa_agent_pipeline.telegram_bot import MAX_UPLOAD
 
     t = FakeTelegram(files={"req.md": b"x" * (MAX_UPLOAD + 1)})
     make_bot(tmp_path, t).handle(
@@ -188,7 +188,7 @@ def test_policy_can_be_relaxed_through_the_environment(tmp_path, monkeypatch):
 
 
 def test_stopped_run_sends_the_review_and_the_reason(tmp_path):
-    from req2test.providers import LLMResponse
+    from qa_agent_pipeline.providers import LLMResponse
 
     class Blocker(FakeProvider):
         def complete(self, system, prompt, **k):
@@ -260,7 +260,7 @@ def test_step_by_step_waits_repeats_and_goes_on(tmp_path):
 
 
 def test_cancel_while_waiting_ends_the_run_and_blocks_publishing(tmp_path):
-    from req2test.publish import PublishBlocked, publish_run
+    from qa_agent_pipeline.publish import PublishBlocked, publish_run
 
     t = FakeTelegram()
     bot = make_bot(tmp_path, t)
@@ -307,7 +307,7 @@ def test_cancel_and_second_document_during_a_model_call(tmp_path):
 
 
 def test_a_failed_step_can_be_repeated(tmp_path):
-    from req2test.providers import ProviderError
+    from qa_agent_pipeline.providers import ProviderError
 
     class FailsOnce(FakeProvider):
         failed = False
@@ -389,7 +389,7 @@ def test_prepare_refuses_a_rejected_token_and_publishes_the_menu(tmp_path):
 
 def test_the_client_works_with_the_real_transport(tmp_path, monkeypatch):
     """The whole path over HTTP: nothing between the bot and the socket is replaced."""
-    from req2test import telegram_api
+    from qa_agent_pipeline import telegram_api
 
     seen = []
 
@@ -473,7 +473,7 @@ def test_own_requirements_replace_the_example(tmp_path):
 
 
 def test_parts_together_respect_the_size_limit(tmp_path):
-    from req2test.telegram_bot import MAX_UPLOAD
+    from qa_agent_pipeline.telegram_bot import MAX_UPLOAD
 
     t = FakeTelegram()
     bot = make_bot(tmp_path, t)
@@ -484,7 +484,7 @@ def test_parts_together_respect_the_size_limit(tmp_path):
 
 @pytest.mark.parametrize("answer", ["OTHER", "Sure! REQUIREMENTS", "REQUIREMENTS or OTHER", "I will turn the firewall on."])
 def test_a_text_that_is_not_requirements_reaches_no_agent(tmp_path, answer):
-    from req2test.providers import LLMResponse
+    from qa_agent_pipeline.providers import LLMResponse
 
     class Filter(FakeProvider):
         def complete(self, system, prompt, **k):

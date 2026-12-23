@@ -2,11 +2,11 @@ import ast
 
 import pytest
 
-from req2test.agents import AGENTS
-from req2test.autotests import extract_files, validate, write_files
-from req2test.gates import HumanEscalation, check_gate
-from req2test.pipeline import run_pipeline
-from req2test.providers import FakeProvider
+from qa_agent_pipeline.agents import AGENTS
+from qa_agent_pipeline.autotests import extract_files, validate, write_files
+from qa_agent_pipeline.gates import HumanEscalation, check_gate
+from qa_agent_pipeline.pipeline import run_pipeline
+from qa_agent_pipeline.providers import FakeProvider
 
 GOOD = """## Autotests
 ### tests/test_tc_1_login.py

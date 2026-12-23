@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from req2test.connectors import (
+from qa_agent_pipeline.connectors import (
     ApiError,
     AuthError,
     Conflict,
@@ -18,8 +18,8 @@ from req2test.connectors import (
     RateLimited,
     ValidationFailed,
 )
-from req2test.connectors.confluence import page_id_from, storage_to_text
-from req2test.connectors.http import JsonClient, redact
+from qa_agent_pipeline.connectors.confluence import page_id_from, storage_to_text
+from qa_agent_pipeline.connectors.http import JsonClient, redact
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -202,7 +202,7 @@ def test_jira_second_run_creates_no_duplicates():
     )
     assert jira(t).create_tasks(TASKS) == ["(exists) PROJ-1", "(exists) PROJ-2", "(exists) PROJ-3"]
     assert all(c[0] == "GET" for c in t.calls)
-    assert "labels+%3D+%22req2test%22" in t.calls[0][1] and "R-2" in t.calls[0][1]
+    assert "labels+%3D+%22qa-agent-pipeline%22" in t.calls[0][1] and "R-2" in t.calls[0][1]
 
 
 def test_jira_resume_after_partial_failure_only_creates_the_rest():
@@ -217,18 +217,18 @@ def test_jira_resume_after_partial_failure_only_creates_the_rest():
 def test_jira_payload_normalisation(monkeypatch):
     monkeypatch.setenv("JIRA_ISSUE_TYPE", "Story")
     tracker = JiraTracker("https://x.atlassian.net", "e", "t", "PROJ")
-    from req2test.connectors.parse import TaskItem
+    from qa_agent_pipeline.connectors.parse import TaskItem
 
     p = tracker.payload_for(TaskItem("Long\ntitle " + "x" * 400, "d" * 40000, ("R-1", "R-1")))["fields"]
     assert p["issuetype"] == {"name": "Story"} and "\n" not in p["summary"] and len(p["summary"]) == 250
-    assert p["labels"] == ["req2test", "R-1"]
+    assert p["labels"] == ["qa-agent-pipeline", "R-1"]
     text = p["description"]["content"][0]["content"][0]["text"]
     assert len(text) <= 32000
     assert JiraTracker("https://x.atlassian.net", "e", "t", "PROJ", issue_type="Bug").issue_type == "Bug"
 
 
 def test_jira_label_has_no_spaces():
-    from req2test.connectors.jira import label
+    from qa_agent_pipeline.connectors.jira import label
 
     assert label("my label  x") == "my_label_x"
 
@@ -281,9 +281,9 @@ def test_qase_suite_is_created_once_and_attached():
         listing(), (200, {"result": {"id": 3}}), listing(), (200, {"result": {"id": 7}}),
         listing(), (200, {"result": {"id": 8}}),
     )
-    assert qase(t, suite_title="req2test run-1").publish(CASES) == ["DEMO-7", "DEMO-8"]
+    assert qase(t, suite_title="qa-agent-pipeline run-1").publish(CASES) == ["DEMO-7", "DEMO-8"]
     posts = [c for c in t.calls if c[0] == "POST"]
-    assert posts[0][1].endswith("/v1/suite/DEMO") and posts[0][2] == {"title": "req2test run-1"}
+    assert posts[0][1].endswith("/v1/suite/DEMO") and posts[0][2] == {"title": "qa-agent-pipeline run-1"}
     assert posts[1][2]["suite_id"] == 3 and posts[2][2]["suite_id"] == 3
 
 

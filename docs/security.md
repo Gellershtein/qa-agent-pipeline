@@ -24,7 +24,7 @@
   The Claude CLI provider gets the same environment filter, and its system prompt (with the canary) goes in through a private
   temporary file, not through the command line that `ps` shows.
 - **The pipeline never executes generated code.** Autotests are only parsed and written to `runs/<ts>/autotests/`. The separate, opt-in
-  `req2test run-tests` runs them in a throwaway container: no network, read-only root, all capabilities dropped, unprivileged user, 256 MB, 1 CPU,
+  `qa-agent-pipeline run-tests` runs them in a throwaway container: no network, read-only root, all capabilities dropped, unprivileged user, 256 MB, 1 CPU,
   128 processes, a time limit, and a read-only copy of the files that passed the static filter again. Setting values are redacted from the stored output. The static filter
   (`autotests.py`) allows a short list of imports, refuses `open`, `exec`, `eval`, `compile`, `__import__`, `getattr`, `setattr`,
   `delattr`, `vars`, `type`, `dir`, `breakpoint`, `importlib`, `pytest.importorskip` and every dunder attribute except `__name__` and
@@ -43,7 +43,7 @@
   with its quote for a person to see.
 - **Safe case ids.** Eval case ids may only contain letters, digits, `_` and `-`; they name directories under `--keep`.
 - **No token in errors.** Network errors from the Telegram client are re-raised with the bot token and URL redacted.
-- **Bot allow-list.** `req2test bot` refuses to start without `TELEGRAM_ALLOWED_CHATS` and ignores every other chat.
+- **Bot allow-list.** `qa-agent-pipeline bot` refuses to start without `TELEGRAM_ALLOWED_CHATS` and ignores every other chat.
 - **Bot hardening.** The bot uses the `strict` injection policy unless `TELEGRAM_ON_INJECTION` says otherwise; `R2T_ON_INJECTION` cannot weaken it. Input is capped at 200 KB both
   by the size Telegram reports and by the bytes actually downloaded. Every file sent back is masked again, and after a stop the chat gets the reason
   and `review.md` (when it exists and was not withheld for a prompt leak).
@@ -64,17 +64,17 @@ Everything that is not listed is refused by the program or the runtime, not by a
 
 | Agent | May | May not | Enforced in |
 |---|---|---|---|
-| The six agents of `req2test run` and the eval judge, on Claude | answer with text | use any tool: files, commands, network | `providers/claude.py` (`--safe-mode --tools ""`) |
+| The six agents of `qa-agent-pipeline run` and the eval judge, on Claude | answer with text | use any tool: files, commands, network | `providers/claude.py` (`--safe-mode --tools ""`) |
 | The same agents on Codex | answer with text; read files (Codex has no mode without file access) | write files, ask for more rights | `providers/codex.py` (`--sandbox read-only`, `approval_policy="never"`) |
-| The orchestrator of `req2test run` | run the steps in a fixed order | be talked into another order: it is code, not a model | `pipeline.py` |
+| The orchestrator of `qa-agent-pipeline run` | run the steps in a fixed order | be talked into another order: it is code, not a model | `pipeline.py` |
 | The publishing agent | create Jira issues, Qase cases and suites | edit, delete, read files, run commands | `connectors/agent.py` (allow-list of tools) |
 | Exported subagents in Claude Code | read files of the project folder | read `.env` and keys, write, run commands, use the network | `tools: Read` and `.claude/settings.json` |
 | Exported orchestrator in Claude Code | the same, call the subagents, write to `artifacts/` | write anywhere else, change its own permissions, publish | `.claude/settings.json` |
-| `req2test evidence` and the pictures of the bot | open the pages and the list of the items in the receipt of one run and take a picture; select the Qase suite of the run, close a product hint | click anything else, type, send a form, open another address, see a password | `evidence.py`, a browser profile the person signed in to |
+| `qa-agent-pipeline evidence` and the pictures of the bot | open the pages and the list of the items in the receipt of one run and take a picture; select the Qase suite of the run, close a product hint | click anything else, type, send a form, open another address, see a password | `evidence.py`, a browser profile the person signed in to |
 | Generated tests in `run-tests --url` | ask for the listed browser actions on the tested site | use the network, open another site, run a script in the page, read files | the container of `testrun.py`, `browser.py` |
-| `req2test cleanup --apply` | delete the items listed in the receipt of one run | delete anything without the `req2test` mark | `cleanup.py`, no model involved |
+| `qa-agent-pipeline cleanup --apply` | delete the items listed in the receipt of one run | delete anything without the `qa-agent-pipeline` mark | `cleanup.py`, no model involved |
 
-Each model agent also has a `## Permissions` part in its role file (`src/req2test/agent_defs/<id>.md`): what it may do, what it must not, and
+Each model agent also has a `## Permissions` part in its role file (`src/qa_agent_pipeline/agent_defs/<id>.md`): what it may do, what it must not, and
 when it hands over to a person. These sentences are part of its prompt, so a model can break them; the gate therefore refuses an answer that
 holds another role's section (`ROLE_SECTIONS` in `gates.py`: a verdict, tasks, test cases or autotests from the wrong agent).
 

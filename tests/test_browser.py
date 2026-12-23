@@ -4,9 +4,9 @@ import json
 
 import pytest
 
-from req2test.autotests import validate
-from req2test.browser import MAX_LINE, Session, answer, check_url, selector, serve
-from req2test.connectors.errors import ConfigError
+from qa_agent_pipeline.autotests import validate
+from qa_agent_pipeline.browser import MAX_LINE, Session, answer, check_url, selector, serve
+from qa_agent_pipeline.connectors.errors import ConfigError
 
 
 class Page:

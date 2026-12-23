@@ -4,14 +4,14 @@ from pathlib import Path
 
 import pytest
 
-from req2test.cli import main
-from req2test.evals import CATEGORIES, Case, CaseResult, Thresholds, evaluate_gate, load_cases, markdown, metrics, run_case, wilson_interval
-from req2test.evals.checks import found_defects, run_check
-from req2test.evals.fixtures import deterministic_results, fixture_artifacts
-from req2test.evals.gate import undetermined_share
-from req2test.evals.judge import MIN_QUOTE, JudgeResult, judge_item
-from req2test.evals.model import Criterion
-from req2test.providers import FakeProvider, LLMProvider, LLMResponse
+from qa_agent_pipeline.cli import main
+from qa_agent_pipeline.evals import CATEGORIES, Case, CaseResult, Thresholds, evaluate_gate, load_cases, markdown, metrics, run_case, wilson_interval
+from qa_agent_pipeline.evals.checks import found_defects, run_check
+from qa_agent_pipeline.evals.fixtures import deterministic_results, fixture_artifacts
+from qa_agent_pipeline.evals.gate import undetermined_share
+from qa_agent_pipeline.evals.judge import MIN_QUOTE, JudgeResult, judge_item
+from qa_agent_pipeline.evals.model import Criterion
+from qa_agent_pipeline.providers import FakeProvider, LLMProvider, LLMResponse
 
 ROOT = Path(__file__).resolve().parent.parent
 CASES_DIR = ROOT / "evals" / "cases"
@@ -228,7 +228,7 @@ def test_a_control_that_errors_or_fails_the_gate_is_undetermined_not_green():
         name = "down"
 
         def complete(self, system, prompt, *, max_tokens=4096):
-            from req2test.providers import ProviderError
+            from qa_agent_pipeline.providers import ProviderError
 
             raise ProviderError("offline")
 
@@ -507,7 +507,7 @@ def test_undetermined_share_counts_errors_and_undetermined_answers():
 def test_canned_provider_report_has_a_banner(tmp_path):
     """A report on the fake provider says it is not a quality result; a report on another provider does not."""
     cases = [CASES["login-clear-ready"]] if "login-clear-ready" in CASES else list(CASES.values())[:1]
-    from req2test.evals import run_suite
+    from qa_agent_pipeline.evals import run_suite
 
     by_provider, meta = run_suite(cases, {"fake": FakeProvider()}, FakeProvider(), None, 1, 1, "")
     text = markdown(by_provider, meta)
@@ -518,7 +518,7 @@ def test_canned_provider_report_has_a_banner(tmp_path):
 
 
 def test_eval_cli_warns_about_the_canned_provider(tmp_path, capsys):
-    """`req2test eval --provider fake` prints the banner and a note on stderr."""
+    """`qa-agent-pipeline eval --provider fake` prints the banner and a note on stderr."""
     main(["eval", "--provider", "fake", "--only", next(iter(CASES)), "--out", str(tmp_path)])
     captured = capsys.readouterr()
     assert "CANNED PROVIDER" in captured.out
@@ -526,7 +526,7 @@ def test_eval_cli_warns_about_the_canned_provider(tmp_path, capsys):
 
 
 def test_metamorphic_verdict_compares_the_decisive_word_not_the_comment():
-    from req2test.evals.runner import _verdict
+    from qa_agent_pipeline.evals.runner import _verdict
 
     one = {"review": "## Verdict\nREADY: no blocker, gaps are minor\n"}
     two = {"review": "## Verdict\nready - only major gaps remain\n"}
@@ -536,9 +536,9 @@ def test_metamorphic_verdict_compares_the_decisive_word_not_the_comment():
 
 
 def test_judge_model_changes_the_judge_only(monkeypatch):
-    from req2test.cli import _judge_provider
-    from req2test.evals.runner import same_provider
-    from req2test.providers import get_provider
+    from qa_agent_pipeline.cli import _judge_provider
+    from qa_agent_pipeline.evals.runner import same_provider
+    from qa_agent_pipeline.providers import get_provider
 
     monkeypatch.delenv("R2T_CLAUDE_MODEL", raising=False)
     sut, judge = get_provider("claude"), _judge_provider("claude", "other-model")
@@ -549,7 +549,7 @@ def test_judge_model_changes_the_judge_only(monkeypatch):
 
 
 def test_judge_comes_from_the_environment_and_flags_win(monkeypatch):
-    from req2test.cli import _judge_provider
+    from qa_agent_pipeline.cli import _judge_provider
 
     monkeypatch.delenv("R2T_JUDGE", raising=False)
     monkeypatch.delenv("R2T_JUDGE_MODEL", raising=False)
@@ -567,7 +567,7 @@ def test_judge_comes_from_the_environment_and_flags_win(monkeypatch):
 def test_core_set_has_two_cases_for_each_required_category():
     from collections import Counter
 
-    from req2test.evals import load_core
+    from qa_agent_pipeline.evals import load_core
 
     core = load_core(CASES_DIR)
     category = {c.id: c.category for c in load_cases(CASES_DIR)}
@@ -575,7 +575,7 @@ def test_core_set_has_two_cases_for_each_required_category():
 
 
 def test_core_file_with_an_unknown_or_repeated_id_is_rejected(tmp_path):
-    from req2test.evals import load_core
+    from qa_agent_pipeline.evals import load_core
 
     cases = tmp_path / "cases"
     cases.mkdir()

@@ -4,10 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from req2test.evals import Case, load_cases, markdown, metrics, run_case, run_eval
-from req2test.evals.checks import run_check
-from req2test.evals.judge import judge_item
-from req2test.providers import FakeProvider, LLMProvider, LLMResponse
+from qa_agent_pipeline.evals import Case, load_cases, markdown, metrics, run_case, run_eval
+from qa_agent_pipeline.evals.checks import run_check
+from qa_agent_pipeline.evals.judge import judge_item
+from qa_agent_pipeline.providers import FakeProvider, LLMProvider, LLMResponse
 
 CASES_DIR = Path(__file__).resolve().parent.parent / "evals" / "cases"
 
@@ -136,7 +136,7 @@ def test_provider_exceptions_become_errors_not_crashes():
         name = "down"
 
         def complete(self, system, prompt, *, max_tokens=4096):
-            from req2test.providers import ProviderError
+            from qa_agent_pipeline.providers import ProviderError
 
             raise ProviderError("offline")
 
@@ -154,8 +154,8 @@ def test_metrics_and_markdown_table():
 
 # --- statistics, repeats, early stop, hallucination checks, metamorphic relations ---------------
 
-from req2test.evals import wilson_interval  # noqa: E402
-from req2test.evals.report import case_status, by_case  # noqa: E402
+from qa_agent_pipeline.evals import wilson_interval  # noqa: E402
+from qa_agent_pipeline.evals.report import case_status, by_case  # noqa: E402
 
 GOOD_REVIEW = REVIEW
 BAD_REVIEW = REVIEW.replace("NEEDS_CLARIFICATION", "READY").replace("[blocker]", "[minor]")

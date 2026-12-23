@@ -3,15 +3,15 @@ import urllib.request
 
 import pytest
 
-import req2test.publish as publish_mod
-from req2test.connectors import ApiError, ConfigError, JiraMcpTracker, JiraTracker, QaseManagement, QaseMcpManagement
-from req2test.connectors.errors import PartialFailure
-from req2test.connectors.http import _RefuseRedirects, require_https
-from req2test.connectors.parse import parse_test_cases
-from req2test.pipeline import run_pipeline
-from req2test.providers import FakeProvider
-from req2test.providers.openai_compat import OpenAICompatProvider
-from req2test.publish import PublishBlocked, publish_run
+import qa_agent_pipeline.publish as publish_mod
+from qa_agent_pipeline.connectors import ApiError, ConfigError, JiraMcpTracker, JiraTracker, QaseManagement, QaseMcpManagement
+from qa_agent_pipeline.connectors.errors import PartialFailure
+from qa_agent_pipeline.connectors.http import _RefuseRedirects, require_https
+from qa_agent_pipeline.connectors.parse import parse_test_cases
+from qa_agent_pipeline.pipeline import run_pipeline
+from qa_agent_pipeline.providers import FakeProvider
+from qa_agent_pipeline.providers.openai_compat import OpenAICompatProvider
+from qa_agent_pipeline.publish import PublishBlocked, publish_run
 
 TASKS = "## Tasks\n1. Clarify lockout - ask (R-1)\n2. Specify error text - write (R-2)\n3. Add retry - code (R-3)\n"
 CASES = (
@@ -59,7 +59,7 @@ def test_a_case_with_the_same_title_but_other_steps_is_not_the_same_case():
 
 def test_with_a_suite_the_lookup_is_limited_to_that_suite():
     t = Script(listing(), (200, {"result": {"id": 3}}), listing(), (200, {"result": {"id": 9}}))
-    qase(t, suite_title="req2test run-2").publish(CASES)
+    qase(t, suite_title="qa-agent-pipeline run-2").publish(CASES)
     case_lookup = t.calls[2][1]
     assert "/v1/case/DEMO" in case_lookup and "suite_id=3" in case_lookup
 

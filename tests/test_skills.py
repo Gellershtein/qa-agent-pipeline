@@ -4,11 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from req2test.agents import AGENTS
-from req2test.defs import SKILL_SECTIONS, load_agent, load_skill, parse_definition, skill_sections
+from qa_agent_pipeline.agents import AGENTS
+from qa_agent_pipeline.defs import SKILL_SECTIONS, load_agent, load_skill, parse_definition, skill_sections
 
 ROOT = Path(__file__).resolve().parent.parent
-SKILL_DIRS = sorted(p.name for p in (ROOT / "src/req2test/skills").iterdir() if p.is_dir())
+SKILL_DIRS = sorted(p.name for p in (ROOT / "src/qa_agent_pipeline/skills").iterdir() if p.is_dir())
 
 
 def test_every_agent_has_a_definition_and_an_existing_skill():
@@ -65,7 +65,7 @@ def test_the_system_prompt_is_the_agent_role_plus_its_skill():
 def test_definitions_are_packaged_with_the_library():
     text = (ROOT / "pyproject.toml").read_text()
     assert "skills/*/SKILL.md" in text and "agent_defs/*.md" in text
-    assert resources.files("req2test").joinpath("skills/requirement-review/SKILL.md").is_file()
+    assert resources.files("qa_agent_pipeline").joinpath("skills/requirement-review/SKILL.md").is_file()
 
 
 def test_a_definition_without_frontmatter_is_rejected():
@@ -76,7 +76,7 @@ def test_a_definition_without_frontmatter_is_rejected():
 
 
 def test_the_test_automation_skill_names_exactly_what_the_validator_enforces():
-    from req2test import autotests
+    from qa_agent_pipeline import autotests
 
     limits = skill_sections(load_skill("test-automation"))["Limits"]
     imports_line = next(ln for ln in limits.splitlines() if ln.startswith("- Import only:"))

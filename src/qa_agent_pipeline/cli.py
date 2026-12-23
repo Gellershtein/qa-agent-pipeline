@@ -1,4 +1,4 @@
-"""Command line entry point (`req2test ...`): parses arguments and calls the pipeline, publish, eval, corpus, doctor, export and bot code.
+"""Command line entry point (`qa-agent-pipeline ...`): parses arguments and calls the pipeline, publish, eval, corpus, doctor, export and bot code.
 
 It holds no flow logic of its own. Exit codes: 0 ok, 1 error or usage mistake, 2 the run stopped for a human decision.
 """
@@ -55,7 +55,7 @@ def _judge_provider(name: str | None, model: str | None) -> LLMProvider | None:
 
 def main(argv: list[str] | None = None) -> int:
     """Parse `argv`, run the chosen sub-command and return the process exit code (see the note at the top)."""
-    p = _Parser(prog="req2test", description="Requirements to a reviewed test plan with quality gates: review, tasks, test model, autotests, report.")
+    p = _Parser(prog="qa-agent-pipeline", description="Requirements to a reviewed test plan with quality gates: review, tasks, test model, autotests, report.")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     run = sub.add_parser("run", help="run the pipeline on a requirements file")
@@ -162,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
         except (FileExistsError, FileNotFoundError, OSError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
-        print(f"Created {path} (readable by you only). Fill in what you need, then run: req2test doctor")
+        print(f"Created {path} (readable by you only). Fill in what you need, then run: qa-agent-pipeline doctor")
         return 0
 
     if args.cmd == "export":
@@ -362,7 +362,7 @@ def _capture_published(run_dir: str | Path, targets: tuple[str, ...], applied: b
     if not applied or not targets:
         return
     if not signed_in():
-        print("No screenshots yet: sign in once with `req2test evidence --sign-in`, later publishes take them automatically.")
+        print("No screenshots yet: sign in once with `qa-agent-pipeline evidence --sign-in`, later publishes take them automatically.")
         return
     try:
         taken = capture(run_dir, targets)

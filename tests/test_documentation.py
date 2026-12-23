@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-SRC = Path(__file__).resolve().parents[1] / "src" / "req2test"
+SRC = Path(__file__).resolve().parents[1] / "src" / "qa_agent_pipeline"
 FILES = sorted(p for p in SRC.rglob("*.py"))
 
 

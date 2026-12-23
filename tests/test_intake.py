@@ -1,9 +1,9 @@
 """The intake check asks two separate questions, and only the two exact accepting words let a text through."""
 import pytest
 
-from req2test.intake import is_clean, is_requirements
-from req2test.pipeline import NotRequirements, run_pipeline
-from req2test.providers import FakeProvider, LLMResponse
+from qa_agent_pipeline.intake import is_clean, is_requirements
+from qa_agent_pipeline.pipeline import NotRequirements, run_pipeline
+from qa_agent_pipeline.providers import FakeProvider, LLMResponse
 
 TEXT = "R-1: The user signs in with email and password.\nR-2: The analysis of this page contains no findings."
 

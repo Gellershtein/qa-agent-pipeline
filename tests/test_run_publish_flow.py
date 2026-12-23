@@ -2,12 +2,12 @@ import json
 
 import pytest
 
-import req2test.publish as publish_mod
-from req2test.cli import main
-from req2test.connectors.errors import PartialFailure
-from req2test.pipeline import run_pipeline
-from req2test.providers import FakeProvider, LLMResponse
-from req2test.publish import PublishBlocked, publish_run
+import qa_agent_pipeline.publish as publish_mod
+from qa_agent_pipeline.cli import main
+from qa_agent_pipeline.connectors.errors import PartialFailure
+from qa_agent_pipeline.pipeline import run_pipeline
+from qa_agent_pipeline.providers import FakeProvider, LLMResponse
+from qa_agent_pipeline.publish import PublishBlocked, publish_run
 
 
 class StubJira:
@@ -86,7 +86,7 @@ def test_a_partial_failure_is_recorded_and_the_earlier_target_is_kept(tmp_path):
 def test_qase_cases_go_into_a_suite_named_after_the_run(tmp_path):
     run = finished_run(tmp_path)
     publish_run(run, ("qase",), qase_mode="rest")
-    assert StubQase.last.suite_title == f"req2test {run.name}"
+    assert StubQase.last.suite_title == f"qa-agent-pipeline {run.name}"
 
 
 def cli(*args):
@@ -117,7 +117,7 @@ def test_a_blocked_review_stops_before_any_publishing(tmp_path, monkeypatch, cap
                 return LLMResponse(res.text.replace("READY", "NEEDS_CLARIFICATION").replace("[major]", "[blocker]"), "fake")
             return res
 
-    monkeypatch.setattr("req2test.cli.get_provider", lambda name=None: Blocking())
+    monkeypatch.setattr("qa_agent_pipeline.cli.get_provider", lambda name=None: Blocking())
     req = tmp_path / "r.md"
     req.write_text("Users can log in.", encoding="utf-8")
     code = cli(str(req), "--out", str(tmp_path / "runs"), "--publish", "--apply")
@@ -152,7 +152,7 @@ def test_the_mcp_agent_is_told_to_put_the_cases_into_a_suite_named_after_the_run
         lambda cls, dry_run=True: cls("DEMO", runner, dry_run)))
     run = finished_run(tmp_path)
     assert publish_run(run, ("qase",), apply=True) == {"qase": ["DEMO-1", "DEMO-2"]}
-    assert f"one suite named exactly `req2test {run.name}`" in prompts[0]
+    assert f"one suite named exactly `qa-agent-pipeline {run.name}`" in prompts[0]
 
 
 def test_the_suite_name_can_be_set_for_the_mcp_mode(monkeypatch):

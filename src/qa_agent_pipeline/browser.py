@@ -1,4 +1,4 @@
-"""The browser behind `req2test run-tests --url`: carries out the actions that generated tests ask for.
+"""The browser behind `qa-agent-pipeline run-tests --url`: carries out the actions that generated tests ask for.
 
 Role: the trusted half of a test run. The generated code stays in a container without a network and can only send the names
 of `ACTIONS` with plain values, one JSON line each; this module does them in a browser on the host and answers. The browser

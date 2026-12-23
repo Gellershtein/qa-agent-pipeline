@@ -1,13 +1,13 @@
 """Every test case has a priority, a level, a type and a design technique, and they reach the report and Qase."""
 import pytest
 
-from req2test.agents import AGENTS
-from req2test.connectors.parse import CLASSIFICATION, parse_test_cases
-from req2test.connectors.qase import QaseManagement
-from req2test.connectors.qase_mcp import build_prompt
-from req2test.counts import count_rows
-from req2test.gates import check_gate
-from req2test.providers import FakeProvider
+from qa_agent_pipeline.agents import AGENTS
+from qa_agent_pipeline.connectors.parse import CLASSIFICATION, parse_test_cases
+from qa_agent_pipeline.connectors.qase import QaseManagement
+from qa_agent_pipeline.connectors.qase_mcp import build_prompt
+from qa_agent_pipeline.counts import count_rows
+from qa_agent_pipeline.gates import check_gate
+from qa_agent_pipeline.providers import FakeProvider
 
 SPEC = next(a for a in AGENTS if a.id == "test-model")
 MODEL = FakeProvider().complete("agent_id: test-model", "").text
@@ -30,10 +30,10 @@ def test_a_missing_or_unknown_value_is_sent_back(field):
 def test_the_classification_reaches_qase_in_both_modes():
     first, second = parse_test_cases(MODEL)
     payload = QaseManagement.payload_for(first)
-    assert payload["priority"] == 1 and payload["type"] == 8 and payload["tags"] == ["req2test", "R-3", "acceptance", "use case"]
+    assert payload["priority"] == 1 and payload["type"] == 8 and payload["tags"] == ["qa-agent-pipeline", "R-3", "acceptance", "use case"]
     assert QaseManagement.payload_for(second)["priority"] == 2
     prompt = build_prompt("DEMO", [first])
-    assert "priority: high" in prompt and "type: functional" in prompt and "tags: req2test, R-3, acceptance, use case" in prompt
+    assert "priority: high" in prompt and "type: functional" in prompt and "tags: qa-agent-pipeline, R-3, acceptance, use case" in prompt
 
 
 def test_the_report_counts_cases_by_the_classification():

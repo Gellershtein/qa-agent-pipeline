@@ -1,8 +1,8 @@
 import pytest
 
-from req2test.agents import AGENTS
-from req2test.gates import check_gate
-from req2test.providers import FakeProvider
+from qa_agent_pipeline.agents import AGENTS
+from qa_agent_pipeline.gates import check_gate
+from qa_agent_pipeline.providers import FakeProvider
 
 SPEC = {a.id: a for a in AGENTS}
 FAKE = FakeProvider()

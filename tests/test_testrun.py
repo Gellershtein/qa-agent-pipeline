@@ -5,8 +5,8 @@ from contextlib import contextmanager
 
 import pytest
 
-from req2test.connectors.errors import ConfigError
-from req2test.testrun import BROWSER_HARNESS, BROWSER_MAIN, DOCKERFILE, IMAGE, exit_code, parse_summary, render, run_tests, settings_from_env
+from qa_agent_pipeline.connectors.errors import ConfigError
+from qa_agent_pipeline.testrun import BROWSER_HARNESS, BROWSER_MAIN, DOCKERFILE, IMAGE, exit_code, parse_summary, render, run_tests, settings_from_env
 
 TEST = '''import pytest
 
@@ -150,7 +150,7 @@ def test_with_an_address_the_container_still_has_no_network(tmp_path):
 
 def test_the_harness_talks_to_the_browser_over_its_own_pipe(tmp_path, monkeypatch):
     """The real harness and pytest in a child process, with a stand-in for the browser and without Docker."""
-    from req2test.testrun import _with_browser
+    from qa_agent_pipeline.testrun import _with_browser
 
     (tmp_path / "conftest.py").write_text(BROWSER_HARNESS)
     (tmp_path / "main.py").write_text(BROWSER_MAIN)

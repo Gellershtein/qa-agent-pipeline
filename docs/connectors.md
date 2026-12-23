@@ -14,7 +14,7 @@ One Atlassian site and one personal API token serve Confluence (read) and Jira. 
 | `QASE_API_TOKEN` | Qase REST mode only | |
 | `R2T_QASE_MCP_TOOLS` | Qase MCP mode | override the allowed MCP tool names |
 | `R2T_QASE_MCP_URL` | Qase MCP mode | HTTP endpoint of the Qase MCP server (default: `https://mcp.qase.io/mcp`, the server hosted by Qase) |
-| `QASE_SUITE_TITLE` | Qase, both modes | suite that receives the cases (default `req2test <run folder name>`) |
+| `QASE_SUITE_TITLE` | Qase, both modes | suite that receives the cases (default `qa-agent-pipeline <run folder name>`) |
 | `R2T_MCP_CONFIG` | MCP modes | path to an MCP config file passed to `claude --strict-mcp-config`, so the agent sees only the servers in it; without it the config is generated from the Jira URL or the Qase URL |
 | `R2T_HTTP_TIMEOUT` | REST modes, Confluence | request timeout in seconds (default `30`) |
 | `R2T_HTTP_RETRIES` | REST modes, Confluence | retries after a transient error (default `3`) |
@@ -23,13 +23,13 @@ One Atlassian site and one personal API token serve Confluence (read) and Jira. 
 | `R2T_MAX_CONTEXT_CHARS` | `run` | longest context for one agent (default `400000`) |
 | `R2T_MAX_ITEMS` | `publish` | most tasks or cases created in one go (default `100`) |
 
-The model and provider variables are in [providers](providers.md). `req2test init` creates a local `.env` from `.env.example` (it never
-overwrites an existing one and makes the file readable by you only); `req2test doctor` shows which of these settings are present.
+The model and provider variables are in [providers](providers.md). `qa-agent-pipeline init` creates a local `.env` from `.env.example` (it never
+overwrites an existing one and makes the file readable by you only); `qa-agent-pipeline doctor` shows which of these settings are present.
 
 ## Confluence (source)
 
 ```bash
-req2test run confluence:<page id or URL>
+qa-agent-pipeline run confluence:<page id or URL>
 ```
 
 Read-only, REST API v2. The page text is treated as data, like any requirements file.
@@ -37,9 +37,9 @@ Read-only, REST API v2. The page text is treated as data, like any requirements 
 ## Jira (tasks)
 
 ```bash
-req2test publish runs/<timestamp> --to jira                    # dry run
-req2test publish runs/<timestamp> --to jira --apply            # MCP mode (default)
-req2test publish runs/<timestamp> --to jira --jira-mode rest --apply
+qa-agent-pipeline publish runs/<timestamp> --to jira                    # dry run
+qa-agent-pipeline publish runs/<timestamp> --to jira --apply            # MCP mode (default)
+qa-agent-pipeline publish runs/<timestamp> --to jira --jira-mode rest --apply
 ```
 
 MCP mode starts `claude -p` allowed to use only the Atlassian create-issue tool; connect the server once
@@ -49,8 +49,8 @@ REST mode calls API v3 directly.
 ## Qase (test cases)
 
 ```bash
-req2test publish runs/<timestamp> --to qase --apply            # MCP mode (default)
-req2test publish runs/<timestamp> --to qase --qase-mode rest --apply
+qa-agent-pipeline publish runs/<timestamp> --to qase --apply            # MCP mode (default)
+qa-agent-pipeline publish runs/<timestamp> --to qase --qase-mode rest --apply
 ```
 
 Cases carry preconditions, steps, expected result, postconditions (the cleanup after the test), priority, type and tags: the requirements, the test level and the design technique. MCP mode starts `claude -p` allowed to use only the
@@ -64,12 +64,12 @@ shows that no tool was available and none was called, so a repeat cannot create 
 ## Publishing
 
 ```bash
-req2test run examples/requirements.md --publish                 # a clean run, then a dry run for Jira and Qase
-req2test run my-requirements.md --publish jira --apply          # only Jira, for real
-req2test run my-requirements.md --publish jira qase --apply     # both
-req2test publish runs/<timestamp>                               # a finished run, dry run
-req2test publish runs/<timestamp> --to qase --apply
-req2test publish runs/<timestamp> --apply --again               # repeat a target that already finished
+qa-agent-pipeline run examples/requirements.md --publish                 # a clean run, then a dry run for Jira and Qase
+qa-agent-pipeline run my-requirements.md --publish jira --apply          # only Jira, for real
+qa-agent-pipeline run my-requirements.md --publish jira qase --apply     # both
+qa-agent-pipeline publish runs/<timestamp>                               # a finished run, dry run
+qa-agent-pipeline publish runs/<timestamp> --to qase --apply
+qa-agent-pipeline publish runs/<timestamp> --apply --again               # repeat a target that already finished
 ```
 
 `--publish` with no target means both. `--apply` is only valid together with `--publish` on `run` (otherwise `error: --apply needs --publish`, exit 1).
@@ -78,28 +78,28 @@ req2test publish runs/<timestamp> --apply --again               # repeat a targe
 ### Cleaning up after a run
 
 ```bash
-req2test evidence --sign-in                            # once: sign in to Jira and Qase in a Chrome window, then quit it
-req2test evidence runs/<timestamp>                     # a screenshot of every created item, into runs/<timestamp>/evidence
-req2test cleanup runs/<timestamp>                      # list what this run created, delete nothing
-req2test cleanup runs/<timestamp> --apply              # delete it from Jira and Qase; cannot be undone
-req2test cleanup runs/<timestamp> --from qase --apply  # only Qase
+qa-agent-pipeline evidence --sign-in                            # once: sign in to Jira and Qase in a Chrome window, then quit it
+qa-agent-pipeline evidence runs/<timestamp>                     # a screenshot of every created item, into runs/<timestamp>/evidence
+qa-agent-pipeline cleanup runs/<timestamp>                      # list what this run created, delete nothing
+qa-agent-pipeline cleanup runs/<timestamp> --apply              # delete it from Jira and Qase; cannot be undone
+qa-agent-pipeline cleanup runs/<timestamp> --from qase --apply  # only Qase
 ```
 
 Only keys that `published.json` lists as created by this run are deleted; items it found already there are left alone. Every deleted key is
 written to `published.json` under `cleanup`, so a repeated command continues where the last one stopped. A key of another project is refused
 before the first deletion. Both services are cleaned through their REST APIs, so `JIRA_*` and `QASE_API_TOKEN` are needed even when the
-run was published by an agent. An issue without the `req2test` label, or a case without that tag, is not deleted. The empty Qase suite of the
+run was published by an agent. An issue without the `qa-agent-pipeline` label, or a case without that tag, is not deleted. The empty Qase suite of the
 run stays.
 
 After the first sign-in `publish --apply` and `run --publish --apply` take the screenshots by themselves; a failure there is a warning, the items stay published.
 `cleanup --apply` deletes nothing until every item has an intact screenshot; `--without-evidence` skips this check. Screenshots need
 `pip install '.[browser]'` and Google Chrome. The command opens only the pages of the items in the receipt and never clicks or
-types. The signed-in session is kept in a browser profile outside the project (`R2T_BROWSER_PROFILE`, default `~/.req2test/browser`): whoever can read
+types. The signed-in session is kept in a browser profile outside the project (`R2T_BROWSER_PROFILE`, default `~/.qa-agent-pipeline/browser`): whoever can read
 that folder can open the account, so delete it when it is no longer needed. The pictures show names and avatars of the project members; they stay in the run
 folder, which git ignores.
 
 There is no agent mode here on purpose: the Qase MCP server asks a person to confirm every deletion, and an unattended agent cannot answer.
-When the Qase plan does not include the API, the command deletes nothing in Qase and prints what to delete by hand: the suite `req2test <timestamp>` that holds all cases of the run, or the listed cases.
+When the Qase plan does not include the API, the command deletes nothing in Qase and prints what to delete by hand: the suite `qa-agent-pipeline <timestamp>` that holds all cases of the run, or the listed cases.
 
 ### What publishing does, in order
 
@@ -132,7 +132,7 @@ If a target fails half-way, the command prints the error and then
 - **Addresses.** `JIRA_BASE_URL` and the Qase URL must be `https://` (plain `http://` only for `localhost`); the
   same goes for `R2T_OPENAI_BASE_URL`. HTTP redirects are never followed, so a token cannot travel to another host.
 - **Duplicates, REST.** Jira looks for an issue with the same summary and label in the project. Qase looks inside the
-  run's suite (`req2test <run>`) for a case with the same title and steps; a case with the same `TC-n` but another title
+  run's suite (`qa-agent-pipeline <run>`) for a case with the same title and steps; a case with the same `TC-n` but another title
   or steps (for example from an earlier run) is a different case and is created. Items found this way are listed as
   `(exists) KEY` and kept in the receipt under `existing`.
 - **Duplicates, MCP.** The agent only has create tools, so it cannot look for what exists. The answer is checked line
@@ -150,8 +150,8 @@ If a target fails half-way, the command prints the error and then
 `publish` without `--apply` only prints the items. A careful first live check:
 
 1. Create a throwaway test project (`DEMO` in Qase, `PROJ` in Jira) and a token limited to it.
-2. Run `req2test run examples/requirements.md --provider fake`, then set the variables the dry run needs
-   (`JIRA_PROJECT` and `QASE_PROJECT` in MCP mode; in REST mode also the base URL, email and tokens) and run `req2test publish <run dir>`.
+2. Run `qa-agent-pipeline run examples/requirements.md --provider fake`, then set the variables the dry run needs
+   (`JIRA_PROJECT` and `QASE_PROJECT` in MCP mode; in REST mode also the base URL, email and tokens) and run `qa-agent-pipeline publish <run dir>`.
    Without them the command stops with `error: set JIRA_PROJECT (see .env.example)`. Read the dry-run list.
 3. Publish one target with `--apply`, look at the result in the tool, delete it, then try the other target.
 4. Only then point the settings at a real project.

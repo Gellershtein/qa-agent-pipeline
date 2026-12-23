@@ -1,6 +1,6 @@
 """Optional step after a run: execute the generated pytest files inside a throwaway Docker container.
 
-Role in the flow: `req2test run-tests <run folder>`. The pipeline itself never executes generated code; this step is a
+Role in the flow: `qa-agent-pipeline run-tests <run folder>`. The pipeline itself never executes generated code; this step is a
 separate, explicit command. The container has no network, a read-only root, no capabilities, a memory, CPU and process
 limit and a time limit, runs as an unprivileged user, and sees only a read-only copy of the tests plus a small harness
 (`conftest.py`) that provides the `app` fixture. The harness makes the outcome honest: a test that needs a value that was
@@ -28,7 +28,7 @@ from .browser import ACTIONS, check_url, open_session, serve
 from .connectors.errors import ConfigError
 from .connectors.http import redact
 
-IMAGE = "req2test-runner:1"
+IMAGE = "qa-agent-pipeline-runner:1"
 # Built from this text on `--build`, so no file has to ship next to the package. pytest is installed at build time only.
 DOCKERFILE = """FROM python:3.13-slim
 RUN pip install --no-cache-dir pytest==9.2.0 && useradd --uid 10001 --no-create-home runner
@@ -164,7 +164,7 @@ def ensure_image(docker: str = "docker", run: Runner = subprocess.run, build: bo
     if found.returncode != 0:
         raise ConfigError(f"Docker does not answer, is it running? {found.stderr.strip()[-200:]}")
     if not build:
-        raise ConfigError(f"image {IMAGE} not found: run `req2test run-tests <run> --build` once to build it")
+        raise ConfigError(f"image {IMAGE} not found: run `qa-agent-pipeline run-tests <run> --build` once to build it")
     done = _docker(docker, run, "build", "-t", IMAGE, "-", timeout=600, stdin=DOCKERFILE)
     if done.returncode != 0:
         raise ConfigError(f"image build failed: {(done.stderr or '').strip()[-300:]}")

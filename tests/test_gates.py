@@ -1,5 +1,5 @@
-from req2test.agents import AGENTS
-from req2test.gates import check_gate
+from qa_agent_pipeline.agents import AGENTS
+from qa_agent_pipeline.gates import check_gate
 
 
 def test_gate_flags_missing_and_empty_sections():
