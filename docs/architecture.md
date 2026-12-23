@@ -91,6 +91,34 @@ Before that stop every `[blocker]` is checked a second time (`blockers.py`): a s
 finding. It becomes `[major]` only when the model quotes the answering words and the code finds the quote in the requirements; the finding then
 says so. In every other case the blocker stays and the run stops.
 
+## The AI orchestrator
+
+A gate checks the form of an answer: sections, ids, coverage. It cannot see that a test case expects a limit nobody asked for. With
+`run --orchestrator ai` (or `R2T_ORCHESTRATOR=ai`, which also applies to the bot and the evals) a model reads every answer after its gate,
+together with the requirements and the earlier results, and decides:
+
+| Decision | What happens |
+|---|---|
+| `ACCEPT` | the answer goes to the next agent |
+| `RETURN` | the agent does the step once more with the remarks; the new answer passes the gate and is checked again |
+| `STOP` | the run stops for a person: the requirements allow no correct answer |
+
+When the second answer has a problem too, the run stops for a person. Autotests and their review are drafts that are never published, so there
+the remarks are added to the file and the run goes on.
+
+The program keeps the last word (`supervisor.py`, `pipeline.py`):
+
+- the order of the agents is fixed, a gate cannot be skipped and a blocker cannot be lifted by the orchestrator;
+- a remark counts only with at least 15 characters copied from the answer or the requirements, and the code looks them up; a `RETURN` without
+  a proof is taken as `ACCEPT` and the number of such remarks is kept;
+- a reply without a readable decision is asked for once more and then stops the run.
+
+All decisions are in `orchestrator.json`, and `run.json` says `"orchestrator": "ai"`. The mode adds at least one model call per agent, so a run
+takes longer. The default is `code`: only the program decides.
+
+This is not the judge of the [evals](evals.md): the orchestrator checks one real run and knows no correct answer, the judge examines the agents on
+cases with a known one.
+
 ## Exit codes
 
 | Code | Meaning |

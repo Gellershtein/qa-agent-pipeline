@@ -17,10 +17,14 @@ from .export import TARGETS as EXPORT_TARGETS
 from .export import export
 from .gates import HumanEscalation
 from .injection import POLICIES, policy_from_env
-from .pipeline import run_pipeline
+from .pipeline import RunControl, run_pipeline
+from .agents import AgentSpec
 from .cleanup import cleanup_run
 from .publish import MODES, TARGETS, publish_run
 from .providers import PROVIDER_NAMES, LLMProvider, ProviderError, get_provider
+from .supervisor import MODES as ORCHESTRATORS
+from .supervisor import Decision
+from .supervisor import mode_from_env as orchestrator_from_env
 
 
 class _Parser(argparse.ArgumentParser):
@@ -62,6 +66,8 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("source", nargs="?", help="requirements file, or confluence:<page id or URL>")
     run.add_argument("--provider", choices=PROVIDER_NAMES, help="default: R2T_PROVIDER or claude")
     run.add_argument("--on-injection", choices=POLICIES, help="flag: only report injection findings; stop: end the run on a high or critical one; strict: on a medium one too (default: R2T_ON_INJECTION or flag)")
+    run.add_argument("--orchestrator", choices=ORCHESTRATORS,
+                     help="code: the program checks the form of every answer; ai: a model also checks the content and may return an answer once or stop the run (default: R2T_ORCHESTRATOR or code)")
     run.add_argument("--out", default="runs", help="output directory (default: runs)")
     run.add_argument("--language", choices=("ru", "en"), default="", help="language of the artifacts (default: the language of the requirements)")
     run.add_argument("--keep-pii", action="store_true", help="do not mask personal data and secrets before sending to the model")
@@ -319,7 +325,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             requirements = FileSource(args.source).load()
         result = run_pipeline(requirements, provider, args.out, source="cli", mask=not args.keep_pii,
-                              on_injection=args.on_injection or policy_from_env(), language=args.language)
+                              on_injection=args.on_injection or policy_from_env(), language=args.language,
+                              orchestrator=args.orchestrator or orchestrator_from_env(), control=_PrintDecisions())
     except HumanEscalation as exc:
         print(f"Stopped for a human decision: {exc}", file=sys.stderr)
         return 2
@@ -340,6 +347,16 @@ def main(argv: list[str] | None = None) -> int:
         _print_published(done, args.apply)
         _capture_published(result.run_dir, tuple(done), args.apply)
     return 0
+
+
+class _PrintDecisions(RunControl):
+    """Shows what the AI orchestrator decided while the run goes on."""
+
+    def decided(self, spec: AgentSpec, decision: Decision) -> None:
+        """One line for an accepted answer, the remarks for a returned one."""
+        print(f"orchestrator: {spec.id}: {decision.decision}", flush=True)
+        if decision.problems:
+            print(decision.remarks(), flush=True)
 
 
 def _resolve_run_args(args: argparse.Namespace) -> None:

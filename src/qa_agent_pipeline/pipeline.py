@@ -1,6 +1,6 @@
 """Runs the whole flow: requirements -> review -> tasks -> test model -> autotests -> review -> report.
 
-Role: the orchestrator. Prepares the input (size limit, masking, injection scan), calls each agent through the
+Role: the orchestrator; with `orchestrator="ai"` a model also decides about every answer (`supervisor`). Prepares the input (size limit, masking, injection scan), calls each agent through the
 provider, applies the gate (one retry, then escalation), writes the artifacts and `run.json` with their hashes.
 It never publishes anything and never executes generated tests. Called by `cli`, the Telegram bot and the evals.
 """
@@ -36,6 +36,10 @@ from .injection import (
 from .intake import is_clean, is_requirements
 from .pii import PiiReport, mask_pii
 from .providers import LLMProvider, ProviderError
+from .supervisor import MODES, RETURN, STOP, Decision, decide, rework_request
+
+# nothing of these answers is published, so a second remark of the AI orchestrator is kept in the file and does not stop the run
+DRAFTS = ("autotests", "autotests-review")
 
 # one retry with feedback; a second miss is escalated to a person instead of looping
 MAX_ATTEMPTS = 2
@@ -88,6 +92,47 @@ class RunControl:
     def step_failed(self, spec: AgentSpec, error: Exception) -> bool:
         """Called when the model failed or the gate refused both answers. Return True to try the step again."""
         return False
+
+    def decided(self, spec: AgentSpec, decision: Decision) -> None:
+        """Called after every decision of the AI orchestrator (only in the mode `ai`)."""
+
+
+class _Supervision:
+    """The AI orchestrator of one run: asks for decisions, sends an answer back once and keeps `orchestrator.json`."""
+
+    def __init__(self, provider: LLMProvider, requirements: str, run_dir: Path, control: RunControl, language: str) -> None:
+        self.provider, self.requirements, self.run_dir = provider, requirements, run_dir
+        self.control, self.language = control, language
+        self.log: list[dict] = []
+
+    def _decide(self, spec: AgentSpec, attempt: int, output: str, context: str) -> Decision:
+        check_context_size(context + output, spec.id)
+        decision = decide(self.provider, spec.id, attempt, output, context, self.requirements)
+        self.log.append(decision.as_dict() if decision else {"step": spec.id, "attempt": attempt, "decision": "UNREADABLE"})
+        (self.run_dir / "orchestrator.json").write_text(json.dumps(self.log, indent=2, ensure_ascii=False), encoding="utf-8")
+        if decision is None:
+            raise HumanEscalation(spec.id, "the AI orchestrator gave no readable decision")
+        self.control.decided(spec, decision)
+        return decision
+
+    def check(self, spec: AgentSpec, output: str, context: str) -> str:
+        """The accepted answer: the given one, or the corrected one after one return. Raises `HumanEscalation` otherwise."""
+        decision = self._decide(spec, 1, output, context)
+        if decision.decision == RETURN:
+            output = _run_agent(self.provider, spec, rework_request(context, output, decision), self.language)
+            if spec.id == "review":
+                output = recheck(self.provider, self.requirements, output)
+            if needs_human(spec, output):  # the corrected review blocks: the ordinary stop follows
+                return output
+            decision = self._decide(spec, 2, output, context)
+            if decision.decision == RETURN and spec.id in DRAFTS:
+                return f"{output}\n\n## Remarks of the orchestrator\n{decision.remarks()}"
+        if decision.decision in (RETURN, STOP):
+            again = " after a correction" if decision.attempt > 1 else ""
+            escalation = HumanEscalation(spec.id, f"the AI orchestrator did not accept the answer{again}: {decision.remarks()}")
+            escalation.rejected = output  # type: ignore[attr-defined]
+            raise escalation
+        return output
 
 
 def _run_agent(provider: LLMProvider, spec: AgentSpec, context: str, language: str = "") -> str:
@@ -172,6 +217,7 @@ def run_pipeline(
     source: str = "",
     intake: bool = False,
     language: str = "",
+    orchestrator: str = "code",
 ) -> RunResult:
     """requirements -> review -> ... -> report. Each step passes a gate first.
 
@@ -183,7 +229,11 @@ def run_pipeline(
     `source` says where the run was started (`cli`, `telegram`): it ends the folder name and is stored in `run.json`.
     `intake` first asks the model whether the text is requirements at all and whether a line of it tries to steer the
     review, and raises `NotRequirements` when the text fails one of the two.
-    `language` (`ru`, `en`) is the language of the artifacts; empty means the language of the requirements."""
+    `language` (`ru`, `en`) is the language of the artifacts; empty means the language of the requirements.
+    `orchestrator` is `code` (order, gates and stops by the program) or `ai` (the same, and a model reads every answer after its
+    gate and accepts it, returns it once or stops the run, see `supervisor`)."""
+    if orchestrator not in MODES:
+        raise ValueError(f"unknown orchestrator {orchestrator!r}; choose from {', '.join(MODES)}")
     if language and language not in ARTIFACT_LANGUAGES:
         raise ValueError(f"unknown language {language!r}; choose from {', '.join(ARTIFACT_LANGUAGES)}")
     if source and not re.fullmatch(r"[a-z]+", source):
@@ -210,6 +260,8 @@ def run_pipeline(
         meta_extra["source"] = source
     if language:
         meta_extra["language"] = language
+    if orchestrator != "code":
+        meta_extra["orchestrator"] = orchestrator
 
     severe = blocking_findings(findings, on_injection)
     if severe:
@@ -223,6 +275,7 @@ def run_pipeline(
     # `context` grows by each agent's output, so later agents see everything earlier ones concluded
     context = f"{scan_notes(findings)}# Requirements\n\n{requirements}"
     outputs: dict[str, str] = {}
+    supervision = _Supervision(provider, requirements, run_dir, control, language) if orchestrator == "ai" else None
     try:  # HumanEscalation is an expected stop; anything else is recorded as status=error and re-raised
         if intake and not is_requirements(provider, requirements):
             raise NotRequirements("intake", "the text is not a description of a software product")
@@ -236,6 +289,10 @@ def run_pipeline(
                 control.before_step(spec)
                 try:
                     output = _run_agent(provider, spec, context, language)
+                    if spec.id == "review":
+                        output = recheck(provider, requirements, output)
+                    if supervision and not needs_human(spec, output):  # a blocking review stops the run anyway
+                        output = supervision.check(spec, output, context)
                 except (HumanEscalation, ProviderError) as exc:
                     if not isinstance(exc, PromptLeak) and control.step_failed(spec, exc):
                         continue
@@ -243,8 +300,6 @@ def run_pipeline(
                         _save_refused(spec, exc, run_dir)
                         _write_meta(run_dir, provider, status="escalated", reason=f"[{exc.step}] {exc.reason}", extra=meta_extra)
                     raise
-                if spec.id == "review":
-                    output = recheck(provider, requirements, output)
                 outputs[spec.id] = _save_step(spec, output, run_dir, result, outputs, requirements)
                 reason = needs_human(spec, output)
                 if reason:

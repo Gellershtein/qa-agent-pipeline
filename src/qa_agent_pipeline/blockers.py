@@ -42,12 +42,17 @@ def _plain(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub("[\u201c\u201d\u00ab\u00bb\u2018\u2019`'\"]", '"', text)).strip(' ".').lower()
 
 
+def stands_in(quote: str, text: str) -> bool:
+    """True when the quote is long enough to prove something and stands in the text word for word."""
+    plain = _plain(quote)
+    return len(plain) >= MIN_QUOTE and plain in _plain(text)
+
+
 def answering_quote(answer: str, requirements: str) -> str:
     """The quote of an `ANSWERED` reply if it stands in the requirements, else an empty string."""
     m = _ANSWER.match(answer.strip())
     quote = m.group(1).strip() if m else ""
-    plain = _plain(quote)
-    return quote.strip(' "`') if len(plain) >= MIN_QUOTE and plain in _plain(requirements) else ""
+    return quote.strip(' "`') if stands_in(quote, requirements) else ""
 
 
 def recheck(provider: LLMProvider, requirements: str, review: str) -> str:
