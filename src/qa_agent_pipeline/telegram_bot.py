@@ -550,7 +550,7 @@ class Bot:
         try:
             self._bury(session.chat_id)
             self.api.send_photo(session.chat_id, f"{target}.png", capture_list(run_dir, target).read_bytes(), text)
-        except (ApiError, ConfigError, OSError) as exc:
+        except Exception as exc:  # the items exist: whatever the browser does, the chat must get their keys and the run goes on
             print(f"picture of {target} failed: {redact(str(exc))}", flush=True)
             self._say_quietly(session.chat_id, text + "\n" + tr(language, "picture.failed"))
 
@@ -912,6 +912,9 @@ class Bot:
             self.show_about(chat_id, rest, message.get("message_id"))
         elif action == "example":
             self._offer_example(chat_id)
+        elif action in ("fix", "stop") and self._running(chat_id):  # a button of an earlier run
+            note = self.tr(chat_id, "button.old")
+            self._drop_buttons(chat_id, message.get("message_id"))
         elif action == "fix":
             self.say(chat_id, self.tr(chat_id, "fix"))
             self._drop_buttons(chat_id, message.get("message_id"))

@@ -6,6 +6,7 @@ every URL, so each network error is re-raised with the token masked. Called by `
 from __future__ import annotations
 
 import json
+import time
 import urllib.parse
 import uuid
 
@@ -14,6 +15,8 @@ from .connectors.http import Transport, redact, urllib_transport
 
 # Base URL of the Telegram Bot API.
 API = "https://api.telegram.org"
+# Seconds before a request that lost its connection is sent again. A message may arrive twice, which is better than not at all.
+RETRY_PAUSES = (1.0, 3.0)
 
 
 class TelegramApi:
@@ -21,19 +24,27 @@ class TelegramApi:
 
     def __init__(self, token: str, transport: Transport = urllib_transport) -> None:
         self.token, self.transport = token, transport
+        self.pauses = RETRY_PAUSES
 
-    def _send(self, *args) -> tuple[int, bytes]:
-        """Run the transport and return (status, body); the response headers are not needed here."""
-        try:
-            status, raw, *_headers = self.transport(*args)
-        except NetworkError as exc:
-            raise ApiError(f"Telegram request failed: {redact(str(exc), (self.token,))}") from None
-        return status, raw
+    def _send(self, *args, retry: bool = True) -> tuple[int, bytes]:
+        """Run the transport and return (status, body); the response headers are not needed here.
+
+        A lost connection is tried again after each of `pauses`, unless `retry` is off."""
+        pauses = list(self.pauses) if retry else []
+        while True:
+            try:
+                status, raw, *_headers = self.transport(*args)
+                return status, raw
+            except NetworkError as exc:
+                if not pauses:
+                    raise ApiError(f"Telegram request failed: {redact(str(exc), (self.token,))}") from None
+                time.sleep(pauses.pop(0))
 
     def call(self, method: str, params: dict | None = None):
         """Call a Bot API method and return its `result`. Raises ApiError on an HTTP error, `ok: false` or an answer that is not JSON."""
         body = json.dumps(params or {}).encode()
-        status, raw = self._send("POST", f"{API}/bot{self.token}/{method}", {"Content-Type": "application/json"}, body)
+        status, raw = self._send("POST", f"{API}/bot{self.token}/{method}", {"Content-Type": "application/json"}, body,
+                                 retry=method != "getUpdates")  # the polling loop repeats that one itself
         try:
             data = json.loads(raw or b"{}")
         except ValueError:
