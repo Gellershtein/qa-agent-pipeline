@@ -67,8 +67,8 @@ Everything that is not listed is refused by the program or the runtime, not by a
 
 | Agent | May | May not | Enforced in |
 |---|---|---|---|
-| The six agents of `qa-agent-pipeline run` and the eval judge, on Claude | answer with text | use any tool: files, commands, network | `providers/claude.py` (`--safe-mode --tools ""`) |
-| The same agents on Codex | answer with text; read files (Codex has no mode without file access) | write files, ask for more rights | `providers/codex.py` (`--sandbox read-only`, `approval_policy="never"`) |
+| The six agents of `qa-agent-pipeline run` and the eval judge, on Claude | answer with text | use any tool: files, commands, network; pull a file in with `@path` | `providers/claude.py` (`--safe-mode --tools ""`), `_cli.claude_env` |
+| The same agents on Codex | answer with text; read files (Codex has no mode without file access) | write files, ask for more rights, see tokens of other systems, serve the bot | `providers/codex.py` (`--sandbox read-only`, `approval_policy="never"`, an empty working folder, `clean_env`), `cli.py` |
 | The orchestrator of `qa-agent-pipeline run` | run the steps in a fixed order | be talked into another order: it is code, not a model | `pipeline.py` |
 | The publishing agent | create Jira issues, Qase cases and suites | edit, delete, read files, run commands | `connectors/agent.py` (allow-list of tools) |
 | Exported subagents in Claude Code | read files of the project folder | read `.env` and keys, write, run commands, use the network | `tools: Read` and `.claude/settings.json` |
