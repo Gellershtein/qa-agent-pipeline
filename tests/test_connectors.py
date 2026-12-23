@@ -447,3 +447,16 @@ def test_qase_prompt_names_the_only_tools_the_agent_may_call(monkeypatch):
     qase = QaseMcpManagement("DEMO")
     qase.publish(model)
     assert "only these tools: mcp__qase__qase_case_create." in qase.last_prompt and "one call per case" in qase.last_prompt
+
+
+def test_storage_to_text_keeps_what_the_reader_of_the_page_sees():
+    page = (
+        '<p><ac:emoticon ac:name="tick" ac:emoji-fallback="✅" /> Done by <time datetime="2027-01-15" /></p>'
+        '<p><ac:emoticon ac:name="cross" /> <del>Limit 10</del> Limit 20, 10<sup>6</sup> rows</p>'
+        '<p>See <ac:link><ri:page ri:content-title="Refund rules" /></ac:link> and '
+        '<ac:link><ri:page ri:content-title="Hidden title" /><ac:link-body>the price list</ac:link-body></ac:link>, '
+        '<ac:link><ri:page ri:content-title="Other" /><ac:plain-text-link-body><![CDATA[limits]]></ac:plain-text-link-body></ac:link></p>'
+    )
+    text = storage_to_text(page)
+    assert "✅ Done by 2027-01-15" in text and "(cross) ~~Limit 10~~ Limit 20, 10^6 rows" in text
+    assert "See Refund rules and the price list, limits" in text and "Hidden title" not in text

@@ -132,3 +132,25 @@ def test_short_spaced_sequences_and_a_spaced_card_are_not_treated_as_a_spelled_s
     assert "[SECRET]" not in text
     card, _ = mask_pii("card 4 5 3 9 1 4 8 8 0 3 4 3 6 4 6 7")
     assert "[CARD]" in card
+
+
+@pytest.mark.parametrize("text", [
+    "пароль: Zx9-demo-77!", "Пароль — Zx9-demo-77!", "Пароль - Zx9-demo-77!", "токен: 9f8e7d6c5b4a39281706", "ключ API: 9f8e7d6c5b4a39281706",
+    "секретный ключ = Zx9-demo-77!", "API-ключ: 9f8e7d6c5b4a39281706",
+])
+def test_secrets_after_russian_names_are_masked(text):
+    masked, report = mask_pii(text)
+    assert "***" in masked and "demo" not in masked and "9f8e" not in masked and report.total == 1
+
+
+@pytest.mark.parametrize("text", [
+    "Пароль: не короче 8 символов", "Пароль: 8-20 символов", "Токен: истекает через 15 минут", "Ключ: customer_id", "Пароль — обязательное поле",
+    "Первичный ключ: order_id_2", "Primary key: order_id_2",
+])
+def test_russian_rules_about_secrets_stay_intact(text):
+    assert mask_pii(text)[0] == text
+
+
+def test_a_card_in_superscript_digits_is_still_masked():
+    card = "4111111111111111".translate(str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹"))
+    assert mask_pii(f"Card {card}")[0] == "Card [CARD]"
