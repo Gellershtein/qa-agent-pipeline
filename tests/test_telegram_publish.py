@@ -54,7 +54,7 @@ def test_each_target_is_published_after_its_step_with_a_picture(world):
     session.thread.join(5)
     assert log == ["jira", "qase"] and details.wait(5)
     order = [n for n, b in t.calls if n in ("sendPhoto", "sendDocument")]
-    assert order == ["sendDocument", "sendDocument", "sendPhoto", "sendDocument", "sendPhoto", *["sendDocument"] * 4]
+    assert order == ["sendDocument", "sendDocument", "sendPhoto", "sendDocument", "sendPhoto", *["sendDocument"] * 5]
     first = t.sent("sendPhoto")[0]
     assert b'name="photo"; filename="jira.png"' in first and "Задачи в Jira созданы: 2, PROJ-1 … PROJ-2".encode() in first
     progress = t.texts()[-1]
@@ -149,7 +149,7 @@ def test_the_state_of_the_run_is_always_the_last_message(world):
 def test_every_file_says_what_it_is_and_gives_its_numbers(world):
     bot, t, _, _ = world
     send_and_run(bot, t, TEXT, "all")
-    review, tasks, model, code, code_review, report = (b.decode("utf-8", "replace") for b in t.sent("sendDocument"))
+    review, tasks, model, code, gaps, code_review, report = (b.decode("utf-8", "replace") for b in t.sent("sendDocument"))
     assert "Ревью требований" in review and "Замечаний: 1 (блокеров 0, серьёзных 1, мелких 0), вопросов: 1. Вердикт: можно продолжать." in review
-    assert "Задач: 2." in tasks and "Кейсов: 2" in model and "Файлов: 2" in code and "Не запускались" in code
+    assert "Задач: 2." in tasks and "Кейсов: 2" in model and "Файлов: 2" in code and "Не запускались" in code and "Чего не хватает" in gaps
     assert "Шаги кейсов в коде: 2 (полностью 1, частично 1, нет 0)" in code_review and "Отчёт: итог" in report

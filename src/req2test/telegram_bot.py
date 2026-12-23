@@ -23,6 +23,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from .agents import AGENTS, AgentSpec
+from .autotests import MISSING_FILE
 from .connectors.errors import ApiError, ConfigError
 from .connectors.http import Transport, env, http_timeout, redact, urllib_transport
 from .counts import count_rows
@@ -151,7 +152,7 @@ def step_caption(spec: AgentSpec, text: str) -> str:
         "review": f"Замечаний: {n['Review findings']}, вопросов: {n['Open questions']}. Вердикт: {ready}.",
         "tasks": f"Задач: {n['Tasks']}.",
         "test-model": f"Кейсов: {n['Test cases']}. Покрыто требований: {n['Requirements covered'].replace(' of ', ' из ')}.",
-        "autotests": f"Файлов: {n['Test files']}. Не хватает данных: {n['Missing inputs']}, список в MISSING.md.",
+        "autotests": f"Файлов: {n['Test files']}. Не хватает данных: {n['Missing inputs']}.",
         "autotests-review": f"Замечаний: {n['Autotest review issues']}. Шаги кейсов в коде: {n['Traceability of test cases']}.",
     }
     return "\n".join(line for line in (STEP_NOTES.get(spec.id, ""), facts.get(spec.id, "")) if line)
@@ -444,6 +445,9 @@ class Bot:
                 chat_id, "autotests.zip", _zip_tests(path.parent / "autotests"),
                 f"{caption}\n{when}",
             )
+            gaps = path.parent / "autotests" / MISSING_FILE
+            if dict(count_rows({spec.id: path.read_text(encoding="utf-8")}))["Missing inputs"] != "0" and gaps.is_file():
+                self.send_masked(chat_id, MISSING_FILE, gaps.read_bytes(), "❓ Чего не хватает автотестам и какие кейсы от этого зависят.")
         except ApiError as exc:
             print(f"sending {spec.artifact} failed: {exc}", flush=True)
             self._say_quietly(chat_id, f"Не удалось отправить файл шага «{step_name(spec)}». Он сохранён в папке прогона.")
@@ -851,7 +855,7 @@ def _summary(result: RunResult) -> str:
     if result.pii.total:
         text += f" До обращения к модели замаскировано персональных данных и секретов: {result.pii.total}."
     if result.missing_inputs:
-        text += f" Автотестам не хватает данных: {result.missing_inputs}, список в MISSING.md."
+        text += f" Автотестам не хватает данных: {result.missing_inputs}, список пришёл отдельным файлом после автотестов."
     return text
 
 

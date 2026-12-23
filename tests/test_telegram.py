@@ -101,7 +101,7 @@ def test_help_and_short_text_get_guidance(tmp_path):
 def test_text_requirements_run_the_pipeline_and_send_artifacts(tmp_path):
     t = FakeTelegram()
     send_and_run(make_bot(tmp_path, t), t, {"text": "Users can log in. Support: help@corp.com, call +7 916 123 45 67."})
-    assert t.file_names() == ["review.md", "tasks.md", "test-model.md", "autotests.zip", "autotests-review.md", "report.md"]
+    assert t.file_names() == ["review.md", "tasks.md", "test-model.md", "autotests.zip", "MISSING.md", "autotests-review.md", "report.md"]
     run = next(tmp_path.iterdir())
     assert run.name.endswith("-telegram") and json.loads((run / "run.json").read_text())["source"] == "telegram"
     assert t.texts()[-1].startswith("Готово") and "секретов: 2" in t.texts()[-1]
@@ -110,7 +110,7 @@ def test_text_requirements_run_the_pipeline_and_send_artifacts(tmp_path):
 def test_document_upload_is_downloaded_and_processed(tmp_path):
     t = FakeTelegram(files={"req.md": b"Users can log in with email and password and reset it."})
     send_and_run(make_bot(tmp_path, t), t, {"document": {"file_id": "F", "file_name": "req.md", "file_size": 60}})
-    assert t.sent("getFile") and len(t.sent("sendDocument")) == 6
+    assert t.sent("getFile") and len(t.sent("sendDocument")) == 7
 
 
 def test_oversized_or_wrong_type_files_are_rejected(tmp_path):
@@ -426,7 +426,7 @@ def test_the_client_works_with_the_real_transport(tmp_path, monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
-    assert [m for m, _ in seen].count("sendDocument") == 6
+    assert [m for m, _ in seen].count("sendDocument") == 7
 
 
 def test_only_one_run_at_a_time_for_all_chats(tmp_path):
