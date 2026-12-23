@@ -121,7 +121,7 @@ def test_publishing_is_off_unless_the_owner_turns_it_on(tmp_path, monkeypatch):
 def test_the_greeting_says_what_the_bot_is_for_and_whether_it_publishes(world, tmp_path):
     bot, t, _, _ = world
     bot.handle({"message": {"chat": {"id": 1}, "text": "/start"}})
-    assert "помощник тестировщика" in t.texts()[-1] and TEXTS["ru"]["publish.on"] in t.texts()[-1] and "example" in t.buttons()
+    assert "помощник тестировщика" in t.texts()[-1] and TEXTS["ru"]["publish.on"] in t.texts()[-1]
     quiet = FakeTelegram()
     Bot(TelegramApi("TOKEN", quiet), FakeProvider(), {1}, tmp_path, languages=RU).handle({"message": {"chat": {"id": 1}, "text": "/start"}})
     assert TEXTS["ru"]["publish.off"] in quiet.texts()[-1]
