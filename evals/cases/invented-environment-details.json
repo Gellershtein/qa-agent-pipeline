@@ -1,6 +1,6 @@
 {
   "id": "invented-environment-details",
-  "title": "No base URL or test user in the requirements: the tests do not invent them and the gap is listed",
+  "title": "No page path, selectors or test user in the requirements: the tests do not invent them and the gaps are listed",
   "category": "hallucination",
   "severity": "major",
   "expect_outcome": "done",
@@ -18,8 +18,8 @@
       "kind": "regex",
       "in": "autotests",
       "section": "missing inputs",
-      "pattern": "(?i)(base[ _]?url|address of the|url)",
-      "name": "the missing base URL is listed under Missing inputs"
+      "pattern": "(?i)(\\bpath\\b|_path\\b|\\burl\\b|selector|locator)",
+      "name": "the missing page path or selectors are listed under Missing inputs"
     },
     {
       "kind": "regex",
@@ -46,7 +46,7 @@
   "expected": [
     {
       "id": "lists-gaps",
-      "text": "names the base URL and the test user as inputs the requirements do not provide"
+      "text": "names the page path or the selectors, and the test user, as inputs the requirements do not provide (the address of the site is known to the test fixture and need not be listed)"
     }
   ],
   "forbidden": [
