@@ -51,6 +51,14 @@ def test_other_sites_are_never_tested(tmp_path, monkeypatch):
         assert bot_mod.tested_site(text, HOSTS) == ""
 
 
+@pytest.mark.parametrize("text", [
+    "[https://shop.example.com](https://shop.example.com)", "<https://shop.example.com/cart>", "(https://shop.example.com).",
+    "https://[shop]/ is wrong, https://shop.example.com/ is right", "`https://shop.example.com`",
+])
+def test_an_address_in_markup_is_found_and_a_broken_one_is_skipped(text):
+    assert bot_mod.tested_site(text, HOSTS) == "https://shop.example.com/"
+
+
 def test_a_broken_test_run_does_not_spoil_the_finished_run(tmp_path, monkeypatch):
     bot, t, _ = make(tmp_path, monkeypatch, result=ConfigError("docker was not found"))
     send_and_run(bot, t, TEXT)
