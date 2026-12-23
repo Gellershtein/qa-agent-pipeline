@@ -63,3 +63,10 @@ def test_the_list_of_hosts_is_checked(monkeypatch):
     monkeypatch.setenv("TELEGRAM_TEST_HOSTS", "https://shop.example.com")
     with pytest.raises(ConfigError, match="host name"):
         bot_mod._hosts_from_env()
+
+
+def test_tests_that_gave_no_result_are_not_shown_as_passed():
+    data = {"counts": {}, "results": [], "timed_out": False, "url": "https://shop.example.com/", "exit_code": 137}
+    counts = dict.fromkeys(("passed", "failed", "blocked", "missing-input", "draft", "skipped", "error"), 0)
+    text = bot_mod.tests_summary({**data, "counts": counts}, "en")
+    assert "did not run" in text and "137" in text and "passed" not in text

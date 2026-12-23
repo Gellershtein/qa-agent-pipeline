@@ -119,7 +119,10 @@ def test_missing_docker_binary_is_a_config_error(tmp_path):
 
 
 def test_exit_code_and_render():
-    ok = {"timed_out": False, "counts": {"failed": 0, "error": 0}}
+    ok = {"timed_out": False, "exit_code": 0, "results": [{"state": "passed"}], "counts": {"failed": 0, "error": 0}}
+    for broken in ({"results": []}, {"exit_code": 137}, {"exit_code": 2}, {"timed_out": True, "exit_code": None}):
+        assert exit_code({**ok, **broken}) == 1
+    assert exit_code({**ok, "exit_code": 1}) == 0  # only drafts and missing inputs
     assert exit_code(ok) == 0 and exit_code({**ok, "counts": {"failed": 1, "error": 0}}) == 1
     text = render({"image": IMAGE, "timeout_seconds": 5, "timed_out": False,
                    "counts": {"passed": 1, "failed": 0, "error": 0, "draft": 0, "missing-input": 0, "skipped": 0}, "results": []})
@@ -189,3 +192,16 @@ def test_settings_come_from_the_environment(monkeypatch):
     monkeypatch.setenv("R2T_SETTING_PASSWORD", "x")
     monkeypatch.setenv("R2T_SETTING_EMPTY", "")
     assert settings_from_env() == {"password": "x"}
+
+
+def test_a_long_output_keeps_its_summary(tmp_path):
+    noise = "E   AssertionError: " + "x" * 200 + "\n"
+    docker = FakeDocker(noise * 600 + SUMMARY)
+    data = run_tests(make_run(tmp_path), run=docker)
+    assert data["counts"]["failed"] == 1 and data["counts"]["passed"] == 1 and len(data["output_tail"]) == 2000
+
+
+def test_a_container_that_gave_no_result_is_reported_as_not_run(tmp_path):
+    data = run_tests(make_run(tmp_path), run=FakeDocker("docker: Error response from daemon"))
+    text = (tmp_path / "test-run.md").read_text(encoding="utf-8")
+    assert exit_code(data) == 1 and "the tests did not run" in text and "Error response from daemon" in text

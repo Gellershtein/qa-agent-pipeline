@@ -40,7 +40,7 @@ from .pipeline import InjectionStop, NotRequirements, RunCancelled, RunControl, 
 from .providers import LLMProvider, ProviderError
 from .publish import publish_run
 from .telegram_api import TelegramApi
-from .testrun import SHOTS, credentials_needed, run_tests
+from .testrun import SHOTS, credentials_needed, executed, run_tests
 
 MAX_UPLOAD = 200_000  # bytes of requirements text we accept, checked on the reported size and on the downloaded bytes
 MIN_TEXT = 20  # a shorter message is not a requirements document
@@ -75,9 +75,9 @@ def step_name(spec: AgentSpec, language: str) -> str:
     return tr(language, f"step.{spec.id}")
 
 
-def step_caption(spec: AgentSpec, text: str, language: str) -> str:
+def step_caption(spec: AgentSpec, text: str, language: str, requirements: str = "") -> str:
     """The text under the file of a step: what it is and its numbers, counted by the program."""
-    n = {what: numbers(language, value) for what, value in count_rows({spec.id: text})}
+    n = {what: numbers(language, value) for what, value in count_rows({spec.id: text}, requirements)}
     ready = tr(language, "verdict.ready" if n["Review verdict"] == "READY" else "verdict.stop")
     values = {
         "review": {"findings": n["Review findings"], "questions": n["Open questions"], "verdict": ready},
@@ -488,7 +488,7 @@ class Bot:
         chat_id = session.chat_id
         try:
             text = path.read_text(encoding="utf-8")
-            caption = step_caption(spec, text, session.language)
+            caption = step_caption(spec, text, session.language, session.requirements)
             if spec.id != "autotests":
                 self.send_text(session, spec.artifact, text, caption)
                 return
@@ -569,7 +569,7 @@ class Bot:
             self.show_progress(session)
             self._say_quietly(chat_id, tr(session.language, "tests.failed", error=redact(str(exc), secrets)[:300]))
             return
-        session.marks["tests"] = "done"
+        session.marks["tests"] = "done" if executed(data) else "failed"
         self.show_progress(session)
         self._say_quietly(chat_id, tests_summary(data, session.language))
         try:
@@ -1090,6 +1090,8 @@ def tests_summary(data: dict, language: str) -> str:
             text += f"\n{tr(language, f'tests.{state}')}: {c[state]}"
     if data["timed_out"]:
         text += "\n" + tr(language, "tests.timeout")
+    elif not executed(data):
+        return tr(language, "tests.none", url=data["url"], code=data["exit_code"])
     bad = [_test_line(r)[:200] for r in data["results"] if r["state"] == "failed"]
     if bad:
         text += "\n\n" + "\n".join([tr(language, "tests.list"), *bad[:15]]) + "\n\n" + tr(language, "tests.hint")
