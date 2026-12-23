@@ -23,10 +23,11 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from .agents import AGENTS, AgentSpec
+from .autotests import MISSING_FILE
 from .connectors.errors import ApiError, ConfigError
 from .connectors.http import Transport, env, http_timeout, redact, urllib_transport
-from .contracts import missing_inputs
-from .evidence import capture, capture_list, signed_in
+from .counts import count_rows
+from .evidence import FOLDER, capture, capture_list, signed_in
 from .gates import HumanEscalation
 from .injection import LEAK_MARK, policy_from_env
 from .md import sections
@@ -118,6 +119,18 @@ PUBLISH_STEPS = {
     "tasks": ("jira", "Задачи в Jira", "📌 Завести задачи в Jira", "Задачи в Jira"),
     "test-model": ("qase", "Кейсы в Qase", "📌 Завести кейсы в Qase", "Кейсы в Qase"),
 }
+# What the file of a step is, shown under it together with the numbers of `step_caption`.
+STEP_NOTES = {
+    "review": "🔍 Ревью требований: что неясно, чего не хватает и что противоречит друг другу.",
+    "tasks": "📋 Задачи по замечаниям ревью: что уточнить или исправить в требованиях.",
+    "test-model": "🧪 Тест-модель: тест-кейсы с шагами, ожидаемым результатом и связью с требованиями.",
+    "autotests": "🤖 Автотесты на pytest, по файлу на тест-кейс.",
+    "autotests-review": "🧐 Ревью автотестов: второй агент сверил код с тест-кейсами.",
+    "report": "📊 Отчёт: итог прогона, покрытие, риски и следующие шаги.",
+}
+DETAILS_STEP = "Подробные снимки карточек"
+DETAILS_WAIT = 240  # seconds the end of a run waits for the pictures of the single items
+MAX_ARCHIVE = 45_000_000  # bytes; Telegram accepts files up to 50 MB from a bot
 _URL = re.compile(r"https?://\S+")
 MARKS = {"wait": "▫️", "run": "⏳", "done": "✅", "failed": "⚠️"}
 
@@ -125,6 +138,24 @@ MARKS = {"wait": "▫️", "run": "⏳", "done": "✅", "failed": "⚠️"}
 def step_name(spec: AgentSpec) -> str:
     """The name of a step for the chat; the id when a new agent has no name yet."""
     return STEP_NAMES.get(spec.id, spec.id)
+
+
+def step_caption(spec: AgentSpec, text: str) -> str:
+    """The text under the file of a step: what it is and its numbers, counted by the program."""
+    n = dict(count_rows({spec.id: text}))
+    for word, name in (("blocker", "блокеров"), ("major", "серьёзных"), ("minor", "мелких"), ("high", "важных"), ("medium", "средних"),
+                       ("low", "мелких"), ("covered", "полностью"), ("partial", "частично"), ("missing", "нет")):
+        for key in ("Review findings", "Autotest review issues", "Traceability of test cases"):
+            n[key] = re.sub(rf"\b{word}\b", name, n[key])
+    ready = "можно продолжать" if n["Review verdict"] == "READY" else "нужны ответы человека"
+    facts = {
+        "review": f"Замечаний: {n['Review findings']}, вопросов: {n['Open questions']}. Вердикт: {ready}.",
+        "tasks": f"Задач: {n['Tasks']}.",
+        "test-model": f"Кейсов: {n['Test cases']}. Покрыто требований: {n['Requirements covered'].replace(' of ', ' из ')}.",
+        "autotests": f"Файлов: {n['Test files']}. Не хватает данных: {n['Missing inputs']}.",
+        "autotests-review": f"Замечаний: {n['Autotest review issues']}. Шаги кейсов в коде: {n['Traceability of test cases']}.",
+    }
+    return "\n".join(line for line in (STEP_NOTES.get(spec.id, ""), facts.get(spec.id, "")) if line)
 
 
 def questions_from(review: str) -> str:
@@ -158,6 +189,8 @@ class Session:
     decisions: queue.Queue = field(default_factory=queue.Queue)
     marks: dict[str, str] = field(default_factory=lambda: {a.id: "wait" for a in AGENTS})
     progress_id: int | None = None  # the message that is edited as the run goes on
+    buried: bool = False  # something was sent below the progress message, so the next change sends it anew
+    details: threading.Thread | None = None  # takes the pictures of the single items
 
     @property
     def requirements(self) -> str:
@@ -178,6 +211,8 @@ class Session:
                 lines.append(f"{MARKS[self.marks.get(target, 'wait')]} {name}")
         if self.test_url:
             lines.append(f"{MARKS[self.marks.get('tests', 'wait')]} {TEST_STEP}")
+        if "details" in self.marks:
+            lines.append(f"{MARKS[self.marks['details']]} {DETAILS_STEP}")
         return "Прогон\n\n" + "\n".join(lines)
 
 
@@ -261,7 +296,8 @@ class ChatControl(RunControl):
         """Send the files of the step; in the step-by-step mode wait for the next button."""
         self.session.marks[spec.id] = "done"
         self.bot.show_progress(self.session)
-        self.bot.send_step(self.session.chat_id, spec, path)
+        self.bot.send_step(self.session, spec, path)
+        self.bot.show_progress(self.session)
         self._check_cancelled(spec)
         following = AGENTS[AGENTS.index(spec) + 1:]
         can_publish = self.bot.publish and spec.id in PUBLISH_STEPS
@@ -333,20 +369,34 @@ class Bot:
 
     # --- messages to the chat ---
 
-    def say(self, chat_id: int, text: str, buttons: list[list[tuple[str, str]]] | None = None) -> int | None:
+    def say(self, chat_id: int, text: str, buttons: list[list[tuple[str, str]]] | None = None, quiet: bool = False) -> int | None:
         """Send a masked plain-text message with optional rows of (label, callback data) buttons; returns the message id."""
         params: dict = {"chat_id": chat_id, "text": mask_pii(text)[0][:4000], "link_preview_options": {"is_disabled": True}}
         if buttons:
             params["reply_markup"] = _keyboard(buttons)
+        if quiet:
+            params["disable_notification"] = True
+        self._bury(chat_id)
         sent = self.api.call("sendMessage", params)
         return sent.get("message_id") if isinstance(sent, dict) else None
 
+    def _bury(self, chat_id: int) -> None:
+        """Remember that a new message stands below the progress message of the chat."""
+        session = self.sessions.get(chat_id)
+        if session:
+            session.buried = True
+
     def show_progress(self, session: Session) -> None:
-        """Create or edit the progress message. A failure here never stops the run."""
+        """Create or edit the progress message; when something was sent below it, move it to the end of the chat.
+
+        A failure here never stops the run."""
         buttons = [[("✖️ Отменить", f"cancel:{session.id}")]]
         try:
+            if session.buried:
+                self._drop_progress(session)
             if session.progress_id is None:
-                session.progress_id = self.say(session.chat_id, session.progress(), buttons)
+                session.progress_id = self.say(session.chat_id, session.progress(), buttons, quiet=True)
+                session.buried = False
             else:
                 self.api.call("editMessageText", {
                     "chat_id": session.chat_id, "message_id": session.progress_id, "text": session.progress(),
@@ -354,6 +404,16 @@ class Bot:
                 })
         except ApiError as exc:
             print(f"progress message failed: {exc}", flush=True)
+
+    def _drop_progress(self, session: Session) -> None:
+        """Delete the progress message, or only its buttons when Telegram refuses."""
+        old, session.progress_id = session.progress_id, None
+        if old is None:
+            return
+        try:
+            self.api.call("deleteMessage", {"chat_id": session.chat_id, "message_id": old})
+        except ApiError:
+            self._drop_buttons(session.chat_id, old)
 
     def _drop_buttons(self, chat_id: int, message_id: int | None) -> None:
         """Remove the buttons of a message that needs no more answers. Cosmetic, so a failure is ignored."""
@@ -366,19 +426,28 @@ class Bot:
 
     def send_masked(self, chat_id: int, name: str, data: bytes, caption: str = "") -> None:
         """Send a text artifact after masking personal data and secrets again, so a model echo cannot leak them."""
-        self.api.send_document(chat_id, name, mask_pii(data.decode("utf-8", "replace"))[0].encode(), caption)
+        self._bury(chat_id)
+        self.api.send_document(chat_id, name, mask_pii(data.decode("utf-8", "replace"))[0].encode(), mask_pii(caption)[0])
 
-    def send_step(self, chat_id: int, spec: AgentSpec, path: Path) -> None:
-        """Send the result of one step. The autotests go as an archive. A failed upload is reported and the run goes on."""
+    def send_step(self, session: Session, spec: AgentSpec, path: Path) -> None:
+        """Send the result of one step with a caption that explains it. The autotests go as an archive.
+
+        A failed upload is reported and the run goes on."""
+        chat_id = session.chat_id
         try:
+            caption = step_caption(spec, path.read_text(encoding="utf-8"))
             if spec.id != "autotests":
-                self.send_masked(chat_id, spec.artifact, path.read_bytes())
+                self.send_masked(chat_id, spec.artifact, path.read_bytes(), caption)
                 return
-            gaps = len(missing_inputs(path.read_text(encoding="utf-8")) or [])
+            self._bury(chat_id)
+            when = f"Запущу их в конце на {session.test_url}" if session.test_url else "Не запускались: адреса из требований нет в списке разрешённых сайтов."
             self.api.send_document(
                 chat_id, "autotests.zip", _zip_tests(path.parent / "autotests"),
-                f"Автотесты на pytest. Не хватает данных: {gaps}, список в MISSING.md",
+                f"{caption}\n{when}",
             )
+            gaps = path.parent / "autotests" / MISSING_FILE
+            if dict(count_rows({spec.id: path.read_text(encoding="utf-8")}))["Missing inputs"] != "0" and gaps.is_file():
+                self.send_masked(chat_id, MISSING_FILE, gaps.read_bytes(), "❓ Чего не хватает автотестам и какие кейсы от этого зависят.")
         except ApiError as exc:
             print(f"sending {spec.artifact} failed: {exc}", flush=True)
             self._say_quietly(chat_id, f"Не удалось отправить файл шага «{step_name(spec)}». Он сохранён в папке прогона.")
@@ -396,12 +465,12 @@ class Bot:
             self._say_quietly(session.chat_id, f"{name}: не получилось. {redact(str(exc))}\nПрогон продолжается.")
             return
         session.marks[target] = "done"
-        self.show_progress(session)
-        text = f"{caption}: {len(keys)}" + (f", {keys[0]} … {keys[-1]}" if len(keys) > 1 else f", {keys[0]}" if keys else "")
+        text = f"📌 {caption} созданы: {len(keys)}" + (f", {keys[0]} … {keys[-1]}" if len(keys) > 1 else f", {keys[0]}" if keys else "")
         if not keys or not signed_in():
             self._say_quietly(session.chat_id, text + ("\nСнимка нет: владелец бота ещё не вошёл в браузере." if keys else ""))
             return
         try:
+            self._bury(session.chat_id)
             self.api.send_photo(session.chat_id, f"{target}.png", capture_list(run_dir, target).read_bytes(), text)
         except (ApiError, ConfigError, OSError) as exc:
             print(f"picture of {target} failed: {redact(str(exc))}", flush=True)
@@ -424,11 +493,12 @@ class Bot:
         self.show_progress(session)
         self._say_quietly(chat_id, tests_summary(data))
         try:
-            self.send_masked(chat_id, "test-run.md", (run_dir / "test-run.md").read_bytes())
+            self.send_masked(chat_id, "test-run.md", (run_dir / "test-run.md").read_bytes(), "🧪 Результат каждого автотеста.")
             bad = [r for r in data["results"] if r["state"] == "failed"]
             for result in bad[:MAX_TEST_PHOTOS]:
                 shot = run_dir / SHOTS / f"{result['test'].rsplit('::', 1)[-1]}.png"
                 if shot.is_file():
+                    self._bury(chat_id)
                     self.api.send_photo(chat_id, shot.name, shot.read_bytes(), mask_pii(_test_line(result))[0][:1000])
         except (ApiError, OSError) as exc:
             print(f"sending the test results failed: {redact(str(exc))}", flush=True)
@@ -437,18 +507,42 @@ class Bot:
         """Take the pictures of the single items in the background, once per run, while the next steps go on."""
         if not (run_dir / "published.json").is_file() or not signed_in():
             return
-        threading.Thread(target=self._details, args=(session.chat_id, run_dir), daemon=True).start()
+        session.marks["details"] = "run"
+        session.details = threading.Thread(target=self._details, args=(session, run_dir), daemon=True)
+        session.details.start()
 
-    def _details(self, chat_id: int, run_dir: Path) -> None:
+    def _details(self, session: Session, run_dir: Path) -> None:
         """Body of the background thread of `start_details`. Never raises."""
         try:
-            taken = sum(len(keys) for keys in capture(run_dir).values())
+            capture(run_dir)
+            session.marks["details"] = "done"
         except Exception as exc:  # the pictures can be taken again with `req2test evidence`
             print(f"screenshots failed: {type(exc).__name__}: {redact(str(exc))}", flush=True)
-            self._say_quietly(chat_id, "Подробные снимки карточек сделаны не все. Их можно доснять командой evidence.")
+            session.marks["details"] = "failed"
+
+    def send_details(self, session: Session, run_dir: Path) -> None:
+        """At the end of a run send the pictures of the single items as one archive. A failure is only reported."""
+        if session.details is None:
             return
-        if taken:
-            self._say_quietly(chat_id, f"Подробные снимки карточек сохранены в папке прогона: {taken}.")
+        self.show_progress(session)
+        session.details.join(DETAILS_WAIT)
+        shots = sorted(p for target in ("jira", "qase") for p in (run_dir / FOLDER / target).glob("*.png"))
+        note = f"🗂 Подробные снимки карточек из Jira и Qase: {len(shots)}."
+        if session.marks["details"] != "done":
+            note += " Сняты не все, остальные можно доснять командой evidence."
+        if not shots:
+            self._say_quietly(session.chat_id, "Подробные снимки карточек сделать не удалось. Их можно снять командой evidence.")
+            return
+        data = _zip_files(shots, run_dir / FOLDER)
+        if len(data) > MAX_ARCHIVE:
+            self._say_quietly(session.chat_id, note + " Архив слишком большой для чата, снимки лежат в папке прогона.")
+            return
+        try:
+            self._bury(session.chat_id)
+            self.api.send_document(session.chat_id, "evidence.zip", data, note)
+        except ApiError as exc:
+            print(f"sending evidence.zip failed: {redact(str(exc))}", flush=True)
+            self._say_quietly(session.chat_id, note + " Отправить архив не удалось, снимки лежат в папке прогона.")
 
     def _say_quietly(self, chat_id: int, text: str, buttons: list[list[tuple[str, str]]] | None = None) -> None:
         """`say` for a background thread: a Telegram failure is logged instead of raised."""
@@ -497,6 +591,7 @@ class Bot:
         if query:
             self._on_button(chat_id, query, message)
             return
+        self._bury(chat_id)
         text = message.get("text") or ""
         if text.startswith("/"):
             self._on_command(chat_id, text.split()[0].split("@")[0].lower())
@@ -662,6 +757,7 @@ class Bot:
             )
             if session.test_url and not session.cancelled.is_set():
                 self.run_generated_tests(session, result.run_dir)
+            self.send_details(session, result.run_dir)
             text = _summary(result)
         except RunCancelled:
             text = "Прогон отменён. Готовые шаги сохранены."
@@ -679,7 +775,10 @@ class Bot:
             with self.lock:
                 if self.sessions.get(session.chat_id) is session:
                     del self.sessions[session.chat_id]
-        self._drop_buttons(session.chat_id, session.progress_id)
+        if session.progress_id is not None:  # the last message of the run says how it ended and shows all steps
+            session.marks = {step: "failed" if mark == "run" else mark for step, mark in session.marks.items()}
+            self._drop_progress(session)
+            text = f"{text[:3400]}\n\n{session.progress()}"
         self._say_quietly(session.chat_id, text, buttons)
 
     def _explain_stop(self, chat_id: int, exc: HumanEscalation) -> str:
@@ -695,7 +794,7 @@ class Bot:
         if content.startswith(LEAK_MARK):
             return text
         try:
-            self.send_masked(chat_id, "review.md", content.encode())
+            self.send_masked(chat_id, "review.md", content.encode(), step_caption(AGENTS[0], content))
         except ApiError as error:
             print(f"sending review.md failed: {error}", flush=True)
         questions = questions_from(content)
@@ -756,7 +855,7 @@ def _summary(result: RunResult) -> str:
     if result.pii.total:
         text += f" До обращения к модели замаскировано персональных данных и секретов: {result.pii.total}."
     if result.missing_inputs:
-        text += f" Автотестам не хватает данных: {result.missing_inputs}, список в MISSING.md."
+        text += f" Автотестам не хватает данных: {result.missing_inputs}, список пришёл отдельным файлом после автотестов."
     return text
 
 
@@ -785,8 +884,13 @@ def tests_summary(data: dict) -> str:
 
 def _zip_tests(folder: Path) -> bytes:
     """The generated test files and `MISSING.md` as a zip archive."""
+    return _zip_files([*sorted(folder.rglob("*.py")), *folder.glob("MISSING.md")], folder)
+
+
+def _zip_files(files: list[Path], folder: Path) -> bytes:
+    """These files of `folder` as a zip archive."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for f in (*sorted(folder.rglob("*.py")), *folder.glob("MISSING.md")):
+        for f in files:
             z.write(f, f.relative_to(folder))
     return buf.getvalue()

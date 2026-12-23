@@ -27,11 +27,12 @@ R2T_OPENAI_MODEL=<local model name> req2test bot --provider openai-compatible
    comment and the address of the site, are joined into one document until the run starts. The bot does not open the site; its address goes into
    the test cases and autotests.
 2. Choose how to run them: all at once or step by step.
-3. One message shows the state of every step. The file of a step arrives as soon as the step is done.
+3. One message shows the state of every step and always stays at the end of the chat. The file of a step arrives as soon as the step is done; the
+   text under it says what it is and gives its numbers, counted by the program.
 4. In the step-by-step mode the bot waits after each step: go on, run the rest without stops, repeat the step or cancel.
 5. With `TELEGRAM_PUBLISH=on` there is one more start button: run and publish. The tasks go to Jira right after their step and the cases to Qase
    after theirs, and each time the bot sends one picture of the created list. In the step-by-step mode the question after these two steps has a
-   button for it. The pictures of the single items are taken in the background and stay in the run folder.
+   button for it. The pictures of the single items are taken in the background and come at the end of the run as `evidence.zip`.
 6. When the site of the requirements is in `TELEGRAM_TEST_HOSTS`, the finished run ends with its tests in a browser: the chat gets the counts, the
    failed tests with up to three pictures and `test-run.md`. Needs Docker, Chrome and the values of `R2T_SETTING_<NAME>`.
 7. When a step fails, a button repeats it. After a blocker the bot sends `review.md`, lists the blockers and open questions and asks for corrected
