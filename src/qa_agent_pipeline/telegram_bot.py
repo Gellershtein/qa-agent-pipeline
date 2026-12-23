@@ -354,6 +354,7 @@ class Bot:
     def from_env(cls, provider: LLMProvider, transport: Transport = urllib_transport) -> "Bot":
         """Build a bot from TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_CHATS (comma-separated chat ids and @names)."""
         token = env("TELEGRAM_BOT_TOKEN")
+        orchestrator_from_env()  # a wrong value must stop the start, not the first run
         allowed, names = _people_from_env()
         return cls(TelegramApi(token, transport), provider, allowed, allowed_names=names, per_minute=_limit_from_env(),
                    publish=_publish_from_env(), test_hosts=_hosts_from_env())

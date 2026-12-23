@@ -3,7 +3,7 @@ import json
 import pytest
 
 from qa_agent_pipeline.gates import HumanEscalation
-from qa_agent_pipeline.pipeline import run_pipeline
+from qa_agent_pipeline.pipeline import RunControl, run_pipeline
 from qa_agent_pipeline.providers import FakeProvider, LLMProvider, LLMResponse
 from qa_agent_pipeline.publish import PublishBlocked, check_publishable, publish_run
 
@@ -135,3 +135,16 @@ def test_the_text_that_is_hashed_is_the_text_that_is_published(tmp_path, monkeyp
     monkeypatch.setattr(publish_mod, "JiraMcpTracker", Spy)
     publish_run(run, ("jira",), apply=True)
     assert sent == [texts["tasks.md"]]
+
+
+def test_a_file_edited_while_the_run_goes_on_is_not_published(tmp_path):
+    class Edits(RunControl):
+        def after_step(self, spec, path):
+            if spec.id == "test-model":  # tasks.md passed its gate one step ago
+                tasks = path.parent / "tasks.md"
+                tasks.write_text(tasks.read_text("utf-8") + "\nedited by hand\n", encoding="utf-8")
+            return False
+
+    result = run_pipeline("R-1: A wrong password shows an error.", FakeProvider(), tmp_path, control=Edits())
+    with pytest.raises(PublishBlocked, match="tasks.md differs"):
+        publish_run(result.run_dir, ("jira",))

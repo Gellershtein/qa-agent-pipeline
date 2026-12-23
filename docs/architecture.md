@@ -111,7 +111,10 @@ The program keeps the last word (`supervisor.py`, `pipeline.py`):
 - the order of the agents is fixed, a gate cannot be skipped and a blocker cannot be lifted by the orchestrator;
 - a remark counts only with at least 15 characters copied from the answer or the requirements, and the code looks them up; a `RETURN` without
   a proof is taken as `ACCEPT` and the number of such remarks is kept;
-- a reply without a readable decision is asked for once more and then stops the run.
+- a reply without a readable decision, or with several of them, is asked for once more and then stops the run.
+
+In a chat such a stop shows the reason and offers to send corrected requirements; a repeat of the step is offered only after a technical failure:
+the model did not answer, the gate refused both answers or the decision was not readable.
 
 All decisions are in `orchestrator.json`, and `run.json` says `"orchestrator": "ai"`. The mode adds at least one model call per agent, so a run
 takes longer. The default is `code`: only the program decides.

@@ -2,12 +2,13 @@
 
 import json
 import re
+import time
 
 import pytest
 
 from qa_agent_pipeline.connectors.errors import ConfigError
 from qa_agent_pipeline.gates import HumanEscalation
-from qa_agent_pipeline.pipeline import RunControl, run_pipeline
+from qa_agent_pipeline.pipeline import RunCancelled, RunControl, run_pipeline
 from qa_agent_pipeline.providers.base import LLMProvider, LLMResponse
 from qa_agent_pipeline.providers.fake import FakeProvider
 from qa_agent_pipeline.supervisor import ACCEPT, RETURN, STOP, mode_from_env, read_decision
@@ -151,3 +152,65 @@ def test_the_chat_hears_about_a_returned_answer_only():
     control.decided(AGENTS[2], Decision("test-model", 1, ACCEPT))
     control.decided(AGENTS[2], Decision("test-model", 1, RETURN, [Problem("the limit is 10 items", "nobody said it")]))
     assert len(said) == 1 and said[0][0] == 7 and "Оркестратор вернул" in said[0][1] and "nobody said it" in said[0][1]
+
+
+@pytest.mark.parametrize("line", ["DECISION: ACCEPT, RETURN or STOP", "DECISION: ACCEPT or RETURN", "DECISION: ACCEPT / STOP"])
+def test_a_reply_that_names_several_decisions_is_not_an_acceptance(line):
+    assert read_decision(line, "review", 1, "answer", REQUIREMENTS) is None
+
+
+@pytest.mark.parametrize("line", ["DECISION: ACCEPT", "**DECISION:** ACCEPT.", "DECISION: ACCEPT - nothing to return"])
+def test_a_plain_acceptance_is_read(line):
+    assert read_decision(line, "review", 1, "answer", REQUIREMENTS).decision == ACCEPT
+
+
+@pytest.mark.parametrize("remark", [
+    '1. "locked after several errors" | how many',
+    "- ‘locked after several errors’ | how many",
+    '- **"locked after several errors"** | how many',
+    '- "locked after several errors" - how many',
+    "* `locked after several errors`: how many",
+])
+def test_other_ways_to_write_a_remark_are_understood(remark):
+    decision = read_decision(f"DECISION: RETURN\n{remark}", "review", 1, "", REQUIREMENTS)
+    assert decision.decision == RETURN and decision.problems[0].quote == "locked after several errors"
+    assert decision.problems[0].why == "how many"
+
+
+def test_a_remark_that_quotes_nothing_is_counted_as_ignored():
+    decision = read_decision("DECISION: RETURN\n- the limit looks wrong", "review", 1, "", REQUIREMENTS)
+    assert decision.decision == ACCEPT and decision.ignored == 1
+
+
+def test_a_flood_of_quotes_does_not_hang_the_run():
+    start = time.monotonic()
+    read_decision("DECISION: RETURN\n- " + '"' * 5000, "review", 1, "", REQUIREMENTS)
+    assert time.monotonic() - start < 2
+
+
+def test_a_stop_after_the_correction_of_a_draft_stays_as_a_remark(tmp_path):
+    quote = '- "assert app.dashboard_is_open()" | checks less than the case'
+    _, result = run(tmp_path, {"autotests": [f"DECISION: RETURN\n{quote}", f"DECISION: STOP\n{quote}"]})
+    assert "checks less than the case" in result.artifacts["autotests"].read_text("utf-8")
+
+
+def test_a_person_who_gives_up_keeps_the_reason_and_the_answer(tmp_path):
+    class GivesUp(RunControl):
+        def step_failed(self, spec, error):
+            raise RunCancelled(spec.id, "cancelled by a person")
+
+    with pytest.raises(RunCancelled) as stop:
+        run(tmp_path, {"tasks": ["garbage", "garbage"]}, control=GivesUp())
+    meta = json.loads((stop.value.run_dir / "run.json").read_text("utf-8"))
+    assert meta["status"] == "cancelled" and "no readable decision" in meta["reason"]
+
+
+def test_an_answer_too_long_for_the_orchestrator_is_kept_for_a_person(tmp_path, monkeypatch):
+    def small(text, step):
+        if step == "report" and "## Risks" in text.split("# Numbers of the run")[-1]:
+            raise ConfigError("too long")
+
+    monkeypatch.setattr("qa_agent_pipeline.pipeline.check_context_size", small)
+    with pytest.raises(HumanEscalation, match="cannot read the answer") as stop:
+        run(tmp_path)
+    assert (stop.value.run_dir / "report.rejected.md").exists()

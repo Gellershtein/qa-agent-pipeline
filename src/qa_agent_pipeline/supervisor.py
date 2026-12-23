@@ -60,8 +60,12 @@ FOCUS = {
     "report": "The statements of the report must agree with the earlier results.",
 }
 
-_DECISION = re.compile(rf"^[\s*#`]*DECISION[*`\s]*:[\s*`]*({ACCEPT}|{RETURN}|{STOP})\b", re.MULTILINE)
-_PROBLEM = re.compile(r"^\s*[-*]\s*[\"“«„'`]+(.+?)[\"”»“'`]+\s*\|\s*(\S.*)$", re.MULTILINE)
+_DECISION = re.compile(rf"^[\s*#`]*DECISION[*`\s]*:[\s*`]*({ACCEPT}|{RETURN}|{STOP})\b(.*)$", re.MULTILINE)
+_WORD = re.compile(rf"\b(?:{ACCEPT}|{RETURN}|{STOP})\b")
+_REMARK = re.compile(r"^[ \t]*(?:[-*•]|\d+[.)])[ \t]+(\S.*)$", re.MULTILINE)
+_QUOTES = "\"“”«»„'‘’`"
+# the words in quotes, then what is wrong with them; a bar is asked for, a dash or a colon is understood too
+_PROBLEMS = tuple(re.compile(rf"[*_]*[{_QUOTES}](.+?)[{_QUOTES}][*_]*\s*{bar}\s*(\S.*)$") for bar in (r"\|", r"[-–—:]"))
 
 
 @dataclass
@@ -105,16 +109,26 @@ def _block(name: str, text: str) -> str:
     return f"<<<{mark}\n{text}\n{mark}>>>"
 
 
+def _read_problem(remark: str) -> Problem | None:
+    """The quoted words and the explanation of one remark; None when nothing is quoted."""
+    for form in _PROBLEMS:
+        m = form.match(remark)
+        if m:
+            return Problem(m.group(1).strip(f" {_QUOTES}"), m.group(2).strip())
+    return None
+
+
 def read_decision(reply: str, step: str, attempt: int, output: str, requirements: str) -> Decision | None:
     """The decision in a reply, with the unproven remarks removed. None when the reply holds no single decision."""
-    found = set(_DECISION.findall(reply))
-    if len(found) != 1:
+    lines = _DECISION.findall(reply)
+    found = {word for word, _ in lines}
+    if len(found) != 1 or any(_WORD.search(rest) for _, rest in lines):  # "ACCEPT, RETURN or STOP" chooses nothing
         return None
     word = found.pop()
     if word == ACCEPT:
         return Decision(step, attempt, ACCEPT)
-    remarks = [Problem(q.strip(), why.strip()) for q, why in _PROBLEM.findall(reply)][:MAX_PROBLEMS]
-    proven = [p for p in remarks if stands_in(p.quote, output) or stands_in(p.quote, requirements)]
+    remarks = [_read_problem(text) for text in _REMARK.findall(reply)[:MAX_PROBLEMS]]
+    proven = [p for p in remarks if p and (stands_in(p.quote, output) or stands_in(p.quote, requirements))]
     # a return without a single proof is not a return: the gate has passed and nothing shows a problem
     return Decision(step, attempt, word if proven else ACCEPT, proven, len(remarks) - len(proven))
 
