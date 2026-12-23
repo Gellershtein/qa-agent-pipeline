@@ -3,7 +3,7 @@
 ## Setup
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
+python3 -m venv .venv && source .venv/bin/activate
 pip install -e '.[dev]'
 pytest -q          # offline: fake provider and fake HTTP transport
 ruff check .

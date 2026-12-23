@@ -1,6 +1,7 @@
 # Code map
 
 Who does what. Read this first when you open the source; each module also starts with a docstring that says the same in more detail.
+Environment variables of the program start with `R2T_` (requirements to tests); those of an external system carry its name (`JIRA_`, `QASE_`, `TELEGRAM_`).
 
 ## The flow and its owners
 
@@ -30,7 +31,7 @@ Jira tasks, Qase cases
 
 | Module | Role | Called by |
 |---|---|---|
-| `cli.py` | the `qa-agent-pipeline` command: `run`, `publish`, `eval`, `corpus`, `run-tests`, `export`, `bot`, `doctor`, `init`, `providers`; maps errors to exit codes 0 / 1 / 2 | the user |
+| `cli.py` | the `qa-agent-pipeline` command: `run`, `publish`, `eval`, `corpus`, `run-tests`, `evidence`, `cleanup`, `export`, `bot`, `doctor`, `init`, `providers`; maps errors to exit codes 0 / 1 / 2 | the user |
 | `pipeline.py` | the orchestrator: masking, scan, the agents in order, gates, escalation, artifacts, `run.json` | `cli.py`, `telegram_bot.py`, `evals/runner.py` |
 | `agents.py` | the list of agents (`AgentSpec`): id, artifact, required sections, formats, validator; builds each system prompt | `pipeline.py` |
 | `defs.py` | reads `agent_defs/*.md` and `skills/*/SKILL.md` and composes the prompt | `agents.py`, `export.py` |
@@ -46,6 +47,8 @@ Jira tasks, Qase cases
 | `testrun.py` | optional: runs the generated tests in a throwaway Docker container (no network, read-only, limits) and writes `test-run.md` / `test-run.json`; see [getting-started.md](getting-started.md) | `cli.py` |
 | `corpus.py` | runs `examples/corpus/` through the pipeline and compares each run with `manifest.json`; see [corpus.md](corpus.md) | `cli.py` |
 | `publish.py` | publish guard, Jira then Qase, dry run by default, receipt with history | `cli.py`, `telegram_bot.py` |
+| `evidence.py` | screenshots of the published items through a signed-in Chrome profile; one picture of each list and one per item | `cli.py`, `telegram_bot.py` |
+| `cleanup.py` | deletes the items that `published.json` says the run created; lists only without `--apply` | `cli.py` |
 | `export.py` | writes the agents and skills as Claude Code subagents and skills | `cli.py` |
 | `doctor.py` | `doctor` and `init`: environment check and `.env` creation | `cli.py` |
 | `config.py` | settings from the environment and a local `.env` | `providers/`, `cli.py` |

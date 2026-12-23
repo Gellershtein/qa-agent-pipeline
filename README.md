@@ -30,8 +30,11 @@
 
 ## Быстрый старт
 
+Нужен Python 3.10 или новее.
+
 ```bash
-python -m venv .venv && source .venv/bin/activate
+git clone <адрес этого репозитория> qa-agent-pipeline && cd qa-agent-pipeline
+python3 -m venv .venv && source .venv/bin/activate
 pip install -e '.[dev]'
 
 # что настроено и чего не хватает
@@ -42,6 +45,9 @@ qa-agent-pipeline run examples/requirements.md --provider fake
 
 # настоящая модель
 qa-agent-pipeline run examples/requirements.md --provider claude
+
+# требования со страницы Confluence (доступ настраивается в .env)
+qa-agent-pipeline run confluence:<номер или адрес страницы> --provider claude
 ```
 
 Подробная инструкция: [Getting started](docs/getting-started.md). Посмотреть результат без установки можно в
@@ -122,7 +128,7 @@ R2T_OPENAI_BASE_URL=http://localhost:11434/v1 R2T_OPENAI_MODEL=<модель> \
 
 ```bash
 # офлайн: показывает механику, а не качество
-qa-agent-pipeline eval --provider fake
+qa-agent-pipeline eval --provider fake --judge none
 
 # настоящий замер; судья не должен совпадать с проверяемой моделью
 qa-agent-pipeline eval --provider claude --judge codex --repeats 5 --gate
@@ -182,8 +188,9 @@ qa-agent-pipeline eval --provider claude --judge codex --repeats 5 --gate
 
 ## Состояние проекта
 
-Весь путь от файла до отчёта и оценка качества проверены на настоящей модели. Подключения к Confluence, Jira и Qase покрыты офлайн-тестами,
-но на настоящих системах ещё не проверялись. Дальше в планах эта проверка, сравнение моделей и обновление задач при изменении страницы.
+Весь путь проверен на настоящей модели и настоящих системах: требования читаются со страницы Confluence, задачи создаются в Jira, тест-кейсы
+в Qase, результат виден на снимках. Созданное можно удалить командой `cleanup`; для Qase ей нужен тариф с доступом к REST API.
+Дальше в планах сравнение моделей и обновление задач при изменении страницы.
 
 ## Лицензия
 
