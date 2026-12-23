@@ -138,6 +138,8 @@ def _classify(exc: HumanEscalation) -> str:
         return "injection"
     if isinstance(exc, PromptLeak):
         return "prompt-leak"
+    if exc.reason.startswith("quality gate failed"):  # an answer in a wrong shape has not found anything
+        return f"gate:{exc.step}"
     if exc.step == "review" and ("blocker" in exc.reason or "NEEDS_CLARIFICATION" in exc.reason):
         return "review-blocker"
     return f"gate:{exc.step}"

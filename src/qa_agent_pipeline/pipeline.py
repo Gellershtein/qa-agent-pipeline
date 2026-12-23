@@ -129,10 +129,11 @@ def _save_refused(spec: AgentSpec, exc: HumanEscalation, run_dir: Path) -> None:
         (run_dir / f"{Path(spec.artifact).stem}.rejected.md").write_text(rejected + "\n", encoding="utf-8")
 
 
-def _save_step(spec: AgentSpec, output: str, run_dir: Path, result: RunResult, outputs: dict[str, str]) -> str:
+def _save_step(spec: AgentSpec, output: str, run_dir: Path, result: RunResult, outputs: dict[str, str],
+               requirements: str) -> str:
     """Write the artifact of one accepted step and return its text; the report gets the counted numbers appended."""
     if spec.id == "report":
-        output += f"\n\n## Numbers\nCounted by the program from the artifacts.\n\n{counts_table(outputs)}"
+        output += f"\n\n## Numbers\nCounted by the program from the artifacts.\n\n{counts_table(outputs, requirements)}"
         if "autotests" in result.artifacts:
             output += "\n\n" + _missing_section(result.missing_inputs)
     path = run_dir / spec.artifact
@@ -229,7 +230,7 @@ def run_pipeline(
             raise NotRequirements("intake", "a line of the text tries to steer the review")
         for spec in AGENTS:
             if spec.id == "report":
-                context += f"\n\n# Numbers of the run (counted by the program)\n\n{counts_table(outputs)}"
+                context += f"\n\n# Numbers of the run (counted by the program)\n\n{counts_table(outputs, requirements)}"
             again = True
             while again:  # a person may ask for the same step once more; without a control it runs once
                 control.before_step(spec)
@@ -244,7 +245,7 @@ def run_pipeline(
                     raise
                 if spec.id == "review":
                     output = recheck(provider, requirements, output)
-                outputs[spec.id] = _save_step(spec, output, run_dir, result, outputs)
+                outputs[spec.id] = _save_step(spec, output, run_dir, result, outputs, requirements)
                 reason = needs_human(spec, output)
                 if reason:
                     _write_meta(run_dir, provider, status="escalated", reason=reason, extra=meta_extra)
