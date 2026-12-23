@@ -60,7 +60,7 @@ R2T_OPENAI_BASE_URL=http://localhost:11434/v1 R2T_OPENAI_MODEL=<model> \
   qa-agent-pipeline run examples/requirements.md --provider openai-compatible   # Ollama, LM Studio, vLLM
 ```
 
-To keep the settings, create a local file once and fill it in (it is read-only for you and is never committed):
+To keep the settings, create a local file once and fill it in (only you can read it, and it is never committed):
 
 ```bash
 qa-agent-pipeline init        # .env from .env.example
@@ -150,7 +150,7 @@ Use a test environment: the tests really click and submit forms.
 
 Without `--url` a test cannot reach a real system; the run checks only the skeleton. The result goes to `test-run.md` and `test-run.json`
 in the run folder: `passed`, `failed`, `blocked` (a step could not be done: no such element, or the page did not load), `draft` (the test calls a helper the agent only sketched), `missing-input` (a value from
-`MISSING.md` was not supplied). Exit code `1` when a test failed, errored or timed out. Needs Docker.
+`MISSING.md` was not supplied). Exit code `1` when a test failed, errored or was blocked, the run timed out, or the tests did not run to the end. `--timeout` sets the limit in seconds, `--docker` the Docker program. Needs Docker.
 
 An honest caveat: a failed test is a lead, not yet a defect. The test was written by a model, so read it and look at its picture first. A skipped test
 proves nothing, and a green run says only what the assertions check.

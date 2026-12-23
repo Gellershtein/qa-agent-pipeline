@@ -118,7 +118,7 @@ qa-agent-pipeline eval --core --provider claude --judge codex --repeats 6 --gate
 ```
 
 A run of all cases shows the core set in its own table first and stores it as `core_metrics` in the JSON. The set is chosen by category, not by
-results: it includes cases that fail. Do not swap a case to improve the score. The gate of a full run still judges every case.
+results. Do not swap a case to improve the score. The gate of a full run still judges every case.
 
 ## Reading the report
 

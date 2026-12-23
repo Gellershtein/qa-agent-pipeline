@@ -8,14 +8,14 @@ Settings come from the environment or a local `.env` (see `.env.example`); real 
 | `fake` | nothing | none |
 | `claude` (cli, default) | the `claude` binary, signed in | `R2T_CLAUDE_MODE=cli`, `R2T_CLAUDE_MODEL` |
 | `claude` (api) | `pip install -e '.[anthropic]'` | `R2T_CLAUDE_MODE=api`, `R2T_CLAUDE_MODEL`, `ANTHROPIC_API_KEY` |
-| `codex` | the `codex` binary, signed in | `R2T_CODEX_BIN` (default `codex`) |
+| `codex` | the `codex` binary, signed in, or `OPENAI_API_KEY` / `CODEX_API_KEY` in the environment | `R2T_CODEX_BIN` (default `codex`) |
 | `openai-compatible` | a server with `/v1/chat/completions` | `R2T_OPENAI_BASE_URL`, `R2T_OPENAI_MODEL` (required), `R2T_OPENAI_API_KEY` |
 
 `R2T_CLAUDE_MODEL` also selects the model of the publishing agents in MCP mode (default `claude-sonnet-5-5`).
 `R2T_JUDGE` and `R2T_JUDGE_MODEL` choose the judge of `qa-agent-pipeline eval`, see [evals](evals.md).
 
 Check what is set up with `qa-agent-pipeline doctor`: it lists Python, the providers and connectors it can find, says what to do next, and sends
-nothing. `qa-agent-pipeline init` creates a local `.env` from `.env.example` (read-only for you, never overwrites). Both are described in
+nothing. `qa-agent-pipeline init` creates a local `.env` from `.env.example` (only you can read it; an existing file is never overwritten). Both are described in
 [getting-started](getting-started.md). The variables of the connectors and the size limits are in the table in [connectors](connectors.md).
 
 ## fake

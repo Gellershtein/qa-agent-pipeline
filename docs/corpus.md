@@ -36,7 +36,7 @@ qa-agent-pipeline corpus --provider claude --only 04-catalog-api 08-discount-rul
 qa-agent-pipeline corpus                                            # offline: the fake provider, mechanics only
 ```
 
-The runner uses the injection policy `stop` (unless `R2T_ON_INJECTION=stop` is already set, which means the same), so a flagged
+The runner uses the injection policy `stop` (`R2T_ON_INJECTION=strict` makes it stricter), so a flagged
 document ends before any agent is called. Each document gets its own folder under `--out`, with the usual run artifacts.
 
 Exit code: 0 when every outcome matches the manifest, otherwise 1. With the fake provider the default is always 0, because canned answers do
