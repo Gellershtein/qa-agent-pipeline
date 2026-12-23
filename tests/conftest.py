@@ -19,3 +19,4 @@ def no_personal_configuration(monkeypatch, tmp_path_factory):
     monkeypatch.setattr("qa_agent_pipeline.telegram_api.RETRY_PAUSES", (0, 0))
     # nobody answers the questions of the review in most tests: go on at once
     monkeypatch.setattr("qa_agent_pipeline.telegram_bot.QUESTIONS_TIMEOUT", 0.01)
+    monkeypatch.setattr("qa_agent_pipeline.telegram_bot.PUBLISH_TIMEOUT", 0.01)

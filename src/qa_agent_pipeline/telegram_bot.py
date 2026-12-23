@@ -48,6 +48,7 @@ MAX_UPLOAD = 200_000  # bytes of requirements text we accept, checked on the rep
 MIN_TEXT = 20  # a shorter message is not a requirements document
 DECISION_TIMEOUT = 3600  # seconds a run waits for a button before it is cancelled
 QUESTIONS_TIMEOUT = 180  # seconds a run waits after the review for somebody who wants to answer its questions; then it goes on
+PUBLISH_TIMEOUT = 3600  # seconds a run waits for the decision about Jira or Qase; then it goes on and creates nothing
 ANSWERS_TIMEOUT = 900  # seconds it waits for the answers once a person has said that they come
 MAX_PER_MINUTE = 20  # messages, commands and buttons served per chat in a minute when TELEGRAM_MAX_PER_MINUTE is unset
 # Injection policy of the bot when TELEGRAM_ON_INJECTION is unset: anyone in a chat can send a file, so findings of medium
@@ -153,6 +154,8 @@ class Session:
     by_step: bool = False  # wait for a button after every step
     test_url: str = ""  # allowed site of the requirements; its tests are executed at the end
     publish: bool = False  # create the tasks and cases without asking at each of them
+    ask_publish: bool = False  # ask after the step of each of them; the step-by-step mode has its own question
+    declined: set[str] = field(default_factory=set)  # targets a person said no to; the end of the run does not offer them again
     stop_after: str | None = None  # the last agent of a short run
     questions: str = ""  # what the review of this run asked
     answered: bool = False  # the questions of the review were answered once; they do not hold up the run again
@@ -325,6 +328,8 @@ class ChatControl(RunControl):
                 return True
         elif ask and following and not self.session.answered:
             decision = self._ask_questions(spec)
+        elif can_publish and self.session.ask_publish:
+            decision = self._ask_publish(spec)
         if decision == "answer":
             self._take_answers(spec)
         if can_publish and (self.session.publish or decision == "publish"):
@@ -339,6 +344,15 @@ class ChatControl(RunControl):
         if dict(count_rows({"review": content}))["Open questions"] != "0":
             self.session.questions = sections(content).get("open questions", "").strip()
         return bool(self.session.questions)
+
+    def _ask_publish(self, spec: AgentSpec) -> str:
+        """Ask whether to create the items of this step in Jira or Qase. The next step starts after the decision."""
+        target = PUBLISH_STEPS[spec.id]
+        choices = [(self.tr(f"btn.publish.{target}"), "publish"), (self.tr("btn.skip"), "skip")]
+        decision = self._ask(spec, self.tr(f"ask.{target}"), choices, timeout=self.bot.publish_timeout, otherwise="next")
+        if decision == "skip":
+            self.session.declined.add(target)
+        return decision
 
     def _ask_questions(self, spec: AgentSpec) -> str:
         """Show the questions of the review. The run waits a short time and then goes on, so nobody has to be there."""
@@ -392,7 +406,7 @@ class ChatControl(RunControl):
             rows = [[(label, f"{action}:{session.id}:{token}")] for label, action in choices]
             for attempt in range(1, ASK_ATTEMPTS + 1):
                 try:
-                    message_id = self.bot.say(session.chat_id, text, [*rows, [(self.tr("btn.cancel"), f"cancel:{session.id}")]])
+                    message_id = self.bot.say(session.chat_id, text, [*rows, [(self.tr("key.cancel"), f"cancel:{session.id}")]])
                     break
                 except ApiError:
                     if attempt == ASK_ATTEMPTS:
@@ -439,6 +453,7 @@ class Bot:
         self.publish = publish  # the owner allows the chats to create items in Jira and Qase
         self.decision_timeout: float = DECISION_TIMEOUT
         self.questions_timeout: float = QUESTIONS_TIMEOUT
+        self.publish_timeout: float = PUBLISH_TIMEOUT
         self.answers_timeout: float = ANSWERS_TIMEOUT
         self.finished: dict[int, Session] = {}  # chat id -> its last run when its results were not published
         self.ended: dict[int, Session] = {}  # chat id -> its last run when the review ended it with questions that can still be answered
@@ -1110,7 +1125,7 @@ class Bot:
     def _decide(self, session: Session, token: str, action: str) -> bool:
         """Hand a decision to the waiting run. Returns False when the question is not open any more (a second press)."""
         with self.lock:
-            if not token or session.waiting != token or action not in ("next", "rest", "retry", "publish", "answer"):
+            if not token or session.waiting != token or action not in ("next", "rest", "retry", "publish", "skip", "answer"):
                 return False
             session.waiting = ""
         session.decisions.put(action)
@@ -1146,6 +1161,7 @@ class Bot:
             if any(s.thread for s in self.sessions.values()):
                 return False
             session.by_step, session.publish, session.stop_after = by_step, publish, stop_after
+            session.ask_publish = self.publish and not by_step and not publish
             session.test_url = "" if stop_after else tested_site(session.requirements, self.test_hosts)
             session.thread = threading.Thread(target=self._work, args=(session,), daemon=True)
         session.thread.start()
@@ -1207,7 +1223,8 @@ class Bot:
 
     def _unpublished(self, session: Session) -> list[AgentSpec]:
         """The finished steps of a run whose results a person can still send to Jira or Qase."""
-        return [a for a in session.steps() if self.publish and a.id in PUBLISH_STEPS and PUBLISH_STEPS[a.id] not in session.marks]
+        return [a for a in session.steps() if self.publish and a.id in PUBLISH_STEPS
+                and PUBLISH_STEPS[a.id] not in session.marks and PUBLISH_STEPS[a.id] not in session.declined]
 
     def _published(self, session: Session) -> str:
         """What the run created in Jira and Qase, for its closing message."""
