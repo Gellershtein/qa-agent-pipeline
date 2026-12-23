@@ -1,7 +1,7 @@
 # Telegram bot
 
 `qa-agent-pipeline bot [--provider NAME]` takes requirements in a chat, runs the pipeline and sends the files of every step back.
-The texts of the bot are in Russian; the artifacts follow the language of the requirements.
+A chat first chooses its language, Russian or English. The messages, the captions and the files are in it, whatever the language of the requirements.
 
 ## Setup
 
@@ -44,10 +44,16 @@ R2T_OPENAI_MODEL=<local model name> qa-agent-pipeline bot --provider openai-comp
 | `/help` | explains how to use it |
 | `/example` | sends sample requirements that can be run at once |
 | `/status` | shows the state of the run |
+| `/language` | asks for the language again; the files of a run that is under way keep the old one |
 | `/cancel` | ends the run; a model call that is under way finishes first |
 
 The bot serves one run at a time. While it runs, new requirements are refused, not queued. A run that waits an hour for a button is cancelled.
-Documents that have not started yet are kept in memory only and are gone after a restart.
+Documents that have not started yet are kept in memory only and are gone after a restart. The language of a chat is kept in `bot-languages.json` in
+the folder of the runs.
+
+The agents write in the chosen language; quotes from the requirements and texts of the product stay as they are. The fixed English headings, which the
+gates and connectors read, are translated only in the copy that goes to a Russian chat; the files in the run folder keep them. `qa-agent-pipeline run
+--language ru` does the same for the command line.
 
 ## Safety defaults
 

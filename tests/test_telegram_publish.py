@@ -8,10 +8,13 @@ import qa_agent_pipeline.telegram_bot as bot_mod
 from qa_agent_pipeline.connectors import ApiError, ConfigError
 from qa_agent_pipeline.providers import FakeProvider
 from qa_agent_pipeline.publish import PublishBlocked, check_publishable
+from qa_agent_pipeline.bot_texts import TEXTS
 from qa_agent_pipeline.telegram_bot import Bot, TelegramApi
 from test_telegram import FakeTelegram, press, send_and_run, wait_until
 
 TEXT = {"text": "Users can log in with email and password and reset it."}
+
+RU = {1: "ru"}  # this chat has chosen its language
 
 
 @pytest.fixture
@@ -45,7 +48,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(bot_mod, "capture", cards)
     monkeypatch.setattr(bot_mod, "signed_in", lambda: True)
     t = FakeTelegram()
-    return Bot(TelegramApi("TOKEN", t), FakeProvider(), {1}, tmp_path, publish=True), t, log, details
+    return Bot(TelegramApi("TOKEN", t), FakeProvider(), {1}, tmp_path, publish=True, languages=RU), t, log, details
 
 
 def test_each_target_is_published_after_its_step_with_a_picture(world):
@@ -105,7 +108,7 @@ def test_without_a_picture_the_keys_are_still_sent(world, monkeypatch):
 
 def test_publishing_is_off_unless_the_owner_turns_it_on(tmp_path, monkeypatch):
     t = FakeTelegram()
-    bot = Bot(TelegramApi("TOKEN", t), FakeProvider(), {1}, tmp_path)
+    bot = Bot(TelegramApi("TOKEN", t), FakeProvider(), {1}, tmp_path, languages=RU)
     bot.handle({"message": {"chat": {"id": 1}, **TEXT}})
     assert "pub" not in t.buttons()
     press(bot, "pub:" + bot.sessions[1].id)  # a forged button
@@ -118,16 +121,17 @@ def test_publishing_is_off_unless_the_owner_turns_it_on(tmp_path, monkeypatch):
 def test_the_greeting_says_what_the_bot_is_for_and_whether_it_publishes(world, tmp_path):
     bot, t, _, _ = world
     bot.handle({"message": {"chat": {"id": 1}, "text": "/start"}})
-    assert "помощник тестировщика" in t.texts()[-1] and bot_mod.PUBLISH_ON in t.texts()[-1] and "example" in t.buttons()
+    assert "помощник тестировщика" in t.texts()[-1] and TEXTS["ru"]["publish.on"] in t.texts()[-1] and "example" in t.buttons()
     quiet = FakeTelegram()
-    Bot(TelegramApi("TOKEN", quiet), FakeProvider(), {1}, tmp_path).handle({"message": {"chat": {"id": 1}, "text": "/start"}})
-    assert bot_mod.PUBLISH_OFF in quiet.texts()[-1]
+    Bot(TelegramApi("TOKEN", quiet), FakeProvider(), {1}, tmp_path, languages=RU).handle({"message": {"chat": {"id": 1}, "text": "/start"}})
+    assert TEXTS["ru"]["publish.off"] in quiet.texts()[-1]
 
 
 def test_the_descriptions_fit_the_limits_of_telegram(world):
     bot, t, _, _ = world
     bot.prepare()
-    assert len(bot_mod.ABOUT) <= 512 and len(bot_mod.ABOUT_SHORT) <= 120
+    for texts in TEXTS.values():
+        assert len(texts["about"]) <= 512 and len(texts["about.short"]) <= 120
     assert t.sent("setMyDescription") and t.sent("setMyShortDescription")
 
 

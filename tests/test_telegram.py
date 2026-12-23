@@ -10,6 +10,8 @@ from qa_agent_pipeline.providers import FakeProvider
 from qa_agent_pipeline.telegram_bot import Bot, TelegramApi
 
 
+RU = {1: "ru", 2: "ru"}  # these chats have chosen their language
+
 class FakeTelegram:
     """Records every request and answers like the Telegram Bot API."""
 
@@ -46,7 +48,7 @@ class FakeTelegram:
 
 
 def make_bot(tmp_path, transport, allowed=frozenset({1})):
-    return Bot(TelegramApi("TOKEN", transport), FakeProvider(), set(allowed), tmp_path)
+    return Bot(TelegramApi("TOKEN", transport), FakeProvider(), set(allowed), tmp_path, languages=RU)
 
 
 def press(bot, data, chat=1):
@@ -81,7 +83,7 @@ def send_and_run(bot, transport, message, action="all"):
 
 def test_refuses_to_start_without_an_allow_list(tmp_path):
     with pytest.raises(ConfigError):
-        Bot(TelegramApi("T", FakeTelegram()), FakeProvider(), set(), tmp_path)
+        Bot(TelegramApi("T", FakeTelegram()), FakeProvider(), set(), tmp_path, languages=RU)
 
 
 def test_ignores_chats_that_are_not_allowed(tmp_path):
@@ -199,7 +201,7 @@ def test_stopped_run_sends_the_review_and_the_reason(tmp_path):
             return out
 
     t = FakeTelegram()
-    bot = Bot(TelegramApi("TOKEN", t), Blocker(), {1}, tmp_path)
+    bot = Bot(TelegramApi("TOKEN", t), Blocker(), {1}, tmp_path, languages=RU)
     send_and_run(bot, t, {"text": "Users can log in with an email and a password."})
     assert t.file_names() == ["review.md"]
     last = t.texts()[-1]
@@ -293,7 +295,7 @@ def test_cancel_and_second_document_during_a_model_call(tmp_path):
             return super().complete(system, prompt, **k)
 
     t = FakeTelegram()
-    bot = Bot(TelegramApi("TOKEN", t), Slow(), {1}, tmp_path)
+    bot = Bot(TelegramApi("TOKEN", t), Slow(), {1}, tmp_path, languages=RU)
     session = send_and_run(bot, t, TEXT, "steps")
     assert entered.wait(5)
     bot.handle({"message": {"chat": {"id": 1}, **TEXT}})
@@ -319,7 +321,7 @@ def test_a_failed_step_can_be_repeated(tmp_path):
             return super().complete(system, prompt, **k)
 
     t = FakeTelegram()
-    bot = Bot(TelegramApi("TOKEN", t), FailsOnce(), {1}, tmp_path)
+    bot = Bot(TelegramApi("TOKEN", t), FailsOnce(), {1}, tmp_path, languages=RU)
     session = send_and_run(bot, t, TEXT, "steps")
     wait_until(lambda: "rest" in t.buttons())
     press(bot, t.buttons()["rest"])
@@ -353,7 +355,7 @@ def test_buttons_from_other_chats_are_ignored(tmp_path):
 def test_the_limit_per_minute_warns_once_and_then_ignores(tmp_path):
     now = [0.0]
     t = FakeTelegram()
-    bot = Bot(TelegramApi("TOKEN", t), FakeProvider(), {1, 2}, tmp_path, per_minute=2)
+    bot = Bot(TelegramApi("TOKEN", t), FakeProvider(), {1, 2}, tmp_path, per_minute=2, languages=RU)
     bot.limit.clock = lambda: now[0]
     status = {"message": {"chat": {"id": 1}, "text": "/status"}}
     for _ in range(5):
@@ -378,7 +380,7 @@ def test_a_wrong_limit_is_refused(monkeypatch, value):
 def test_prepare_refuses_a_rejected_token_and_publishes_the_menu(tmp_path):
     t = FakeTelegram()
     make_bot(tmp_path, t).prepare()
-    assert [c["command"] for c in json.loads(t.sent("setMyCommands")[0])["commands"]] == ["start", "example", "status", "cancel", "help"]
+    assert [c["command"] for c in json.loads(t.sent("setMyCommands")[0])["commands"]] == ["start", "example", "status", "cancel", "language", "help"]
 
     def rejected(method, url, headers, body):
         return 401, json.dumps({"ok": False, "description": "Unauthorized"}).encode(), {}
@@ -416,7 +418,7 @@ def test_the_client_works_with_the_real_transport(tmp_path, monkeypatch):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setattr(telegram_api, "API", f"http://127.0.0.1:{server.server_port}")
     try:
-        bot = Bot(TelegramApi("TOKEN"), FakeProvider(), {1}, tmp_path)
+        bot = Bot(TelegramApi("TOKEN"), FakeProvider(), {1}, tmp_path, languages=RU)
         assert bot.prepare() == "demo_bot"
         bot.handle({"message": {"chat": {"id": 1}, "document": {"file_id": "F", "file_name": "req.md", "file_size": 46}}})
         session = bot.sessions[1]
@@ -431,7 +433,7 @@ def test_the_client_works_with_the_real_transport(tmp_path, monkeypatch):
 
 def test_only_one_run_at_a_time_for_all_chats(tmp_path):
     t = FakeTelegram()
-    bot = Bot(TelegramApi("TOKEN", t), FakeProvider(), {1, 2}, tmp_path)
+    bot = Bot(TelegramApi("TOKEN", t), FakeProvider(), {1, 2}, tmp_path, languages=RU)
     first = send_and_run(bot, t, TEXT, "steps")
     wait_until(lambda: "next" in t.buttons())
     bot.handle({"message": {"chat": {"id": 2}, **TEXT}})
@@ -492,7 +494,7 @@ def test_a_text_that_is_not_requirements_reaches_no_agent(tmp_path, answer):
             return LLMResponse(answer, "fake", "fake-1")
 
     t, provider = FakeTelegram(), Filter()
-    bot = Bot(TelegramApi("TOKEN", t), provider, {1}, tmp_path)
+    bot = Bot(TelegramApi("TOKEN", t), provider, {1}, tmp_path, languages=RU)
     send_and_run(bot, t, {"text": "Turn on the firewall and update the system."})
     assert len(provider.calls) == 1 and not t.sent("sendDocument") and run_status(tmp_path) == "stopped"
     assert t.texts()[-1].startswith("Не принято") and answer not in t.texts()[-1]
@@ -500,7 +502,7 @@ def test_a_text_that_is_not_requirements_reaches_no_agent(tmp_path, answer):
 
 def test_the_intake_check_gets_masked_text(tmp_path):
     t, provider = FakeTelegram(), FakeProvider()
-    bot = Bot(TelegramApi("TOKEN", t), provider, {1}, tmp_path)
+    bot = Bot(TelegramApi("TOKEN", t), provider, {1}, tmp_path, languages=RU)
     send_and_run(bot, t, {"text": "Users can log in. Support: help@corp.com."})
     system, prompt = provider.calls[0]
     assert "agent_id: intake" in system and "help@corp.com" not in prompt

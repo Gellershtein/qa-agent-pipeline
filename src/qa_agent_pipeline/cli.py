@@ -63,6 +63,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--provider", choices=PROVIDER_NAMES, help="default: R2T_PROVIDER or claude")
     run.add_argument("--on-injection", choices=POLICIES, help="flag: only report injection findings; stop: end the run on a high or critical one; strict: on a medium one too (default: R2T_ON_INJECTION or flag)")
     run.add_argument("--out", default="runs", help="output directory (default: runs)")
+    run.add_argument("--language", choices=("ru", "en"), default="", help="language of the artifacts (default: the language of the requirements)")
     run.add_argument("--keep-pii", action="store_true", help="do not mask personal data and secrets before sending to the model")
     run.add_argument("--publish", nargs="*", metavar="TARGET",
                      help="after a clean run, publish to jira and/or qase (no target = both): Jira first, then Qase; a dry run unless --apply")
@@ -315,7 +316,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             requirements = FileSource(args.source).load()
         result = run_pipeline(requirements, provider, args.out, source="cli", mask=not args.keep_pii,
-                              on_injection=args.on_injection or policy_from_env())
+                              on_injection=args.on_injection or policy_from_env(), language=args.language)
     except HumanEscalation as exc:
         print(f"Stopped for a human decision: {exc}", file=sys.stderr)
         return 2
