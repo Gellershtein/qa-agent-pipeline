@@ -27,7 +27,7 @@ from urllib.parse import urlparse
 from .agents import AGENTS, AgentSpec
 from .autotests import MISSING_FILE
 from .bot_about import document, pages
-from .bot_texts import CHOOSE, DEFAULT, LANGUAGES, localized, numbers, tr
+from .bot_texts import CHOOSE, DEFAULT, KEYS, LANGUAGES, localized, numbers, tr
 from .connectors.errors import ApiError, ConfigError
 from .connectors.http import Transport, env, http_timeout, redact, urllib_transport
 from .counts import count_rows
@@ -52,6 +52,9 @@ BOT_DEFAULT_POLICY = "strict"
 
 COMMANDS = ("start", "about", "example", "status", "cancel", "language", "help")  # the menu next to the input field
 GUEST_COMMANDS = ("start", "about", "language")  # the menu of everybody who is not on the allow-list
+# The keyboard under the input field, by rows.
+KEYBOARD = (("example", "status"), ("about", "language"), ("cancel", "help"))
+GUEST_KEYBOARD = (("about", "language"),)
 GUEST_PER_MINUTE = 15  # messages and buttons served per guest in a minute
 GUESTS_PER_MINUTE = 90  # and of all guests together
 LANGUAGE_FILE = "bot-languages.json"  # in the folder of the runs: chat id -> language, so a restart does not ask again
@@ -346,8 +349,10 @@ class Bot:
         if session:
             session.language = code
         held = self.held.pop(chat_id, None)
+        if first and held and self.requirements_from(held):  # no greeting follows, so the keyboard comes with a short message
+            self.say(chat_id, self.tr(chat_id, "language.set"), keys=True)
         if not first:
-            self.say(chat_id, self.tr(chat_id, "language.later" if self._running(chat_id) else "language.set"))
+            self.say(chat_id, self.tr(chat_id, "language.later" if self._running(chat_id) else "language.set"), keys=True)
             if session and not session.thread:  # the menu with the start buttons in the new language
                 self._offer(chat_id, session.parts, session.is_example)
         elif held and (held.get("text") or "").startswith("/"):
@@ -359,11 +364,15 @@ class Bot:
 
     # --- messages to the chat ---
 
-    def say(self, chat_id: int, text: str, buttons: list[list[tuple[str, str]]] | None = None, quiet: bool = False) -> int | None:
-        """Send a masked plain-text message with optional rows of (label, callback data) buttons; returns the message id."""
+    def say(self, chat_id: int, text: str, buttons: list[list[tuple[str, str]]] | None = None, quiet: bool = False,
+            keys: bool = False) -> int | None:
+        """Send a masked plain-text message with optional rows of (label, callback data) buttons, or with the keyboard under the input
+        field (`keys`): Telegram accepts one of the two in a message. Returns the message id."""
         params: dict = {"chat_id": chat_id, "text": mask_pii(text)[0][:4000], "link_preview_options": {"is_disabled": True}}
         if buttons:
             params["reply_markup"] = _keyboard(buttons)
+        elif keys:
+            params["reply_markup"] = _keys(self.languages.get(chat_id, DEFAULT), KEYBOARD, "key.hint")
         if quiet:
             params["disable_notification"] = True
         self._bury(chat_id)
@@ -591,6 +600,7 @@ class Bot:
             return
         self._bury(chat_id)
         text = message.get("text") or ""
+        text = KEYS.get(text.strip(), text)
         if chat_id not in self.languages:
             self.held[chat_id] = message
             self.ask_language(chat_id)
@@ -611,11 +621,16 @@ class Bot:
         if not self.guest_limit.allow(chat_id)[0] or not self.all_guests.allow(0)[0]:
             return
         action, _, rest = ((query or {}).get("data") or "").partition(":")
+        text = (message.get("text") or "").strip() if not query else ""
         if action == "about":
             self.show_about(chat_id, rest, message.get("message_id"))
         elif action == "lang" and rest in LANGUAGES:
-            text = tr(rest, "guest", chat=chat_id)
-            self._show(chat_id, text, [[(tr(rest, "btn.about"), f"about:{rest}")]], message.get("message_id"))
+            self._drop_buttons(chat_id, message.get("message_id"))
+            self.api.call("sendMessage", {
+                "chat_id": chat_id, "text": tr(rest, "guest", chat=chat_id), "reply_markup": _keys(rest, GUEST_KEYBOARD, "key.hint.guest"),
+            })
+        elif KEYS.get(text) == "/about":  # the label tells the language, nothing about the guest has to be remembered
+            self.show_about(chat_id, next(code for code in LANGUAGES if tr(code, "key.about") == text))
         else:
             self.ask_language(chat_id)
         if query:
@@ -668,8 +683,7 @@ class Bot:
             publish = self.tr(chat_id, "publish.on" if self.publish else "publish.off")
             tests = self.tr(chat_id, "tests.on", hosts=", ".join(sorted(self.test_hosts))) if self.test_hosts else self.tr(chat_id, "tests.off")
             text = self.tr(chat_id, "welcome", publish=publish) if command == "/start" else self.tr(chat_id, "help", publish=publish, tests=tests)
-            language = self.languages.get(chat_id, DEFAULT)
-            self.say(chat_id, text, [[(self.tr(chat_id, "btn.example"), "example")], [(self.tr(chat_id, "btn.about"), f"about:{language}:new")]])
+            self.say(chat_id, text, keys=True)
         elif command == "/about":
             self.show_about(chat_id, self.languages.get(chat_id, DEFAULT))
         elif command == "/language":
@@ -748,8 +762,8 @@ class Bot:
             self._set_language(chat_id, rest)
         elif chat_id not in self.languages:
             self.ask_language(chat_id)
-        elif action == "about":  # from the greeting the list opens as a new message, so the greeting stays
-            self.show_about(chat_id, rest, None if rest.endswith(":new") else message.get("message_id"))
+        elif action == "about":
+            self.show_about(chat_id, rest, message.get("message_id"))
         elif action == "example":
             self._offer_example(chat_id)
         elif action == "fix":
@@ -929,6 +943,14 @@ def _menu(language: str, commands: tuple[str, ...] = COMMANDS) -> list[dict]:
 def _command(text: str) -> str:
     """`/status` of `/status@SomeBot now`."""
     return text.split()[0].split("@")[0].lower()
+
+
+def _keys(language: str, rows: tuple[tuple[str, ...], ...], hint: str) -> dict:
+    """The keyboard under the input field; the person can fold it with the icon next to the field."""
+    return {
+        "keyboard": [[{"text": tr(language, f"key.{key}")} for key in row] for row in rows],
+        "resize_keyboard": True, "input_field_placeholder": tr(language, hint),
+    }
 
 
 def _keyboard(rows: list[list[tuple[str, str]]]) -> dict:

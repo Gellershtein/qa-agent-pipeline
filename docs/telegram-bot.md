@@ -48,6 +48,9 @@ R2T_OPENAI_MODEL=<local model name> qa-agent-pipeline bot --provider openai-comp
 | `/language` | asks for the language again; the files of a run that is under way keep the old one |
 | `/cancel` | ends the run; a model call that is under way finishes first |
 
+The same actions are on a keyboard under the input field; the icon next to the field folds it. A guest has two keys there, the project and the language.
+The buttons that start or steer a run stay under their message, because they belong to one document.
+
 The bot serves one run at a time. While it runs, new requirements are refused, not queued. A run that waits an hour for a button is cancelled.
 Documents that have not started yet are kept in memory only and are gone after a restart. The language of a chat is kept in `bot-languages.json` in
 the folder of the runs.

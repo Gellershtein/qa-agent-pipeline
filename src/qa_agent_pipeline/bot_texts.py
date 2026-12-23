@@ -63,6 +63,15 @@ RU = {
     "limit": "Слишком много сообщений: не больше {n} в минуту. Подождите немного.",
     "language.set": "Готово, дальше на русском. Сменить язык: /language",
     "language.later": "Готово, дальше на русском. Файлы текущего прогона останутся на прежнем языке.",
+    # the keyboard under the input field: a press sends the label as a message
+    "key.example": "📄 Пример",
+    "key.status": "📊 Статус",
+    "key.about": "📚 О проекте",
+    "key.language": "🌐 Язык",
+    "key.cancel": "✖️ Отменить прогон",
+    "key.help": "❓ Помощь",
+    "key.hint": "Пришлите требования",
+    "key.hint.guest": "Выберите кнопку",
     # buttons
     "guest": (
         "👋 Привет! Это бот проекта qa-agent-pipeline. Он превращает требования к программе в ревью, задачи, тест-кейсы, автотесты и отчёт.\n\n"
@@ -71,10 +80,8 @@ RU = {
     ),
     "project.index": "📚 О проекте\n\nВыберите тему. Всё сразу можно скачать одним файлом.",
     "project.file": "📚 Всё о проекте одним файлом.",
-    "btn.about": "📚 О проекте",
     "btn.about.all": "📥 Скачать одним файлом",
     "btn.about.index": "☰ Темы",
-    "btn.example": "📄 Показать пример",
     "btn.all": "▶️ Запустить всё",
     "btn.pub": "📌 Запустить и завести в Jira и Qase",
     "btn.steps": "👣 По шагам",
@@ -230,6 +237,14 @@ EN = {
     "limit": "Too many messages: no more than {n} in a minute. Please wait a little.",
     "language.set": "Done, English from now on. Change the language: /language",
     "language.later": "Done, English from now on. The files of the current run stay in the previous language.",
+    "key.example": "📄 Sample",
+    "key.status": "📊 Status",
+    "key.about": "📚 About the project",
+    "key.language": "🌐 Language",
+    "key.cancel": "✖️ Cancel the run",
+    "key.help": "❓ Help",
+    "key.hint": "Send the requirements",
+    "key.hint.guest": "Choose a button",
     "guest": (
         "👋 Hi! This is the bot of the project qa-agent-pipeline. It turns software requirements into a review, tasks, test cases, autotests and a report.\n\n"
         "Only people on the allow-list can start a run. Everybody can read how it works: press \"About the project\".\n\n"
@@ -237,10 +252,8 @@ EN = {
     ),
     "project.index": "📚 About the project\n\nChoose a topic. You can also download everything as one file.",
     "project.file": "📚 Everything about the project in one file.",
-    "btn.about": "📚 About the project",
     "btn.about.all": "📥 Download as one file",
     "btn.about.index": "☰ Topics",
-    "btn.example": "📄 Show a sample",
     "btn.all": "▶️ Run everything",
     "btn.pub": "📌 Run and create in Jira and Qase",
     "btn.steps": "👣 Step by step",
@@ -372,6 +385,8 @@ LINES = {
     "- error:": "- ошибка в тесте (error):", "- draft helper not implemented:": "- черновик, действие не описано (draft):",
     "- missing input:": "- не хватает данных (missing-input):", "- skipped:": "- пропущены (skipped):",
 }
+# label of a key -> its command, in every language: the keyboard of a chat may still be in the previous one
+KEYS = {text: "/" + key[4:] for texts in TEXTS.values() for key, text in texts.items() if key.startswith("key.") and not key.startswith("key.hint")}
 _LINE_START = re.compile(r"^(- [a-z, ]+:)( \d+)$")
 
 

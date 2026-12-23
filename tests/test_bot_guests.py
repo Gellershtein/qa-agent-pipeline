@@ -4,7 +4,7 @@ import json
 import pytest
 
 from qa_agent_pipeline.bot_about import document, pages
-from qa_agent_pipeline.bot_texts import CHOOSE
+from qa_agent_pipeline.bot_texts import CHOOSE, KEYS, TEXTS
 from qa_agent_pipeline.providers import FakeProvider
 from qa_agent_pipeline.telegram_bot import GUEST_COMMANDS, GUEST_PER_MINUTE, GUESTS_PER_MINUTE, Bot, TelegramApi
 from test_telegram import FakeTelegram
@@ -37,16 +37,21 @@ def shown(t):
     return last["text"], [b["callback_data"] for row in last["reply_markup"]["inline_keyboard"] for b in row]
 
 
+def keys(t):
+    """The labels of the last keyboard under the input field."""
+    marks = [json.loads(b).get("reply_markup", {}) for b in t.sent("sendMessage")]
+    return [key["text"] for row in [m for m in marks if "keyboard" in m][-1]["keyboard"] for key in row]
+
+
 def test_a_guest_chooses_a_language_and_reads_the_pages(world):
     bot, t = world
     write(bot, text="/start")
     assert t.texts() == [CHOOSE]
     press(bot, "lang:en")
-    text, buttons = shown(t)
-    assert "allow-list" in text and str(GUEST) in text and buttons == ["about:en"]
-    press(bot, "about:en")
-    text, buttons = shown(t)
-    assert len(buttons) == len(pages("en")) + 1
+    text = t.texts()[-1]
+    assert "allow-list" in text and str(GUEST) in text and keys(t) == ["📚 About the project", "🌐 Language"]
+    write(bot, text="📚 About the project")
+    assert t.texts()[-1].startswith("📚 About the project") and len(t.buttons()) == 1
     press(bot, "about:en:2")
     text, buttons = shown(t)
     assert text.startswith(pages("en")[2][0]) and buttons == ["about:en:1", "about:en", "about:en:3"]
@@ -88,12 +93,27 @@ def test_groups_get_no_answer(world):
 def test_an_allowed_chat_reads_the_pages_without_losing_the_greeting(world):
     bot, t = world
     write(bot, chat=1, text="/start")
-    press(bot, t.buttons()["about"], chat=1)
+    assert keys(t) == ["📄 Пример", "📊 Статус", "📚 О проекте", "🌐 Язык", "✖️ Отменить прогон", "❓ Помощь"]
+    write(bot, chat=1, text="📚 О проекте")
     assert t.texts()[-1].startswith("📚 О проекте") and not t.sent("editMessageText")
     press(bot, "about:ru:0", chat=1)
     assert shown(t)[0].startswith(pages("ru")[0][0])
     write(bot, chat=1, text="/about")
     assert t.texts()[-1].startswith("📚 О проекте")
+
+
+def test_every_key_is_a_command_in_both_languages_and_never_requirements(tmp_path):
+    for language in ("ru", "en"):
+        t = FakeTelegram()
+        bot = Bot(TelegramApi("TOKEN", t), NoModel(), {1}, tmp_path, languages={1: "ru"})
+        write(bot, chat=1, text="Users can log in with email and password.")
+        for label, command in KEYS.items():
+            if label == TEXTS[language][f"key.{command[1:]}"] and command not in ("/cancel", "/example"):
+                write(bot, chat=1, text=label)
+        assert len(bot.sessions[1].parts) == 1
+        write(bot, chat=1, text=TEXTS[language]["key.cancel"])
+        assert bot.sessions == {}
+    assert len(KEYS) == 12
 
 
 def test_guests_see_a_short_menu_and_allowed_chats_the_full_one(world):
