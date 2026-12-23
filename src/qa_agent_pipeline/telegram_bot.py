@@ -66,7 +66,12 @@ MAX_TEST_PHOTOS = 3  # pictures of failed tests that go to the chat; the rest st
 PUBLISH_STEPS = {"tasks": "jira", "test-model": "qase"}
 DETAILS_WAIT = 240  # seconds the end of a run waits for the pictures of the single items
 MAX_ARCHIVE = 45_000_000  # bytes; Telegram accepts files up to 50 MB from a bot
-_URL = re.compile(r"https?://\S+")
+# Stops at brackets and quotes, so `[https://a.example](https://a.example)` gives two addresses, not one broken.
+_URL = re.compile(r"https?://[^\s\[\]()<>\"'`]+")
+# A question with buttons is sent again after a failure: without it the run could only end.
+ASK_ATTEMPTS = 5
+# How long after an unanswered question the values for signing in are still recognised and deleted (seconds).
+LATE_LOGIN = 3600
 MARKS = {"wait": "▫️", "run": "⏳", "done": "✅", "failed": "⚠️"}
 
 
@@ -217,7 +222,10 @@ def _people_from_env() -> tuple[set[int], frozenset[str]]:
 def tested_site(text: str, hosts: frozenset[str]) -> str:
     """The first https address in the requirements whose host the owner allowed, without its path; empty when there is none."""
     for url in _URL.findall(text):
-        parts = urlparse(url.rstrip(".,;:)>]\"'"))
+        try:
+            parts = urlparse(url.rstrip(".,;:"))
+        except ValueError:  # not an address after all
+            continue
         if parts.scheme == "https" and parts.netloc.lower() in hosts:
             return f"https://{parts.netloc.lower()}/"
     return ""
@@ -287,7 +295,15 @@ class ChatControl(RunControl):
             session.waiting = token
         try:
             rows = [[(label, f"{action}:{session.id}:{token}")] for label, action in choices]
-            self.bot.say(session.chat_id, text, [*rows, [(self.tr("btn.cancel"), f"cancel:{session.id}")]])
+            for attempt in range(1, ASK_ATTEMPTS + 1):
+                try:
+                    self.bot.say(session.chat_id, text, [*rows, [(self.tr("btn.cancel"), f"cancel:{session.id}")]])
+                    break
+                except ApiError:
+                    if attempt == ASK_ATTEMPTS:
+                        raise
+                    session.cancelled.wait(self.bot.ask_pause * attempt)
+                    self._check_cancelled(spec)
             self._check_cancelled(spec)  # a cancel that arrived just before `waiting` was set
             decision = session.decisions.get(timeout=self.bot.decision_timeout)
         except queue.Empty:
@@ -315,6 +331,8 @@ class Bot:
         self.people = self._load_people()  # user name -> chat id
         self.allowed |= set(self.people.values())
         self.login_timeout: float = LOGIN_TIMEOUT
+        self.ask_pause: float = 3.0  # seconds before a question is sent again, longer after each failure
+        self.late_logins: dict[int, tuple[int, float]] = {}  # chat id -> (lines of the values nobody sent in time, until when)
         self.sessions: dict[int, Session] = {}  # chat id -> its current document
         self.lock = threading.Lock()  # guards `sessions` and `Session.waiting`
         self.limit = RateLimit(per_minute)
@@ -546,6 +564,8 @@ class Bot:
         finally:
             with self.lock:
                 session.login = ()
+        if not values:
+            self.late_logins[session.chat_id] = (len(names), time.monotonic() + LATE_LOGIN)
         if values is not None:
             self._say_quietly(session.chat_id, tr(language, "login.taken" if values else "login.none"))
         return values
@@ -681,6 +701,10 @@ class Bot:
         if session and session.login and text and not text.startswith("/"):
             self._on_login(session, text, message.get("message_id"))
             return
+        if self._is_late_login(chat_id, text):
+            self._delete_login(chat_id, message.get("message_id"))
+            self.say(chat_id, self.tr(chat_id, "login.late"))
+            return
         if chat_id not in self.languages:
             self.held[chat_id] = message
             self.ask_language(chat_id)
@@ -692,22 +716,37 @@ class Bot:
     def _on_login(self, session: Session, text: str, message_id: int | None) -> None:
         """Take the values the tests wait for and delete the message that carried them. They are not logged, saved or shown to a model."""
         chat_id = session.chat_id
-        try:
-            self.api.call("deleteMessage", {"chat_id": chat_id, "message_id": message_id})
-        except ApiError:
-            self._say_quietly(chat_id, self.tr(chat_id, "login.undeleted"))
+        self._delete_login(chat_id, message_id)
         values = [line.strip() for line in text.splitlines() if line.strip()]
         with self.lock:
             names = session.login
             fits = len(values) == len(names) and all(len(v) >= 4 for v in values)
             if names and fits:
                 session.login = ()
-        if not names:
+        if not names:  # the wait ended a moment ago
+            self.say(chat_id, self.tr(chat_id, "login.late"))
             return
         if fits:
             session.login_answer.put(dict(zip(names, values)))
         else:
             self.say(chat_id, self.tr(chat_id, "login.wrong", n=len(names), names="\n".join(names)))
+
+    def _delete_login(self, chat_id: int, message_id: int | None) -> None:
+        """Delete a message with values for signing in; ask the person to do it when Telegram refuses."""
+        try:
+            self.api.call("deleteMessage", {"chat_id": chat_id, "message_id": message_id})
+        except ApiError:
+            self._say_quietly(chat_id, self.tr(chat_id, "login.undeleted"))
+
+    def _is_late_login(self, chat_id: int, text: str) -> bool:
+        """Does the message look like the values that the tests no longer wait for: as many lines, each one word, no address?"""
+        count, until = self.late_logins.get(chat_id, (0, 0.0))
+        if not count or time.monotonic() > until:
+            return False
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        return len(lines) == count and all(
+            len(line) >= 4 and len(line.split()) == 1 and "://" not in line and not line.startswith("/") for line in lines
+        )
 
     def _on_guest(self, chat_id: int, query: dict | None, message: dict) -> None:
         """Serve a person who is not on the allow-list: a choice of language, a greeting and the pages about the project.
@@ -942,8 +981,8 @@ class Bot:
     def _work(self, session: Session) -> None:
         """Body of the run's thread: run the pipeline and tell the chat how it ended. Never raises."""
         text, buttons = "", None
-        self._say_quietly(session.chat_id, tr(session.language, "checking"))
         try:
+            self._say_quietly(session.chat_id, tr(session.language, "checking"))
             result = run_pipeline(
                 session.requirements, self.provider, self.out_dir,
                 on_injection=policy_from_env(BOT_DEFAULT_POLICY, "TELEGRAM_ON_INJECTION"), control=ChatControl(self, session),
