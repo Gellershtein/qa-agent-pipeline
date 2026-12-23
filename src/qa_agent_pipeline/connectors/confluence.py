@@ -56,6 +56,7 @@ class _StorageToText(HTMLParser):
         self.lists: list[list] = []
         self.tables: list[dict] = []
         self.images: list[dict] = []
+        self.links: list[dict] = []
         self.tasks: list[dict] = []
         self.params: list[str] = []
         self.skip = 0
@@ -115,10 +116,24 @@ class _StorageToText(HTMLParser):
             self.bufs.append([])
         elif tag == "ac:task-body":
             self.bufs.append([])
+        elif tag in ("del", "s", "strike"):  # struck out text is no longer valid; without a mark it reads as valid
+            self._w("~~")
+        elif tag == "sup":
+            self._w("^")
+        elif tag == "time":
+            self._w(a.get("datetime") or "")
+        elif tag == "ac:emoticon":
+            self._w(a.get("ac:emoji-fallback") or f"({a.get('ac:name') or 'emoji'})")
+        elif tag == "ac:link":
+            self.links.append({"title": "", "buf": self.bufs[-1], "at": len(self.bufs[-1])})
+        elif tag in ("ri:page", "ri:blog-post") and self.links:
+            self.links[-1]["title"] = a.get("ri:content-title") or ""
         elif tag == "ac:image":
             self.images.append({"name": ""})
         elif tag == "ri:attachment" and self.images:
             self.images[-1]["name"] = a.get("ri:filename", "")
+        elif tag == "ri:attachment" and self.links:
+            self.links[-1]["title"] = a.get("ri:filename") or ""
         elif tag == "ri:url" and self.images and not self.images[-1]["name"]:
             self.images[-1]["name"] = a.get("ri:value", "")
         elif tag == "blockquote":
@@ -167,6 +182,12 @@ class _StorageToText(HTMLParser):
         elif tag == "ac:task" and self.tasks:
             task = self.tasks.pop()
             self._w(f"\n- [{'x' if task['done'] else ' '}] {task['body']}")
+        elif tag in ("del", "s", "strike"):
+            self._w("~~")
+        elif tag == "ac:link" and self.links:
+            link = self.links.pop()
+            if not "".join(link["buf"][link["at"]:]).strip():  # no text of its own: Confluence shows the title of the page
+                self._w(link["title"])
         elif tag == "ac:image" and self.images:
             self._w(f"[image: {self.images.pop()['name'] or 'unnamed'}]")
         elif tag == "blockquote" and len(self.bufs) > 1:
