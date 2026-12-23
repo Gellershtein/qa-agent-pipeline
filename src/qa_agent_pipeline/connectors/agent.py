@@ -17,7 +17,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from ..providers._cli import clean_env, run_cli
+from ..providers._cli import claude_env, run_cli
 from ..providers.base import ProviderError
 from .errors import ApiError, ConfigError, PartialFailure
 
@@ -128,7 +128,7 @@ def claude_runner(
         argv += ["--strict-mcp-config", "--mcp-config", config]
         try:
             for attempt in range(1, _CONNECT_ATTEMPTS + 1):
-                answer, repeat = read_stream(run_cli(argv, prompt, env=clean_env()), allowed)
+                answer, repeat = read_stream(run_cli(argv, prompt, env=claude_env()), allowed)
                 if not repeat:
                     return answer
                 if attempt < _CONNECT_ATTEMPTS:
