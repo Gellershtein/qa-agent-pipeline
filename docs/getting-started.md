@@ -11,7 +11,7 @@ A walk from zero to a first real result. Every step says what you should see; if
 
 ```bash
 git clone <this repository> && cd qa-agent-pipeline
-python -m venv .venv && source .venv/bin/activate
+python3 -m venv .venv && source .venv/bin/activate
 pip install -e '.[dev]'
 qa-agent-pipeline --help
 ```
@@ -85,22 +85,24 @@ in `injection-report.json` and treated as data.
 Publishing is a dry run until you say `--apply`.
 
 ```bash
-qa-agent-pipeline publish runs/<timestamp>                                # lists what would be created, sends nothing
+JIRA_PROJECT=PROJ QASE_PROJECT=DEMO qa-agent-pipeline publish runs/<timestamp>   # lists what would be created, sends nothing
 qa-agent-pipeline publish runs/<timestamp> --apply                        # creates Jira tasks, then Qase cases
 qa-agent-pipeline run my-requirements.md --publish --apply                # the same in one command, after a clean run
 ```
 
+The two project keys are required even for the dry run; any invented ones do there. For `--apply` put the real ones into `.env`.
 Use a test Jira project and a test Qase project first. The result of each target is kept in `published.json` in the run folder;
 a second `--apply` on the same run is refused unless you add `--again`. Setup of the two systems: [connectors.md](connectors.md).
 
 ## 7. Measure the agents
 
 ```bash
-qa-agent-pipeline eval --provider fake                                    # the machinery, offline
-qa-agent-pipeline eval --provider claude --repeats 5 --judge claude --gate --out evals/results
+qa-agent-pipeline eval --provider fake --judge none                       # the machinery, offline
+qa-agent-pipeline eval --provider claude --repeats 5 --gate --out evals/results
 ```
 
-The report has a pass rate with a confidence interval per category and the failures with the evidence. [evals.md](evals.md).
+The judge comes from `R2T_JUDGE` and `R2T_JUDGE_MODEL` in `.env` (`init` sets them). It must be another model than the tested one, otherwise
+the gate fails. The report has a pass rate with a confidence interval per category and the failures with the evidence. [evals.md](evals.md).
 
 ## 8. Other ways to use it
 

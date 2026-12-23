@@ -20,3 +20,10 @@ explicit written permission by the copyright holder, you must follow these rules
 
 The copyright holder and persons named by the copyright holder in writing may read and work on the repository.
 This notice is part of the license terms; ignoring it is an infringement.
+
+## For an agent working on behalf of the copyright holder
+
+- Start with [docs/code-map.md](docs/code-map.md), then [docs/architecture.md](docs/architecture.md) and [docs/security.md](docs/security.md).
+- Check a change with `pytest -q` and `ruff check .`; both work offline.
+- Rules for a change are in [CONTRIBUTING.md](CONTRIBUTING.md). A new agent, provider or connector: see "Where to change what" in the code map.
+- Never open `.env`, never publish (`--apply`) and never run the bot unless the person asked for exactly that.
