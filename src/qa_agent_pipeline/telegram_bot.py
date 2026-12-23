@@ -66,6 +66,8 @@ TEST_TIMEOUT = 600  # seconds for all tests of a run
 MAX_TEST_PHOTOS = 3  # pictures of failed tests that go to the chat; the rest stays in the run folder
 # Step after which something can be published, and where to.
 PUBLISH_STEPS = {"tasks": "jira", "test-model": "qase"}
+# Start buttons that end the run early, and the last agent of each: the autotests take most of the time and are not always needed.
+SHORT_RUNS = {"cases": "test-model", "check": "review"}
 DETAILS_WAIT = 240  # seconds the end of a run waits for the pictures of the single items
 MAX_ARCHIVE = 45_000_000  # bytes; Telegram accepts files up to 50 MB from a bot
 # Stops at brackets and quotes, so `[https://a.example](https://a.example)` gives two addresses, not one broken.
@@ -123,6 +125,7 @@ class Session:
     by_step: bool = False  # wait for a button after every step
     test_url: str = ""  # allowed site of the requirements; its tests are executed at the end
     publish: bool = False  # create the tasks and cases without asking at each of them
+    stop_after: str | None = None  # the last agent of a short run
     thread: threading.Thread | None = None  # set when the run has started
     cancelled: threading.Event = field(default_factory=threading.Event)
     waiting: str = ""  # token of the question that is open now; a button with another token is out of date
@@ -143,10 +146,15 @@ class Session:
         """True while there is nothing to review yet, for example only the address of a site."""
         return len(_URL.sub("", self.requirements).strip()) < MIN_TEXT
 
+    def steps(self) -> tuple[AgentSpec, ...]:
+        """The agents of this run, in order."""
+        ids = [a.id for a in AGENTS]
+        return tuple(AGENTS[: ids.index(self.stop_after) + 1 if self.stop_after else len(ids)])
+
     def progress(self) -> str:
         """The list of steps with their state."""
         lines = []
-        for a in AGENTS:
+        for a in self.steps():
             lines.append(f"{MARKS[self.marks[a.id]]} {step_name(a, self.language)}")
             target = PUBLISH_STEPS.get(a.id, "")
             if target and (self.publish or target in self.marks):
@@ -265,7 +273,8 @@ class ChatControl(RunControl):
         self.bot.send_step(self.session, spec, path)
         self.bot.show_progress(self.session)
         self._check_cancelled(spec)
-        following = AGENTS[AGENTS.index(spec) + 1:]
+        steps = self.session.steps()
+        following = steps[steps.index(spec) + 1:]
         can_publish = self.bot.publish and spec.id in PUBLISH_STEPS
         decision = ""
         if self.session.by_step and following:
@@ -880,7 +889,7 @@ class Bot:
             except ApiError:
                 self._drop_buttons(chat_id, old.menu_id)  # too old to delete
         cancel = [(self.tr(chat_id, "btn.cancel"), f"cancel:{session.id}")]
-        start = [[(self.tr(chat_id, f"btn.{way}"), f"{way}:{session.id}")] for way in ("all", "pub", "steps") if way != "pub" or self.publish]
+        start = [[(self.tr(chat_id, f"btn.{way}"), f"{way}:{session.id}")] for way in ("all", *SHORT_RUNS, "pub", "steps") if way != "pub" or self.publish]
         kinds = {"": self.tr(chat_id, "part.message"), "link": self.tr(chat_id, "part.link")}
         names = ", ".join(kinds.get(name, name) for name, _ in parts)
         if is_example:
@@ -926,8 +935,8 @@ class Bot:
             session = self.sessions.get(chat_id)
             if not session or session.id != session_id:
                 note = self.tr(chat_id, "button.old")
-            elif action in ("all", "steps") or (action == "pub" and self.publish):
-                if not self._start(session, by_step=action == "steps", publish=action == "pub"):
+            elif action in ("all", "steps", *SHORT_RUNS) or (action == "pub" and self.publish):
+                if not self._start(session, by_step=action == "steps", publish=action == "pub", stop_after=SHORT_RUNS.get(action)):
                     note, busy = self.tr(chat_id, "busy.other"), True
             elif action == "cancel":
                 self._cancel(chat_id)
@@ -977,14 +986,14 @@ class Bot:
         else:
             self.say(chat_id, self.tr(chat_id, "cancel.later"))
 
-    def _start(self, session: Session, by_step: bool, publish: bool = False) -> bool:
+    def _start(self, session: Session, by_step: bool, publish: bool = False, stop_after: str | None = None) -> bool:
         """Start the run in a background thread. Returns False while any run is active: the bot serves one at a time,
         because parallel runs would only slow each other down on a local model."""
         with self.lock:
             if any(s.thread for s in self.sessions.values()):
                 return False
-            session.by_step, session.publish = by_step, publish
-            session.test_url = tested_site(session.requirements, self.test_hosts)
+            session.by_step, session.publish, session.stop_after = by_step, publish, stop_after
+            session.test_url = "" if stop_after else tested_site(session.requirements, self.test_hosts)
             session.thread = threading.Thread(target=self._work, args=(session,), daemon=True)
         session.thread.start()
         return True
@@ -998,11 +1007,12 @@ class Bot:
                 session.requirements, self.provider, self.out_dir,
                 on_injection=policy_from_env(BOT_DEFAULT_POLICY, "TELEGRAM_ON_INJECTION"), control=ChatControl(self, session),
                 source="telegram", intake=True, language=session.language, orchestrator=orchestrator_from_env(),
+                stop_after=session.stop_after,
             )
             if session.test_url and not session.cancelled.is_set():
                 self.run_generated_tests(session, result.run_dir)
             self.send_details(session, result.run_dir)
-            text = _summary(result, session.language)
+            text = _summary(result, session.language, short=session.stop_after is not None)
         except RunCancelled:
             text = tr(session.language, "run.cancelled")
         except (NotRequirements, InjectionStop):  # no details: they would only help to rephrase an attack
@@ -1114,9 +1124,9 @@ def _keyboard(rows: list[list[tuple[str, str]]]) -> dict:
     return {"inline_keyboard": [[{"text": label, "callback_data": data} for label, data in row] for row in rows]}
 
 
-def _summary(result: RunResult, language: str) -> str:
+def _summary(result: RunResult, language: str, short: bool = False) -> str:
     """The closing message of a finished run."""
-    text = tr(language, "run.done")
+    text = tr(language, "run.done.short" if short else "run.done")
     if result.pii.total:
         text += tr(language, "run.masked", n=result.pii.total)
     if result.missing_inputs:

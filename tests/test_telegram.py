@@ -235,7 +235,7 @@ def test_nothing_runs_before_a_start_button(tmp_path):
     t = FakeTelegram()
     bot = make_bot(tmp_path, t)
     bot.handle({"message": {"chat": {"id": 1}, **TEXT}})
-    assert set(t.buttons()) == {"all", "steps", "cancel"} and not list(tmp_path.iterdir())
+    assert set(t.buttons()) == {"all", "cases", "check", "steps", "cancel"} and not list(tmp_path.iterdir())
     press(bot, t.buttons()["cancel"])
     assert "Отменено" in t.texts()[-1] and not bot.sessions and not list(tmp_path.iterdir())
 
