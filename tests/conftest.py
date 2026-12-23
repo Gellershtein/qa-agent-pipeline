@@ -17,3 +17,5 @@ def no_personal_configuration(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("R2T_BROWSER_PROFILE", str(tmp_path_factory.getbasetemp() / "no-profile"))
     # a lost connection is tried again at once
     monkeypatch.setattr("qa_agent_pipeline.telegram_api.RETRY_PAUSES", (0, 0))
+    # nobody answers the questions of the review in most tests: go on at once
+    monkeypatch.setattr("qa_agent_pipeline.telegram_bot.QUESTIONS_TIMEOUT", 0.01)

@@ -39,8 +39,20 @@ R2T_OPENAI_MODEL=<local model name> qa-agent-pipeline bot --provider openai-comp
    When the tests sign in, the bot first asks the person for the user name and the password. It deletes the message, keeps the values in memory until
    the tests end and does not use `R2T_SETTING_<NAME>`. After 10 minutes, or with the button, the tests start without them.
    Values that arrive within an hour after the question has closed are deleted too and never become requirements.
-7. When a step fails, a button repeats it. After a blocker the bot sends `review.md`, lists the blockers and open questions and asks for corrected
-   requirements; another button closes the run.
+7. When a step fails, a button repeats it. After a blocker the bot sends `review.md` and lists the blockers and open questions. They can be answered
+   in the chat (see below) or in corrected requirements; another button closes the run.
+
+### Answering the review
+
+After the review the bot shows its open questions and waits three minutes. A person can go on, press the answer button or simply write a message;
+when nobody does anything, the run goes on by itself. The message may answer some of the questions or correct a requirement.
+
+The answers do not change the original text. They are added after it as a section of clarifications together with the questions they name (`Q-1`, `F-1`, "question 1", or a number at the start of a line), the bot sends the
+new document back, and a new run starts from the review with the same choice of steps. The answers pass the same masking, injection scan and intake
+check as the requirements; when they are refused, the bot says so and asks again. The questions are asked once, only a blocker stops the run again.
+A blocker is answered the same way but never skipped: without an answer the run stays stopped.
+An answer may be a new requirement with gaps of its own ("the cart is kept for 7 days"), so the second review can stop on it; it is answered in the
+same way. The page in Confluence is not changed.
 
 | Command | What it does |
 |---|---|

@@ -91,6 +91,29 @@ RU = {
     "btn.next": "▶️ Дальше",
     "btn.rest": "⏩ Всё до конца",
     "btn.retry": "🔁 Повторить шаг",
+    "btn.go": "▶️ Продолжить без ответов",
+    "btn.answer": "💬 Ответить на вопросы",
+    "ask.questions": (
+        "💬 У рецензента есть вопросы. Ответьте одним сообщением, и я учту ответы в требованиях. Можно не на все, можно сразу исправить "
+        "требование: «R-2: не больше 20 штук».\n\n{questions}\n\nЕсли за {minutes} мин никто не ответит, продолжу сам."
+    ),
+    "answers.send": "Напишите ответы одним сообщением, например:\nQ-1: да, округляем вверх\nR-2: не больше 20 штук",
+    "answers.none": "Ответов нет, продолжаю без них.",
+    "answers.offer": "На вопросы можно ответить: добавлю ответы к требованиям и проверю их ещё раз.",
+    "answers.restart": "Ответы получены. Добавляю их к требованиям и начинаю с ревью.",
+    "answers.taken": "📝 Требования с вашими ответами, они в конце. Исходный текст не изменён.",
+    "answers.busy": "Сейчас идёт другой прогон. Ответы не приняты, пришлите их, когда он закончится.",
+    "answers.refused": (
+        "Ответы не приняты: часть текста похожа на указание мне, а не на правило для продукта. "
+        "Пишите только, как должен работать продукт, а вопросы без ответа просто пропустите."
+    ),
+    "part.answers": "ответы",
+    "answers.section": (
+        "## Уточнения к требованиям\n\nГде уточнение расходится с текстом выше, продукт работает по уточнению. "
+        "Новое значение действует и во всех правилах и сообщениях выше, где стоит прежнее."
+    ),
+    "answers.questions": "Что было неясно:",
+    "answers.answers": "Как должно быть:",
     "btn.fix": "✏️ Прислать исправленные требования",
     "btn.stop": "⏹ Остановить прогон",
     "btn.publish.jira": "📌 Завести задачи в Jira",
@@ -279,6 +302,29 @@ EN = {
     "btn.next": "▶️ Next",
     "btn.rest": "⏩ Run to the end",
     "btn.retry": "🔁 Repeat the step",
+    "btn.go": "▶️ Go on without answers",
+    "btn.answer": "💬 Answer the questions",
+    "ask.questions": (
+        "💬 The reviewer has questions. Answer in one message and I will add the answers to the requirements. You may skip some, or correct a "
+        "requirement: \"R-2: no more than 20 items\".\n\n{questions}\n\nWithout an answer within {minutes} min I will go on."
+    ),
+    "answers.send": "Write the answers in one message, for example:\nQ-1: yes, round up\nR-2: no more than 20 items",
+    "answers.none": "No answers, I go on without them.",
+    "answers.offer": "You can answer the questions: I will add the answers to the requirements and review them again.",
+    "answers.restart": "Answers received. I add them to the requirements and start with the review.",
+    "answers.taken": "📝 The requirements with your answers at the end. The original text is unchanged.",
+    "answers.busy": "Another run is under way. The answers were not taken, send them when it ends.",
+    "answers.refused": (
+        "The answers were not accepted: a part of them looks like an instruction for me, not a rule of the product. "
+        "Write only how the product must work and leave out questions without an answer."
+    ),
+    "part.answers": "answers",
+    "answers.section": (
+        "## Clarifications of the requirements\n\nWhere a clarification differs from the text above, the product works as the clarification says. "
+        "A new value also replaces the old one in every rule and message above."
+    ),
+    "answers.questions": "What was unclear:",
+    "answers.answers": "How it must be:",
     "btn.fix": "✏️ Send corrected requirements",
     "btn.stop": "⏹ Stop the run",
     "btn.publish.jira": "📌 Create the tasks in Jira",

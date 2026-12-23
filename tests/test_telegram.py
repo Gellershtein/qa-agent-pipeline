@@ -206,7 +206,7 @@ def test_stopped_run_sends_the_review_and_the_reason(tmp_path):
     assert t.file_names() == ["review.md"]
     last = t.texts()[-1]
     assert "Остановился" in last and "F-1 [blocker]" in last and "Q-1: What is the lockout threshold?" in last
-    assert set(t.buttons()) == {"fix", "stop"}
+    assert set(t.buttons()) == {"answer", "fix", "stop"}
     calls = len(bot.provider.calls)
     press(bot, "stop")
     assert "остановлен" in t.texts()[-1] and len(bot.provider.calls) == calls and not bot.sessions
