@@ -24,8 +24,8 @@ Counted by the program from the artifacts.
 | Test cases by priority | high 1, medium 1 |
 | Test cases by level | system 1, acceptance 1 |
 | Test cases by technique | equivalence partitioning 1, use case 1 |
-| Requirements covered | 2 of 2 |
-| Uncovered requirements | none |
+| Requirements covered | 2 of 8 |
+| Uncovered requirements | R-2, R-4, R-5, R-6, R-7, R-8 |
 | Test files | 2 |
 | Missing inputs | 2 |
 | Autotest review issues | 1 (high 0, medium 0, low 1) |

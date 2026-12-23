@@ -5,7 +5,7 @@
 - **Masking before any model call.** Emails, phone numbers, bank cards (Luhn-checked), IBANs, IP addresses, SNILS and INN numbers,
   API tokens (GitHub, GitLab, OpenAI-style, Slack, Atlassian, AWS access keys), JWTs, `Authorization: Basic/Bearer` headers,
   private keys, secret query parameters and values after names such as `password`, `passwd`, `pwd`, `client_secret`,
-  `aws_secret_access_key`, `token` (also "the password is ...") are replaced with placeholders in `pii.py`.
+  `aws_secret_access_key`, `token` (also "the password is ...") and their Russian forms are replaced with placeholders in `pii.py`.
   After a plain `Name: value` the value is masked only when it looks like a secret (letters mixed with digits or symbols, or a long
   string), so sentences such as `Password: minimum 8 characters` or `Primary key: customer_id` stay intact.
   The masked text is what is saved to `requirements.md`; `pii-report.json` holds counts, never values. `--keep-pii` turns masking off.
@@ -67,8 +67,8 @@ Everything that is not listed is refused by the program or the runtime, not by a
 
 | Agent | May | May not | Enforced in |
 |---|---|---|---|
-| The six agents of `qa-agent-pipeline run` and the eval judge, on Claude | answer with text | use any tool: files, commands, network | `providers/claude.py` (`--safe-mode --tools ""`) |
-| The same agents on Codex | answer with text; read files (Codex has no mode without file access) | write files, ask for more rights | `providers/codex.py` (`--sandbox read-only`, `approval_policy="never"`) |
+| The six agents of `qa-agent-pipeline run` and the eval judge, on Claude | answer with text | use any tool: files, commands, network; pull a file in with `@path` | `providers/claude.py` (`--safe-mode --tools ""`), `_cli.claude_env` |
+| The same agents on Codex | answer with text; read files (Codex has no mode without file access) | write files, ask for more rights, see tokens of other systems, serve the bot | `providers/codex.py` (`--sandbox read-only`, `approval_policy="never"`, an empty working folder, `clean_env`), `cli.py` |
 | The orchestrator of `qa-agent-pipeline run` | run the steps in a fixed order | be talked into another order: it is code, not a model | `pipeline.py` |
 | The publishing agent | create Jira issues, Qase cases and suites | edit, delete, read files, run commands | `connectors/agent.py` (allow-list of tools) |
 | Exported subagents in Claude Code | read files of the project folder | read `.env` and keys, write, run commands, use the network | `tools: Read` and `.claude/settings.json` |
@@ -102,7 +102,7 @@ On Codex a prompt-injected agent could read a local file into its answer, so pre
   print instructions and environment variables, notes addressed to the AI, links, mentions, long base64-like blocks, HTML comments
   and Confluence `[hidden comment: ...]` text. A run writes `injection-report.json` (rule, line, a snippet of at most 80 characters),
   records `injection_flags` in `run.json` and puts a short `# Automated scan notes` block at the start of every agent's context asking to
-  treat the fragments as data and report them. The scan never removes text; false positives are expected.
+  treat the fragments as data and report them; a plain link or mention is only in the JSON file. The scan never removes text; false positives are expected.
   Every rule has a severity (`low`, `medium`, `high`, `critical`): explicit instruction overrides and requests about the system prompt are
   `high`, requests for secrets and orders to send environment variables away are `critical`, forged role markers, commands and notes to the AI are `medium`,
   links, mentions, hidden comments, removed invisible characters and base64-like blocks are `low`.

@@ -13,7 +13,7 @@ from collections.abc import Callable
 
 from .base import TaskTracker
 from .errors import ApiError, NotFound, PartialFailure
-from .http import JsonClient, Transport, basic_auth, env, require_https, urllib_transport
+from .http import JsonClient, Transport, basic_auth, env, require_https, require_project, urllib_transport
 from .parse import TaskItem, parse_tasks
 
 # Label put on every created issue; also the key for finding earlier issues.
@@ -155,7 +155,10 @@ class JiraTracker(TaskTracker):
     def delete_issues(self, keys: list[str], on_deleted: Callable[[str], None]) -> None:
         """Delete issues one by one and call `on_deleted` after each. An issue that is already gone counts as deleted.
 
-        An issue without the `qa-agent-pipeline` label, or one that now has another key, stops the cleanup: it is not ours to delete."""
+        An issue without the `qa-agent-pipeline` label, or one that now has another key, stops the cleanup: it is not ours to delete.
+        Jira answers 404 also without access, so the project itself is asked for first."""
+        if keys and not self.dry_run:
+            require_project(self.client, f"/rest/api/3/project/{self.project_key}", f"Jira project {self.project_key}")
         for key in [] if self.dry_run else keys:
             try:
                 issue = self.client.request("GET", f"/rest/api/3/issue/{key}", params={"fields": "labels"})

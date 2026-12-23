@@ -108,7 +108,6 @@ os.environ["R2T_CHANNEL"] = f"{replies},{requests}"
 sys.exit(pytest.main(sys.argv[1:]))
 '''
 SHOTS = "test-run"  # folder in the run with a picture of the last page of every test
-MAX_OUTPUT = 64_000  # characters of container output kept
 _LINE = re.compile(r"^(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b\s*(.*)$")
 _STATES = ("passed", "failed", "blocked", "draft", "missing-input", "skipped", "error")
 
@@ -274,7 +273,7 @@ def run_tests(
         except subprocess.TimeoutExpired:
             timed_out, output, code = True, "", None
             _docker(docker, run, "rm", "-f", name, timeout=60)
-    output = redact(output, tuple(v for k, v in settings.items() if k != "base_url" or not url))[:MAX_OUTPUT]
+    output = redact(output, tuple(v for k, v in settings.items() if k != "base_url" or not url))
     results = parse_summary(output)
     counts = {s: sum(1 for r in results if r["state"] == s) for s in _STATES}
     data = {
@@ -298,6 +297,9 @@ def render(data: dict) -> str:
     ]
     if data["timed_out"]:
         lines.append(f"- **timed out after {data['timeout_seconds']} s**")
+    elif not executed(data):
+        lines.append(f"- **the tests did not run**: there is no result, exit code {data.get('exit_code')}")
+        lines += ["", "```", data.get("output_tail", "").strip()[-1000:], "```"]
     lines += ["", "| Test | State | Detail |", "|---|---|---|"]
     lines += [f"| {r['test']} | {r['state']} | {r['detail'].replace('|', '/')} |" for r in data["results"]]
     lines += ["", "Only `passed` and `failed` say something about the checked behaviour. `draft` and `missing-input` mean the test "
@@ -310,6 +312,15 @@ def render(data: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def executed(data: dict) -> bool:
+    """Did the tests give any result? A container that was killed or never started gives none."""
+    return bool(data["results"])
+
+
 def exit_code(data: dict) -> int:
-    """0 when nothing failed or errored and the run did not time out, else 1."""
+    """0 when the tests ran to the end and nothing failed or errored, else 1.
+
+    pytest ends with 1 also for drafts and missing inputs, so 0 and 1 are both a finished run; any other code is not."""
+    if not executed(data) or data["exit_code"] not in (0, 1):
+        return 1
     return 1 if data["timed_out"] or data["counts"]["failed"] or data["counts"]["error"] or data["counts"].get("blocked") else 0

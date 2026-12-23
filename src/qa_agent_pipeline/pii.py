@@ -22,6 +22,11 @@ _STRONG_NAME = (
     r"|api[_-]?key|apikey|access[_-]?token|private[_-]?key|auth[_-]?token)"
 )
 _WEAK_NAME = r"(?:token|key|session|sig|signature|auth)"
+# The same names in Russian: password, secret, API key; and token, key, which are often ordinary words.
+_STRONG_NAME = rf"(?:{_STRONG_NAME}|парол[а-я]*|секретн[а-я]+\s+ключ[а-я]*|секрет|ключ[а-я]*\s+api|api[- ]ключ[а-я]*)"
+_WEAK_NAME = rf"(?:{_WEAK_NAME}|токен[а-я]*|ключ[а-я]*)"
+# "Primary key: order_id_2" names a column, not a secret.
+_DATABASE_KEY = re.compile(r"(?i)(?:primary|foreign|unique|первичн[а-я]+|внешн[а-я]+|уникальн[а-я]+)\s+$")
 
 # Ordered (kind, regex) pairs applied one by one; order matters because earlier matches are replaced first.
 _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -48,7 +53,7 @@ _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 _URL_SECRET = re.compile(rf"(?i)([?&]{_SECRET_PARAMS}=)[^&\s#\"')>]+")
 # `name: value` or `name=value` where the name suggests a secret; the value is then judged by `_looks_secret`.
 _ASSIGNED = re.compile(
-    rf"(?i)(?<![A-Za-z0-9])(?P<name>{_STRONG_NAME}|{_WEAK_NAME})(?P<sep>[\"']?\s*(?P<op>[:=])\s*[\"']?)"
+    rf"(?i)(?<![A-Za-zА-Яа-яЁё0-9])(?P<name>{_STRONG_NAME}|{_WEAK_NAME})(?P<sep>[\"']?\s*(?P<op>[:=—–]|(?<=\s)-(?=\s))\s*[\"']?)"
     r"(?!\*\*\*|\[)(?P<value>[^\s,;\"'<>]{3,})"
 )
 # True when a whole name is a strong (almost always secret) name.
@@ -154,6 +159,8 @@ def mask_pii(text: str) -> tuple[str, PiiReport]:
     def sub_assigned(m: re.Match[str]) -> str:
         strong = bool(_STRONG_FULL.fullmatch(m.group("name")))
         value = m.group("value")
+        if not strong and _DATABASE_KEY.search(m.string, max(0, m.start() - 20), m.start()):
+            return m.group(0)
         if m.group("op") == "=":
             plain_word = bool(re.fullmatch(r"[A-Za-z_]{1,12}", value)) and not strong
             if plain_word or (not strong and not _looks_secret(value, strong)):

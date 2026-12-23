@@ -158,3 +158,29 @@ def test_only_names_for_signing_in_are_asked_for(tmp_path):
     (folder / "test_tc_2_b.py").write_text('for name in ("username", "locked_password", "title"):\n    app.setting(name)')
     assert credentials_needed(tmp_path) == ("username", "locked_password", "password")
     assert credentials_needed(tmp_path / "nothing") == ()
+
+
+@pytest.mark.parametrize("end", ["silence", "button"])
+def test_values_that_come_too_late_are_deleted_and_never_become_requirements(run, tmp_path, end):
+    bot, t, calls, start = run
+    if end == "silence":
+        bot.login_timeout = 0.05
+    session = start()
+    if end == "button":
+        press(bot, t.buttons()["nologin"])
+    session.thread.join(5)
+    deleted = len(t.sent("deleteMessage"))
+    bot.handle({"message": {"message_id": 77, "chat": {"id": 1, "type": "private"}, "text": "standard_user\nlate-password-1"}})
+    assert len(t.sent("deleteMessage")) == deleted + 1 and b"77" in t.sent("deleteMessage")[-1]
+    assert "no longer waited" in t.texts()[-1] and 1 not in bot.sessions and calls == [{}]
+    write(bot, 1, text="The user signs in with email and password.\nAfter five wrong attempts the account is locked.")
+    assert 1 in bot.sessions  # two lines of real requirements are not mistaken for the values
+
+
+def test_links_after_an_unanswered_question_are_not_deleted(run):
+    bot, t, calls, start = run
+    bot.login_timeout = 0.05
+    start().thread.join(5)
+    assert not bot._is_late_login(1, "https://a.example.com/page\nhttps://b.example.com/page")
+    bot.late_logins[1] = (2, 0.0)
+    assert not bot._is_late_login(1, "standard_user\nlate-password-1")  # an hour later nothing is guessed

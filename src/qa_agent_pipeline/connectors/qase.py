@@ -12,7 +12,7 @@ from collections.abc import Callable
 
 from .base import TestManagement
 from .errors import ApiError, NotFound, PartialFailure
-from .http import JsonClient, Transport, env, require_https, urllib_transport
+from .http import JsonClient, Transport, env, require_https, require_project, urllib_transport
 from .parse import TestCaseItem, parse_test_cases
 
 # Tag put on every created case.
@@ -160,7 +160,10 @@ class QaseManagement(TestManagement):
     def delete_cases(self, keys: list[str], on_deleted: Callable[[str], None]) -> None:
         """Delete cases one by one and call `on_deleted` after each. A case that is already gone counts as deleted.
 
-        A case without the `qa-agent-pipeline` tag stops the cleanup: it is not ours to delete."""
+        A case without the `qa-agent-pipeline` tag stops the cleanup: it is not ours to delete.
+        A 404 can also mean no access, so the project itself is asked for first."""
+        if keys and not self.dry_run:
+            require_project(self.client, f"/v1/project/{self.project_code}", f"Qase project {self.project_code}")
         for key in [] if self.dry_run else keys:
             path = f"/v1/case/{self.project_code}/{key.rsplit('-', 1)[1]}"
             try:

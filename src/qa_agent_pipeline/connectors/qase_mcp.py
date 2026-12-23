@@ -10,9 +10,8 @@ import os
 
 from ..injection import check_item_count
 from ..providers.base import ProviderError
-from .agent import AgentRunner, claude_runner, data_block, read_report
+from .agent import AgentRunner, agent_failure, claude_runner, data_block, read_report
 from .base import TestManagement
-from .errors import ApiError
 from .http import env
 from .parse import TestCaseItem, parse_test_cases
 
@@ -83,7 +82,7 @@ class QaseMcpManagement(TestManagement):
         return cls(env("QASE_PROJECT"), runner, dry_run, os.environ.get("QASE_SUITE_TITLE", "").strip())
 
     def publish(self, test_model_markdown: str) -> list[str]:
-        """Return one key (or `(dry-run) id`) per case; an agent failure becomes `ApiError`.
+        """Return one key (or `(dry-run) id`) per case; an agent failure becomes an `ApiError` that knows what was created.
 
         `read_report` checks the agent's answer against the expected cases, so a missing or malformed line fails loudly.
         """
@@ -97,5 +96,5 @@ class QaseMcpManagement(TestManagement):
         try:
             answer = self.runner(self.last_prompt)
         except ProviderError as exc:
-            raise ApiError(f"Qase MCP agent failed: {exc}") from exc
+            raise agent_failure(exc, self.project_code, "Qase MCP agent") from exc
         return read_report(answer, self.project_code, [c.id for c in cases], "cases")
