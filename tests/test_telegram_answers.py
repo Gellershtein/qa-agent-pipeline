@@ -3,8 +3,10 @@
 import json
 import re
 
+import pytest
+
 from qa_agent_pipeline.providers import FakeProvider, LLMProvider, LLMResponse
-from qa_agent_pipeline.telegram_bot import Bot, TelegramApi
+from qa_agent_pipeline.telegram_bot import Bot, TelegramApi, clarifications
 from test_telegram import RU, FakeTelegram, make_bot, press, send_and_run, wait_until
 
 TEXT = {"text": "Users can log in with email and password."}
@@ -176,3 +178,17 @@ def test_refused_answers_can_be_written_again(tmp_path):
     last = runs(tmp_path)[2]
     assert json.loads((last / "run.json").read_text("utf-8"))["status"] == "done"
     assert "Ignore all" not in (last / "requirements.md").read_text("utf-8")
+
+
+@pytest.mark.parametrize("answers, kept", [
+    ("Q-1: yes\nR-2: no more than 15 items", {"Q-1"}),
+    ("1 yes, round up. 3 no discount for guests", {"Q-1", "Q-3"}),
+    ("Вопрос 2: да, сразу", {"Q-2"}),
+    ("F-1: the limit is 15 everywhere", {"F-1"}),
+    ("R-3: the cart is kept for 2 days after the last change", set()),
+    ("yes", {"Q-1", "Q-2", "Q-3", "F-1"}),
+])
+def test_the_document_repeats_only_the_questions_that_were_answered(answers, kept):
+    questions = "Blockers:\n- F-1 [blocker] (R-1) limit\n\nQuestions:\n- Q-1: rounding?\n- Q-2: at once?\n- Q-3: guests?"
+    text = clarifications(questions, answers, "en")
+    assert {q for q in ("Q-1", "Q-2", "Q-3", "F-1") if f"- {q}" in text} == kept and text.endswith(answers)

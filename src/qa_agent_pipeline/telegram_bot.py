@@ -101,6 +101,24 @@ def step_caption(spec: AgentSpec, text: str, language: str, requirements: str = 
     return f"{note}\n{tr(language, f'facts.{spec.id}', **values)}" if values else note
 
 
+# "Q-3", "F-1", "вопрос 3", "question 3", or a number that opens a line or a sentence: "3. yes", "1 no"
+_ANSWERED = re.compile(r"\b([QF])-?(\d+)|(?:вопрос\w*|question)\s*№?\s*(\d+)|(?:^|[.;!?]\s+)(\d+)(?=\s*[.):-]|\s)", re.IGNORECASE | re.MULTILINE)
+_SHORT_ANSWER = 4  # words: "yes" says nothing without its question
+
+
+def clarifications(questions: str, answers: str, language: str) -> str:
+    """The section that adds the answers to the requirements. It repeats only the questions the answers refer to,
+    because "Q-1: yes" means nothing alone and the other questions are not requirements."""
+    named = {f"{(m[1] or 'Q').upper()}-{m[2] or m[3] or m[4]}" for m in _ANSWERED.finditer(answers)}
+    lines = [line for line in questions.splitlines() if (m := re.match(r"- ([QF]-\d+)\b", line)) and m[1] in named]
+    if not lines and len(answers.split()) < _SHORT_ANSWER:
+        lines = questions.splitlines()
+    out = [tr(language, "answers.section")]
+    if lines:
+        out.append(tr(language, "answers.questions") + "\n" + "\n".join(lines))
+    return "\n\n".join([*out, tr(language, "answers.answers") + "\n" + answers.strip()])
+
+
 def questions_from(review: str, language: str) -> str:
     """What a person has to answer after a blocker: the `[blocker]` findings and the open questions of a review."""
     parts = sections(review)
@@ -827,8 +845,7 @@ class Bot:
     def _restart(self, old: Session, answers: str) -> None:
         """Start the run once more with the questions and the answers added to the requirements, and send the new document."""
         chat_id, language = old.chat_id, old.language
-        part = tr(language, "answers.section", questions=old.questions, answers=answers.strip())
-        parts = [*old.parts, (tr(language, "part.answers"), part)]
+        parts = [*old.parts, (tr(language, "part.answers"), clarifications(old.questions, answers, language))]
         if sum(len(text.encode()) for _, text in parts) > MAX_UPLOAD:
             self._say_quietly(chat_id, tr(language, "too.big"))
             return
