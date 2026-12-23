@@ -25,8 +25,13 @@ def world(tmp_path, monkeypatch):
     def publish(run, targets, apply, running):
         name = {"jira": "tasks.md", "qase": "test-model.md"}[targets[0]]
         check_publishable(run, (name,), running)
+        if not running:
+            return done(run, targets)
         with pytest.raises(PublishBlocked, match="running, not done"):
             check_publishable(run, (name,))
+        return done(run, targets)
+
+    def done(run, targets):
         (run / "published.json").write_text("{}")
         log.append(targets[0])
         return {targets[0]: ["PROJ-1", "PROJ-2"]}
@@ -59,7 +64,7 @@ def test_each_target_is_published_after_its_step_with_a_picture(world):
     order = [n for n, b in t.calls if n in ("sendPhoto", "sendDocument")]
     assert order == ["sendDocument", "sendDocument", "sendPhoto", "sendDocument", "sendPhoto", *["sendDocument"] * 5]
     first = t.sent("sendPhoto")[0]
-    assert b'name="photo"; filename="jira.png"' in first and "Задачи в Jira созданы: 2, PROJ-1 … PROJ-2".encode() in first
+    assert b'name="photo"; filename="jira.png"' in first and "Завёл в Jira задачи из tasks.md: 2, PROJ-1 … PROJ-2".encode() in first
     progress = t.texts()[-1]
     assert "✅ Задачи в Jira" in progress and "✅ Кейсы в Qase" in progress and "✅ Подробные снимки карточек" in progress
     archive = t.sent("sendDocument")[-1]
@@ -103,7 +108,7 @@ def test_without_a_picture_the_keys_are_still_sent(world, monkeypatch):
 
     monkeypatch.setattr(bot_mod, "capture_list", no_picture)
     send_and_run(bot, t, TEXT, "pub").thread.join(5)
-    assert any("Кейсы в Qase созданы: 2" in x and "не удалось" in x for x in t.texts())
+    assert any("Завёл в Qase тест-кейсы из test-model.md: 2" in x and "не удалось" in x for x in t.texts())
 
 
 def test_publishing_is_off_unless_the_owner_turns_it_on(tmp_path, monkeypatch):
@@ -157,3 +162,32 @@ def test_every_file_says_what_it_is_and_gives_its_numbers(world):
     assert "Ревью требований" in review and "Замечаний: 1 (блокеров 0, серьёзных 1, мелких 0), вопросов: 1. Вердикт: можно продолжать." in review
     assert "Задач: 2." in tasks and "Кейсов: 2" in model and "Файлов: 2" in code and "Не запускались" in code and "Чего не хватает" in gaps
     assert "Шаги кейсов в коде: 2 (полностью 1, частично 1, нет 0)" in code_review and "Отчёт: итог" in report
+
+
+@pytest.mark.parametrize("way", ["all", "cases"])
+def test_a_finished_run_can_be_published_with_a_button(world, way):
+    bot, t, log, _ = world
+    send_and_run(bot, t, TEXT, way).thread.join(5)
+    assert "В Jira и Qase ничего не заведено" in t.texts()[-1] and log == []
+    button = t.buttons()["post"]
+    press(bot, button)
+    wait_until(lambda: not bot.sessions and "Заведено" in t.texts()[-1])
+    assert log == ["jira", "qase"] and len(t.sent("sendPhoto")) == 2 and t.file_names()[-1] == "evidence.zip"
+    assert "задачи в Jira (2), тест-кейсы в Qase (2)" in t.texts()[-1]
+    press(bot, button)  # a second press creates nothing
+    assert json.loads(t.sent("answerCallbackQuery")[-1])["text"] == "Эта кнопка уже не действует" and log == ["jira", "qase"]
+
+
+def test_a_run_with_publishing_says_what_comes_next_and_what_was_created(world):
+    bot, t, _, _ = world
+    send_and_run(bot, t, TEXT, "pub").thread.join(5)
+    captions = [b.decode("utf-8", "replace") for b in t.sent("sendDocument")]
+    assert "заведу такие же задачи в Jira" in captions[1] and "заведу такие же тест-кейсы в Qase" in captions[2]
+    assert "Подтверждение на снимке" in t.sent("sendPhoto")[0].decode("utf-8", "replace")
+    assert "Заведено: задачи в Jira (2), тест-кейсы в Qase (2)" in t.texts()[-1] and "post" not in t.buttons()
+
+
+def test_a_review_only_run_has_nothing_to_publish(world):
+    bot, t, _, _ = world
+    send_and_run(bot, t, TEXT, "check").thread.join(5)
+    assert "post" not in t.buttons()
