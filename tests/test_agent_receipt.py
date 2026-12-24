@@ -1,5 +1,6 @@
 """What an agent did is taken from the recorded tool calls, and an interrupted write always leaves a receipt."""
 import json
+import os
 
 import pytest
 
@@ -109,3 +110,80 @@ def test_when_nothing_was_created_for_certain_a_repeat_is_free(finished):
     count = len(publish_mod.JiraMcpTracker("PROJ").create_tasks((run / "tasks.md").read_text()))
     publish(lambda prompt: "\n".join(f"PROJ-{n + 1} | t" for n in range(count)))
     assert receipt(run)["complete"] and len(receipt(run)["items"]) == count and "history" not in receipt(run)
+
+
+def jira_result(number, project="PROJ"):
+    return json.dumps({"data": {"id": f"100{number}", "key": f"{project}-{number}"}})
+
+
+def test_a_key_that_no_call_created_is_not_taken_from_the_answer(monkeypatch):
+    with pytest.raises(PartialFailure, match="PROJ-24 is not in the results") as error:
+        report(monkeypatch, events("PROJ-41 | a\nPROJ-24 | b", jira_result(41), jira_result(42)), ["a", "b"])
+    assert error.value.created == ["PROJ-41", "PROJ-42"]
+    with pytest.raises(PartialFailure) as error:
+        report(monkeypatch, events("DEMO-16 | a", '{"id":17}'), ["a"], "DEMO")
+    assert error.value.created == ["DEMO-17"]
+
+
+def test_an_item_nobody_asked_for_is_reported(monkeypatch):
+    with pytest.raises(PartialFailure, match="more issues were created than asked for") as error:
+        report(monkeypatch, events("PROJ-1 | a", jira_result(1), jira_result(2)), ["a"])
+    assert error.value.created == ["PROJ-1", "PROJ-2"]
+    with pytest.raises(PartialFailure, match="OTHER-5 was created outside project PROJ") as error:
+        report(monkeypatch, events("PROJ-1 | a", jira_result(1), jira_result(5, "OTHER")), ["a"])
+    assert error.value.created == ["PROJ-1"]
+
+
+@pytest.mark.parametrize("result", ["Created.", '{"status": true}'])
+def test_a_result_without_a_readable_key_does_not_stop_a_good_report(monkeypatch, result):
+    assert report(monkeypatch, events("PROJ-1 | a\nPROJ-2 | b", jira_result(1), result), ["a", "b"]) == ["PROJ-1", "PROJ-2"]
+
+
+def test_a_rejected_call_that_was_repeated_is_not_an_extra_item(monkeypatch):
+    assert report(monkeypatch, events("PROJ-1 | a", '{"repairHint": "add a summary"}', jira_result(1)), ["a"]) == ["PROJ-1"]
+
+
+def test_a_key_mentioned_in_the_text_of_a_case_is_not_the_created_one(monkeypatch):
+    result = '{"result": {"suite": {"id": 3}, "id": 7, "description": "See DEMO-2"}}'
+    assert report(monkeypatch, events("DEMO-7 | a", result), ["a"], "DEMO") == ["DEMO-7"]
+
+
+def test_the_receipt_is_never_without_an_entry_after_the_agent_wrote(finished, monkeypatch):
+    run, publish = finished
+    count = len(publish_mod.JiraMcpTracker("PROJ").create_tasks((run / "tasks.md").read_text()))
+    states = []
+
+    def answer(prompt):
+        real = publish_mod.write_receipt
+        monkeypatch.setattr(publish_mod, "write_receipt", lambda path, journal: (states.append(dict(journal)), real(path, journal)))
+        return "\n".join(f"PROJ-{n + 1} | t" for n in range(count))
+
+    publish(answer)
+    assert len(states) == 1 and states[0]["jira"]["complete"] is True
+
+
+def test_a_failed_write_leaves_the_old_receipt_whole(tmp_path, monkeypatch):
+    publish_mod.write_receipt(tmp_path, {"jira": {"items": ["PROJ-1"]}})
+
+    def full(*args):
+        raise OSError("no space left")
+
+    monkeypatch.setattr(publish_mod.os, "replace", full)
+    with pytest.raises(OSError):
+        publish_mod.write_receipt(tmp_path, {})
+    assert receipt(tmp_path)["items"] == ["PROJ-1"]
+
+
+def test_the_agent_starts_in_an_empty_folder_and_still_finds_its_config(monkeypatch, tmp_path):
+    (tmp_path / "mcp.json").write_text("{}")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("R2T_MCP_CONFIG", "mcp.json")
+    seen = {}
+
+    def fake(argv, prompt, cwd=None, **kwargs):
+        seen.update(config=argv[argv.index("--mcp-config") + 1], files=os.listdir(cwd or "."))
+        return events("PROJ-1 | a", jira_result(1))
+
+    monkeypatch.setattr(agent, "run_cli", fake)
+    agent.claude_runner("R2T_NONE", CREATE)("p")
+    assert seen["files"] == [] and os.path.isabs(seen["config"]) and os.path.samefile(seen["config"], tmp_path / "mcp.json")

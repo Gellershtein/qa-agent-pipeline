@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 
 from .base import TaskTracker
 from .errors import ApiError, NotFound, PartialFailure
@@ -96,8 +96,10 @@ class JiraTracker(TaskTracker):
             }
         }
 
-    def find_existing(self, task: TaskItem) -> str | None:
-        """Key of an issue already created for this task (read-only JQL search by label and summary)."""
+    def find_existing(self, task: TaskItem, taken: Collection[str] = ()) -> str | None:
+        """Key of an issue already created for this task (read-only JQL search by label and summary).
+
+        `taken` are the issues of earlier tasks of the same list: two tasks may have the same title."""
         clauses = [f"project = {_jql_quote(self.project_key)}", f"labels = {_jql_quote(LABEL)}"]
         if task.requirement_ids:
             clauses.append(f"labels = {_jql_quote(label(task.requirement_ids[0]))}")
@@ -108,8 +110,11 @@ class JiraTracker(TaskTracker):
             if token:
                 params["nextPageToken"] = token
             data = self.client.request("GET", "/rest/api/3/search/jql", params=params)
-            for issue in data.get("issues", []):
-                if summary_of(issue.get("fields", {}).get("summary", "")) == wanted:
+            issues = data.get("issues")
+            if not isinstance(issues, list):  # not proof that nothing exists, so nothing may be created
+                raise ApiError("Jira answered a search without a list of issues")
+            for issue in issues:
+                if issue["key"] not in taken and summary_of(issue.get("fields", {}).get("summary", "")) == wanted:
                     return issue["key"]
             token = data.get("nextPageToken")
             if not token or data.get("isLast", False):
@@ -131,7 +136,7 @@ class JiraTracker(TaskTracker):
                 keys.append(f"(dry-run) {task.title}")
                 continue
             try:
-                found = self.find_existing(task)
+                found = self.find_existing(task, [*created, *existing])
                 if found:
                     keys.append(f"(exists) {found}")
                     existing.append(found)
@@ -149,6 +154,8 @@ class JiraTracker(TaskTracker):
                     existing,
                 ) from exc
             created.append(key)
+            if self.on_created:
+                self.on_created(key)
             keys.append(key)
         return keys
 

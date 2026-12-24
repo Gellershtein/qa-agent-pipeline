@@ -79,8 +79,10 @@ class QaseManagement(TestManagement):
         offset = 0
         while True:
             data = self.client.request("GET", path, params={"search": search, "limit": 100, "offset": offset, **extra})
-            result = data.get("result", {})
-            entities = result.get("entities", [])
+            result = data.get("result") or {}
+            entities = result.get("entities")
+            if not isinstance(entities, list):  # not proof that nothing exists, so nothing may be created
+                raise ApiError("Qase answered a search without a list of entities")
             found += entities
             offset += 100
             if len(entities) < 100 or offset >= result.get("filtered", result.get("total", 0)):
@@ -154,6 +156,8 @@ class QaseManagement(TestManagement):
                     existing,
                 ) from exc
             created.append(new_id)
+            if self.on_created:
+                self.on_created(new_id)
             ids.append(new_id)
         return ids
 

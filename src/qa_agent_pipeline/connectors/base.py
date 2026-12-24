@@ -6,6 +6,7 @@ Implementations (Jira, Qase, Confluence, MCP variants) live in sibling modules; 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from pathlib import Path
 
 
@@ -20,6 +21,8 @@ class RequirementsSource(ABC):
 class TaskTracker(ABC):
     """Where the planner's tasks can be published (Jira, ...)."""
 
+    on_created: Callable[[str], None] | None = None  # told each new key at once by the direct (REST) writers
+
     @abstractmethod
     def create_tasks(self, tasks_markdown: str) -> list[str]:
         """Create issues and return their keys."""
@@ -29,6 +32,7 @@ class TestManagement(ABC):
     """Where the test model can be published (Qase, ...)."""
 
     __test__ = False  # not a pytest class
+    on_created: Callable[[str], None] | None = None  # told each new key at once by the direct (REST) writers
 
     @abstractmethod
     def publish(self, test_model_markdown: str) -> list[str]:

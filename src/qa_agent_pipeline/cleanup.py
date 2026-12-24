@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .connectors import JiraTracker, QaseManagement
 from .connectors.errors import ConfigError, PermissionDenied
-from .publish import TARGETS
+from .publish import TARGETS, write_receipt
 
 _KEY = re.compile(r"[A-Z][A-Z0-9]*-[1-9]\d*")
 
@@ -47,7 +48,7 @@ def _record_deleted(run: Path, target: str, key: str) -> None:
     entry = receipt.setdefault("cleanup", {}).setdefault(target, {"deleted": []})
     entry["deleted"].append(key)
     entry["at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    (run / "published.json").write_text(json.dumps(receipt, indent=2, ensure_ascii=False), encoding="utf-8")
+    write_receipt(run, receipt)
 
 
 def cleanup_run(run_dir: str | Path, targets: tuple[str, ...], apply: bool = False, need_evidence: bool = False) -> dict[str, list[str]]:
@@ -60,6 +61,10 @@ def cleanup_run(run_dir: str | Path, targets: tuple[str, ...], apply: bool = Fal
     run = Path(run_dir)
     receipt = read_receipt(run)
     plan = {t: keys for t in TARGETS if t in targets and (keys := keys_to_delete(receipt, t))}
+    for target in targets:
+        if (receipt.get(target) or {}).get("complete") is False:
+            print(f"warning: the last publish to {target} did not finish, so items may exist that published.json does not list; "
+                  "check the project by hand", file=sys.stderr)
     if not apply:
         return plan
     if need_evidence:
@@ -88,5 +93,9 @@ def cleanup_run(run_dir: str | Path, targets: tuple[str, ...], apply: bool = Fal
         except PermissionDenied as exc:
             if target != "qase":
                 raise
-            raise ConfigError(f"{exc}\nDelete the suite of this run (`qa-agent-pipeline {run.name}`) or these cases by hand in Qase: {', '.join(keys_to_delete(read_receipt(run), target))}") from exc
+            own = f"qa-agent-pipeline {run.name}"
+            suite = receipt[target].get("suite") or own
+            # a suite with a name from the settings can hold the cases of other runs
+            advice = f"Delete the suite of this run (`{own}`) or these cases" if suite == own else f"In the suite `{suite}` delete only these cases"
+            raise ConfigError(f"{exc}\n{advice} by hand in Qase: {', '.join(keys_to_delete(read_receipt(run), target))}") from exc
     return plan

@@ -288,7 +288,7 @@ def test_claude_runner_is_confined_and_sees_only_the_publishing_server(monkeypat
 
     seen = {}
 
-    def fake_run_cli(argv, stdin_text, timeout=600, env=None):
+    def fake_run_cli(argv, stdin_text, timeout=600, env=None, cwd=None):
         seen.update(argv=argv, env=env, config=Path(argv[argv.index("--mcp-config") + 1]).read_text())
         return stream("PROJ-1 | a", ["mcp__atlassian__createJiraIssue"])
 
@@ -325,7 +325,7 @@ def test_publishing_agent_has_no_builtin_tools_and_denies_each_by_name(monkeypat
     import qa_agent_pipeline.connectors.agent as agent
 
     seen = {}
-    monkeypatch.setattr(agent, "run_cli", lambda argv, stdin, timeout=600, env=None: seen.update(argv=argv) or stream("PROJ-1 | a", ["mcp__atlassian__createJiraIssue"]))
+    monkeypatch.setattr(agent, "run_cli", lambda argv, stdin, timeout=600, env=None, cwd=None: seen.update(argv=argv) or stream("PROJ-1 | a", ["mcp__atlassian__createJiraIssue"]))
     monkeypatch.delenv("R2T_MCP_CONFIG", raising=False)
     agent.claude_runner("R2T_NONE", "mcp__atlassian__createJiraIssue", mcp_server=("atlassian", "https://x.example/mcp"))("p")
     argv = seen["argv"]
@@ -351,7 +351,7 @@ def test_qase_agent_gets_a_minimal_generated_config_from_its_url(monkeypatch):
 
     seen = {}
 
-    def fake_run_cli(argv, stdin, timeout=600, env=None):
+    def fake_run_cli(argv, stdin, timeout=600, env=None, cwd=None):
         seen.update(argv=argv, config=Path(argv[argv.index("--mcp-config") + 1]).read_text())
         return stream("DEMO-1 | a", ["mcp__qase__qase_case_create"])
 

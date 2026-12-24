@@ -232,3 +232,45 @@ def test_openai_compatible_base_url_scheme():
 def test_bullet_markers_are_stripped_from_steps():
     md = "## Test cases\n### TC-1: x\n- Steps:\n  - Open page\n  * Click\n  1) Submit\n  2. Done\n- Expected: ok\n"
     assert parse_test_cases(md)[0].steps == ("Open page", "Click", "Submit", "Done")
+
+
+# --- REST: searches, equal titles, interruptions ------------------------------------------------------------
+
+@pytest.mark.parametrize("answer", [{}, {"status": True, "result": {}}])
+def test_a_search_answer_without_a_list_stops_the_write(answer):
+    for write in (lambda t: jira(t).create_tasks(TASKS), lambda t: qase(t).publish(CASES),
+                  lambda t: qase(t, suite_title="s").publish(CASES)):
+        t = Script((200, answer), (200, {"key": "PROJ-1", "result": {"id": 1}}))
+        with pytest.raises(PartialFailure, match="without a list"):
+            write(t)
+        assert [c[0] for c in t.calls] == ["GET"]
+
+
+def test_two_tasks_with_the_same_title_are_two_issues():
+    found = {"issues": [{"key": "PROJ-1", "fields": {"summary": "Fix text"}}], "isLast": True}
+    t = Script((200, {"issues": [], "isLast": True}), (201, {"key": "PROJ-1"}), (200, found), (201, {"key": "PROJ-2"}))
+    assert jira(t).create_tasks("## Tasks\n1. Fix text - login (R-1)\n2. Fix text - cart (R-1)\n") == ["PROJ-1", "PROJ-2"]
+
+
+@pytest.mark.parametrize("target", ["jira", "qase"])
+def test_an_interrupted_rest_write_keeps_what_it_created(tmp_path, monkeypatch, target):
+    run = finished_run(tmp_path)
+    posts = []
+
+    def transport(method, url, headers, body):
+        if method == "GET":
+            return 200, json.dumps({"issues": [], "result": {"entities": [], "total": 0}}).encode()
+        if "/suite/" in url:
+            return 200, b'{"result": {"id": 3}}'
+        posts.append(url)
+        if len(posts) == 2:
+            raise KeyboardInterrupt
+        return 200, b'{"key": "PROJ-1", "result": {"id": 1}}'
+
+    name, made = ("JiraTracker", jira(transport)) if target == "jira" else ("QaseManagement", qase(transport))
+    monkeypatch.setattr(getattr(publish_mod, name), "from_env", classmethod(lambda cls, dry_run=True: made))
+    with pytest.raises(KeyboardInterrupt):
+        publish_run(run, (target,), apply=True, jira_mode="rest", qase_mode="rest")
+    entry = json.loads((run / "published.json").read_text())[target]
+    assert entry["items"] == [{"jira": "PROJ-1", "qase": "DEMO-1"}[target]] and entry["complete"] is False
+    assert "history" not in entry

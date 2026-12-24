@@ -81,9 +81,9 @@ def redact(text: str, secrets: tuple[str, ...] = ()) -> str:
 
     `secrets` are known values (for example the client's own header values) replaced verbatim first; the patterns then
     catch the common shapes. It is a heuristic: a secret in an unusual shape would pass through."""
-    for secret in secrets:
-        if secret and len(secret) >= 4:
-            text = text.replace(secret, "***")
+    # longest first: when one value is the beginning of another, the rest of the longer one must not stay
+    for secret in sorted((s for s in secrets if s and len(s) >= 4), key=len, reverse=True):
+        text = text.replace(secret, "***")
     text = _BOT_URL.sub(lambda m: m.group(1) + "***", text)
     text = _AUTH_HEADER.sub(lambda m: m.group(1) + "***", text)
     text = _SCHEME.sub(lambda m: m.group(1) + " ***", text)

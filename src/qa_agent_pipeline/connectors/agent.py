@@ -133,15 +133,26 @@ def _text(content: object) -> str:
     return str(content or "")
 
 
+# The field that names the created item in an answer of Jira: `{"data": {"id": "10042", "key": "PROJ-7"}}`.
+_KEY_FIELD = re.compile(r'"key"\s*:\s*"([A-Z][A-Z0-9_]*-\d+)"')
+
+
+def _candidates(text: str, project_key: str) -> list[str]:
+    """The keys that one create result can stand for, the most likely first; empty when none can be read.
+
+    A `key` field settles it, also when it names another project. Otherwise a key of the project in the text counts, and the
+    numeric `id` for a service that answers only with it (Qase: `{"id": 7}`)."""
+    named = _KEY_FIELD.findall(text)
+    if named:
+        return sorted(named, key=lambda key: not key.startswith(f"{project_key}-"))  # the item before its parent
+    words = re.findall(rf"\b{re.escape(project_key)}-\d+\b", text)
+    return words + [f"{project_key}-{number}" for number in re.findall(r'"id"\s*:\s*"?(\d+)', text)]
+
+
 def keys_in(results: tuple[str, ...], project_key: str) -> list[str]:
-    """The keys of the created items: a key of the project, or the numeric `id` for a service that answers only with it."""
-    keys = []
-    for text in results:
-        found = re.search(rf"\b{re.escape(project_key)}-\d+\b", text)
-        number = None if found else re.search(r'"id"\s*:\s*"?(\d+)', text)
-        if found or number:
-            keys.append(found.group(0) if found else f"{project_key}-{number.group(1)}")
-    return list(dict.fromkeys(keys))
+    """The keys of the items created in the project, one per readable result."""
+    first = [found[0] for text in results if (found := _candidates(text, project_key))]
+    return [key for key in dict.fromkeys(first) if key.startswith(f"{project_key}-")]
 
 
 def agent_failure(exc: ProviderError, project_key: str, what: str) -> ApiError:
@@ -175,7 +186,8 @@ def claude_runner(
 ) -> AgentRunner:
     """Run `claude -p` with only the given create-style MCP tools (read from env var `tools_env`).
 
-    The call is confined: user settings and CLAUDE.md are not loaded (`--setting-sources project`), no built-in tool is
+    The call is confined: it starts in an empty folder and without user settings (`--setting-sources project`), so no
+    CLAUDE.md and no permission rule of the folder where the command was started reaches it. No built-in tool is
     available (`--tools ""`, and every one is also denied by name), and only one MCP server is connected: the config in
     R2T_MCP_CONFIG, or a minimal one generated for `mcp_server`. Without either the call is refused. The child
     process does not inherit Jira, Qase or Telegram credentials. The prompt goes in on stdin.
@@ -196,10 +208,12 @@ def claude_runner(
             config = cleanup = mcp_config_file(*mcp_server)
         if not config:
             raise ConfigError("no MCP server configured for the publishing agent: set R2T_MCP_CONFIG to a config file")
-        argv += ["--strict-mcp-config", "--mcp-config", config]
+        # the agent has another working folder, so a relative path is resolved here
+        argv += ["--strict-mcp-config", "--mcp-config", os.path.abspath(config) if os.path.isfile(config) else config]
         try:
             for attempt in range(1, _CONNECT_ATTEMPTS + 1):
-                output = run_cli(argv, prompt, env=claude_env())
+                with tempfile.TemporaryDirectory(prefix="qa-agent-pipeline-agent-", ignore_cleanup_errors=True) as empty:
+                    output = run_cli(argv, prompt, env=claude_env(), cwd=empty)
                 answer, repeat = read_stream(output, allowed)
                 if not repeat:
                     return AgentAnswer(answer, created_results(output), _called(output))
@@ -239,7 +253,8 @@ def read_report(answer: str, project_key: str, titles: list[str], noun: str) -> 
     carrying the valid keys when some exist (so they are recorded), otherwise an `ApiError`.
 
     When the runtime recorded the tool calls (`AgentAnswer`), the words must match them: fewer successful create calls than
-    reported keys is an error, and keys that the answer lost are taken from the results of the calls."""
+    reported keys, a key that no call returned, and an item more than asked for are errors, and only the keys from the results
+    of the calls are kept. A result without a readable key proves nothing either way, so it alone is not an error."""
     keys: list[str] = []
     problems: list[str] = []
     failed: list[str] = []
@@ -262,9 +277,19 @@ def read_report(answer: str, project_key: str, titles: list[str], noun: str) -> 
     proven = None
     if isinstance(answer, AgentAnswer):
         proven = keys_in(answer.created, project_key)
+        readable = [found for text in answer.created if (found := _candidates(text, project_key))]
+        foreign = list(dict.fromkeys(f[0] for f in readable if not f[0].startswith(f"{project_key}-")))
+        unproven = [k for k in keys if not any(k in found for found in readable)]
         if len(answer.created) < len(keys):
             problems.append(f"only {len(answer.created)} create call(s) succeeded")
-            keys = [k for k in keys if k in proven]
+        elif len(unproven) > len(answer.created) - len(readable):
+            problems.append(f"{', '.join(unproven[:3])} is not in the results of the create calls")
+        if foreign:
+            problems.append(f"{', '.join(foreign[:3])} was created outside project {project_key}")
+        elif len(proven) > len(titles):
+            problems.append(f"more {noun} were created than asked for")
+        if problems:
+            keys = [k for k in keys if k not in unproven]
     if not failed and not problems and len(keys) == len(titles):
         return keys
     keys = list(dict.fromkeys([*keys, *(proven or [])]))
