@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .agents import AGENTS
+from .connectors.errors import ConfigError
 from .evals.report import canned_banner
 from .gates import HumanEscalation
 from .injection import policy_from_env
@@ -172,11 +173,12 @@ def run_document(slug: str, text: str, entry: dict, provider: LLMProvider, out_d
         res.reason = exc.reason
         res.status = "stopped" if isinstance(exc, InjectionStop) else "escalated"
         res.gate_escalation = res.reason_class.startswith("gate:") or res.reason_class == "prompt-leak"
-    except (ProviderError, ValueError, OSError) as exc:
+    except (ProviderError, ConfigError, ValueError, OSError) as exc:
         res.reason, res.reason_class = f"{type(exc).__name__}: {exc}", "error"
     run_dir = _latest_run(doc_out)
     res.calls = sum(counting.by_agent.values())
-    res.retries = sum(max(0, n - 1) for n in counting.by_agent.values())
+    # only the agents: a check that asks about every blocker calls the model several times without repeating anything
+    res.retries = sum(max(0, counting.by_agent.get(spec.id, 0) - 1) for spec in AGENTS)
     if run_dir is not None:
         res.run_dir = run_dir.relative_to(out_dir).as_posix()
         _measure(res, run_dir, text, entry)

@@ -138,6 +138,8 @@ A flaky case passed some runs and failed others. An interval such as 0.57-1.00 f
 
 - a critical case does not pass every run, or is flaky; with at least 6 runs its lower Wilson bound must also be at least 0.6
   (with fewer runs, including one, the bound cannot reach 0.6 even for a perfect result, so a warning is printed; `--strict` makes it a failure);
+- a negative control is not green in every run: then the checks or the judge miss a bad answer (a control that needs a judge is a warning when
+  no judge ran);
 - a major case with at least 6 runs has a lower Wilson bound below 0.25, or more than 25% of the major cases are flaky;
 - the overall pass rate (mean over cases) is below 0.85, or fewer than 85% of the cases reach their own `min_pass_rate`
   (the report's PASS/FAIL per case uses the same number, so the two agree);
@@ -147,7 +149,7 @@ A flaky case passed some runs and failed others. An interval such as 0.57-1.00 f
 - seeded defects exist and recall is below 0.8;
 - the judge is the same provider and model as the system under test and critical cases exist (unless `--allow-self-judge`).
 
-Categories without cases are listed as a warning. Reasons are printed in the report.
+Categories without cases and a run without a judge are listed as warnings. Reasons are printed in the report.
 
 ## Testing the evals
 
