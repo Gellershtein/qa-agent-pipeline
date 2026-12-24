@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -71,13 +72,21 @@ def _journal(run: Path) -> dict:
     return json.loads(path.read_text("utf-8")) if path.is_file() else {}
 
 
+def write_receipt(run: Path, journal: dict) -> None:
+    """Replace `published.json` in one step: a crash or a full disk leaves the old receipt whole, never half of a new one."""
+    draft = run / "published.json.tmp"
+    draft.write_text(json.dumps(journal, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(draft, run / "published.json")
+
+
 def _record(
-    run: Path, target: str, items: list[str], complete: bool, mode: str, existing: list[str] | None = None,
-    suite: str = "",
+    run: Path, target: str, items: list[str], complete: bool, mode: str, previous: dict | None,
+    existing: list[str] | None = None, suite: str = "",
 ) -> None:
     """published.json is the run's receipt: what each target created, when, and whether it finished.
 
-    An earlier entry of the same target is kept under `history` (oldest first), never overwritten."""
+    `previous` is the entry from before this publish; it is kept under `history` (oldest first). The entry of the write in
+    progress is replaced by the final one directly, so there is no moment without an entry."""
     journal = _journal(run)
     entry: dict = {
         "items": items, "complete": complete, "mode": mode, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -86,11 +95,10 @@ def _record(
         entry["existing"] = existing
     if suite:
         entry["suite"] = suite  # the Qase suite of the run, which `evidence` opens to show all the cases
-    previous = journal.get(target)
     if isinstance(previous, dict):
         entry["history"] = [*previous.get("history", []), {k: v for k, v in previous.items() if k != "history"}]
     journal[target] = entry
-    (run / "published.json").write_text(json.dumps(journal, indent=2, ensure_ascii=False), encoding="utf-8")
+    write_receipt(run, journal)
 
 
 def _restore(run: Path, target: str, before: dict | None) -> None:
@@ -100,7 +108,7 @@ def _restore(run: Path, target: str, before: dict | None) -> None:
     if before is not None:
         journal[target] = before
     if journal:
-        (run / "published.json").write_text(json.dumps(journal, indent=2, ensure_ascii=False), encoding="utf-8")
+        write_receipt(run, journal)
     else:
         (run / "published.json").unlink(missing_ok=True)
 
@@ -120,9 +128,9 @@ def publish_run(
     the APIs directly. The Qase cases go into a suite named after the run. A run that did not finish, whose review is
     blocking, or whose files were changed is refused (dry run too). Every target's settings are checked before the first
     write. With `apply` the result of every target is written to `published.json` (earlier entries are kept in `history`);
-    a target that already finished is refused unless `again` is set, and so is an unfinished MCP target, because an agent
-    cannot tell what it already created. `running` is for a front end that publishes the finished steps of a run which is
-    still under way; the command line never sets it.
+    without `again` a target that already finished is skipped (when all of them finished, the call is refused), and an
+    unfinished MCP target is refused, because an agent cannot tell what it already created. `running` is for a front end
+    that publishes the finished steps of a run which is still under way; the command line never sets it.
     """
     run = Path(run_dir)
     files = tuple(name for target, name in (("jira", "tasks.md"), ("qase", "test-model.md")) if target in targets)
@@ -130,53 +138,61 @@ def publish_run(
     done = _journal(run)
     if apply and not again:
         finished = [t for t in targets if done.get(t, {}).get("complete")]
-        if finished:
+        if targets and len(finished) == len(targets):
             raise PublishBlocked(
                 f"{', '.join(finished)} already published from this run (see published.json); use --again to repeat it"
             )
+        # Refusing here would push a person to `again`, which creates the finished targets a second time.
+        targets = tuple(t for t in targets if t not in finished)
         modes = {"jira": jira_mode, "qase": qase_mode}
         unfinished = [
-            f"{t} (created: {', '.join(done[t].get('items') or []) or 'nothing'})"
-            for t in targets
+            t for t in targets
             if t in done and not done[t].get("complete") and "mcp" in (modes[t], done[t].get("mode"))
         ]
         if unfinished:
+            names = ", ".join(f"{t} (created: {', '.join(done[t].get('items') or []) or 'not known'})" for t in unfinished)
             raise PublishBlocked(
-                f"{', '.join(unfinished)} stopped half-way through an agent (MCP) write, which cannot skip what already "
-                "exists; check the remote project, then use --again to repeat it"
+                f"{names} stopped half-way through an agent (MCP) write, which cannot skip what already "
+                f"exists; check the remote project, then use --to {' '.join(unfinished)} --again to repeat it"
             )
     suites = {}
     plan = []  # every connector is built, and so every setting checked, before anything is written
     for target in (t for t in TARGETS if t in targets):  # Jira before Qase
         if target == "jira":
             mode, tracker = jira_mode, (JiraMcpTracker if jira_mode == "mcp" else JiraTracker).from_env(dry_run=not apply)
-            plan.append((target, mode, lambda tracker=tracker: tracker.create_tasks(texts["tasks.md"])))
+            plan.append((target, mode, tracker, lambda tracker=tracker: tracker.create_tasks(texts["tasks.md"])))
         else:
             mode, qase = qase_mode, (QaseMcpManagement if qase_mode == "mcp" else QaseManagement).from_env(dry_run=not apply)
             if not qase.suite_title:
                 qase.suite_title = f"qa-agent-pipeline {run.name}"
             suites[target] = qase.suite_title
-            plan.append((target, mode, lambda qase=qase: qase.publish(texts["test-model.md"])))
+            plan.append((target, mode, qase, lambda qase=qase: qase.publish(texts["test-model.md"])))
     out: dict[str, list[str]] = {}
-    for target, mode, action in plan:
+    for target, mode, connector, action in plan:
         # An agent can be cut off at any moment, so its write is on the receipt before it starts, and a repeat needs `again`.
         started = apply and mode == "mcp"
-        before = _journal(run).get(target)
+        before, suite = _journal(run).get(target), suites.get(target, "")
         if started:
-            _record(run, target, [], False, mode, suite=suites.get(target, ""))
+            _record(run, target, [], False, mode, before, suite=suite)
+        elif apply:  # a direct write knows every key at once, so an interrupted one still leaves them for `cleanup`
+            created: list[str] = []
+
+            def note(key: str, created=created, target=target, mode=mode, before=before, suite=suite) -> None:
+                """Put a key that was just created on the receipt."""
+                created.append(key)
+                _record(run, target, created, False, mode, before, suite=suite)
+
+            connector.on_created = note
         try:
             out[target] = action()
         except PartialFailure as exc:
             if apply:
-                _restore(run, target, before)
-                _record(run, target, exc.created, False, mode, exc.existing, suites.get(target, ""))
+                _record(run, target, exc.created, False, mode, before, exc.existing, suite)
             raise
         except (NothingCreated, ConfigError):
             if started:
                 _restore(run, target, before)
             raise
-        if started:
-            _restore(run, target, before)
         if apply:
-            _record(run, target, out[target], True, mode, suite=suites.get(target, ""))
+            _record(run, target, out[target], True, mode, before, suite=suite)
     return out

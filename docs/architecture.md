@@ -135,8 +135,8 @@ Command-line usage errors also exit with 1, never 2. A run folder name is the UT
 `qa-agent-pipeline eval` returns 1 when a provider's pass rate is below `--min-pass` or the `--gate` fails.
 `qa-agent-pipeline doctor` returns 1 only when a check is `[FAIL]`; `init` and `export` return 1 on an error (an existing `.env`, a file they may not overwrite).
 `qa-agent-pipeline publish` returns 1 when the run may not be published (`PublishBlocked`: unfinished, blocked by the review, files changed), when a target
-is missing a setting or the service answers with an error (some items may already exist, see `published.json`), and when a finished target is
-asked for again without `--again`. `qa-agent-pipeline run --apply` without `--publish` returns 1. With `run --publish` the exit code of the run
+is missing a setting or the service answers with an error (some items may already exist, see `published.json`), and when every
+chosen target is already finished and `--again` is not given. `qa-agent-pipeline run --apply` without `--publish` returns 1. With `run --publish` the exit code of the run
 (0 or 2) comes first; a publishing problem after a clean run returns 1.
 
 ## Publishing
@@ -145,7 +145,7 @@ asked for again without `--again`. `qa-agent-pipeline run --apply` without `--pu
 read or sent it checks the run in code: `run.json` exists and says `done`, the review has no blocker and no `NEEDS_CLARIFICATION`, and
 the SHA-256 of every file it will use matches `artifact_hashes`. This applies to a dry run too. Without `--apply` nothing is sent.
 With `--apply` the result of each target is written to `published.json` (`items`, `complete`, `mode`, `at`); a target that is already
-`complete` is refused unless `--again` is given, and a half-finished target is recorded as `complete: false`.
+`complete` is skipped unless `--again` is given (the call is refused when every chosen target is complete), and a half-finished target is recorded as `complete: false`.
 `cleanup.py` (`qa-agent-pipeline cleanup`) deletes what the receipt says the run created; it lists only, unless `--apply` is given.
 Commands, settings and the receipt format are in [connectors](connectors.md).
 

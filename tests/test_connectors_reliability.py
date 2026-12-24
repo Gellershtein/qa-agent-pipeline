@@ -167,6 +167,8 @@ def test_token_never_reaches_error_text():
     assert SECRET not in str(exc.value)
     assert "***" in redact("Authorization: Basic abcdef123456 and ?api_key=zzzzzz1")
     assert "abcdef123456" not in redact("Authorization: Basic abcdef123456")
+    login, password = "demo", "demo" + "-Zx91!"
+    assert redact(f"value {password} for {login}", (login, password)) == "value *** for ***"
 
 
 def test_token_not_in_html_snippet():

@@ -159,3 +159,21 @@ def test_the_suite_name_can_be_set_for_the_mcp_mode(monkeypatch):
     monkeypatch.setenv("QASE_PROJECT", "DEMO")
     monkeypatch.setenv("QASE_SUITE_TITLE", "Sign-in")
     assert publish_mod.QaseMcpManagement.from_env(runner=lambda prompt: "").suite_title == "Sign-in"
+
+
+def test_a_repeat_skips_the_finished_target_and_publishes_the_other(tmp_path):
+    run = finished_run(tmp_path)
+    publish_run(run, ("jira",), apply=True, jira_mode="rest")
+    StubJira.calls.clear()
+    assert publish_run(run, ("jira", "qase"), apply=True, jira_mode="rest", qase_mode="rest") == {"qase": ["DEMO-1", "DEMO-2"]}
+    assert StubJira.calls == []
+
+
+def test_the_advice_after_a_half_finished_agent_write_names_only_that_target(tmp_path):
+    run = finished_run(tmp_path)
+    publish_run(run, ("jira",), apply=True, jira_mode="rest")
+    receipt = json.loads((run / "published.json").read_text())
+    receipt["qase"] = {"items": [], "complete": False, "mode": "mcp"}
+    (run / "published.json").write_text(json.dumps(receipt))
+    with pytest.raises(PublishBlocked, match="--to qase --again"):
+        publish_run(run, ("jira", "qase"), apply=True, jira_mode="rest")

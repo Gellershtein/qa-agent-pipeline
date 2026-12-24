@@ -116,8 +116,8 @@ the gate fails. The report has a pass rate with a confidence interval per catego
 | `error: claude ...` or a timeout | the CLI is not signed in or not on `PATH`; run `claude` once by hand, then `qa-agent-pipeline doctor` |
 | exit code 2 on every run | the model keeps breaking the output format; try a stronger model or look at the last gate message in the run folder |
 | `publish` says the run was changed | an artifact differs from `run.json`; run the pipeline again instead of editing files |
-| `already published ... use --again` | the receipt in `published.json` says it finished; use `--again` only if you want duplicates |
-| Qase or Jira step fails half-way | the message lists what was created; fix the cause and run `publish` again, the finished target is not repeated |
+| `already published ... use --again` | the receipt in `published.json` says every chosen target finished; use `--again` only if you want duplicates |
+| Qase or Jira step fails half-way | the message lists what was created; fix the cause and run `publish` again, the finished target is skipped. An agent (MCP) write that stopped half-way is refused until you check the project and add `--to qase --again` (or `--to jira --again`) |
 
 ## What `autotests/MISSING.md` means
 

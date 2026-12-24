@@ -135,3 +135,20 @@ def test_a_project_without_access_is_not_taken_for_deleted_items(tmp_path, monke
         with pytest.raises(ConfigError, match="not visible"):
             cleanup_run(run, (target,), apply=True)
     assert (run / "published.json").read_text() == before
+
+
+def test_an_unfinished_publish_is_named_even_when_no_key_is_known(tmp_path, capsys):
+    run = run_with(tmp_path, jira={"items": [], "complete": False, "mode": "mcp"}, qase={"items": ["DEMO-1"], "complete": True})
+    cleanup_run(run, ("qase",))
+    assert capsys.readouterr().err == ""
+    assert main(["cleanup", str(run)]) == 0
+    err = capsys.readouterr().err
+    assert "jira" in err and "did not finish" in err and "qase" not in err
+
+
+def test_the_advice_names_the_suite_from_the_receipt_and_never_offers_to_delete_a_shared_one(tmp_path, monkeypatch):
+    run = run_with(tmp_path, qase={"items": ["DEMO-1"], "suite": "Login tests"})
+    use(monkeypatch, "QaseManagement", qase(lambda *request: (403, b"{}")))
+    with pytest.raises(ConfigError, match="these cases by hand in Qase: DEMO-1") as error:
+        cleanup_run(run, ("qase",), apply=True)
+    assert "`Login tests`" in str(error.value) and "Delete the suite" not in str(error.value) and run.name not in str(error.value)

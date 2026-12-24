@@ -15,7 +15,7 @@ One Atlassian site and one personal API token serve Confluence (read) and Jira. 
 | `R2T_QASE_MCP_TOOLS` | Qase MCP mode | override the allowed MCP tool names |
 | `R2T_QASE_MCP_URL` | Qase MCP mode | HTTP endpoint of the Qase MCP server (default: `https://mcp.qase.io/mcp`, the server hosted by Qase) |
 | `QASE_SUITE_TITLE` | Qase, both modes | suite that receives the cases (default `qa-agent-pipeline <run folder name>`) |
-| `R2T_MCP_CONFIG` | MCP modes | path to an MCP config file passed to `claude --strict-mcp-config`, so the agent sees only the servers in it; without it the config is generated from the Jira URL or the Qase URL |
+| `R2T_MCP_CONFIG` | MCP modes | path to an MCP config file passed to `claude --strict-mcp-config`, so the agent sees only the servers in it; without it the config is generated from the Jira URL or the Qase URL. The agent runs in an empty folder: write absolute paths inside the file |
 | `R2T_HTTP_TIMEOUT` | REST modes, Confluence | request timeout in seconds (default `30`) |
 | `R2T_HTTP_RETRIES` | REST modes, Confluence | retries after a transient error (default `3`) |
 | `R2T_MAX_SOURCE_CHARS` | Confluence | the page text is cut after this many characters, with a warning at the top (default `200000`) |
@@ -69,7 +69,7 @@ qa-agent-pipeline run my-requirements.md --publish jira --apply          # only 
 qa-agent-pipeline run my-requirements.md --publish jira qase --apply     # both
 qa-agent-pipeline publish runs/<timestamp>                               # a finished run, dry run
 qa-agent-pipeline publish runs/<timestamp> --to qase --apply
-qa-agent-pipeline publish runs/<timestamp> --apply --again               # repeat a target that already finished
+qa-agent-pipeline publish runs/<timestamp> --apply --again               # repeat targets that already finished
 ```
 
 `--publish` with no target means both. `--apply` is only valid together with `--publish` on `run` (otherwise `error: --apply needs --publish`, exit 1).
@@ -99,7 +99,7 @@ that folder can open the account, so delete it when it is no longer needed. The 
 folder, which git ignores.
 
 There is no agent mode here on purpose: the Qase MCP server asks a person to confirm every deletion, and an unattended agent cannot answer.
-When the Qase plan does not include the API, the command deletes nothing in Qase and prints what to delete by hand: the suite `qa-agent-pipeline <timestamp>` that holds all cases of the run, or the listed cases.
+When the Qase plan does not include the API, the command deletes nothing in Qase and prints what to delete by hand: the suite `qa-agent-pipeline <timestamp>` that holds all cases of the run, or the listed cases (only the cases when `QASE_SUITE_TITLE` is set, because other runs can use that suite).
 
 ### What publishing does, in order
 
@@ -109,7 +109,8 @@ When the Qase plan does not include the API, the command deletes nothing in Qase
    `QASE_PROJECT` for Qase in MCP mode. REST mode needs more: `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`, `JIRA_PROJECT` for Jira and
    `QASE_API_TOKEN`, `QASE_PROJECT` for Qase. Dummy values are enough for a dry run: nothing is sent.
 3. **Order.** Jira first (`tasks.md`), then Qase (`test-model.md`).
-4. **Repeat guard.** With `--apply`, a target that `published.json` marks `complete` is refused unless `--again` is given
+4. **Repeat guard.** With `--apply` and without `--again`, a target that `published.json` marks `complete` is skipped and the others are
+   published; when every chosen target is complete the command is refused
    (`... already published from this run (see published.json); use --again to repeat it`). A dry run is never refused for this reason.
 5. **Receipt.** After each target `published.json` is written in the run folder; an earlier entry of the same target moves to `history`.
 
@@ -125,13 +126,15 @@ When the Qase plan does not include the API, the command deletes nothing in Qase
 If a target fails half-way, the command prints the error and then
 `Already created before the failure: <items> (see published.json in the run folder)`, exits with 1, and records the target with
 `complete: false`. Remove or keep what was created, fix the cause, and run `publish` again. A REST target recorded as `complete: false` can be repeated
-(it skips what it finds); an unfinished MCP target is refused until you check the remote project and pass `--again`.
+(it skips what it finds); an unfinished MCP target is refused until you check the remote project and pass `--to <target> --again`
+(`--again` without `--to` repeats the finished target too).
 
 ## Duplicates, partial failures and the receipt
 
 - **Addresses.** `JIRA_BASE_URL` and the Qase URL must be `https://` (plain `http://` only for `localhost`); the
   same goes for `R2T_OPENAI_BASE_URL`. HTTP redirects are never followed, so a token cannot travel to another host.
-- **Duplicates, REST.** Jira looks for an issue with the same summary and label in the project. Qase looks inside the
+- **Duplicates, REST.** Jira looks for an issue with the same summary and label in the project; two tasks of one run with the same
+  summary stay two issues. A search answer without a list stops the write. Qase looks inside the
   run's suite (`qa-agent-pipeline <run>`) for a case with the same title and steps; a case with the same `TC-n` but another title
   or steps (for example from an earlier run) is a different case and is created. Items found this way are listed as
   `(exists) KEY` and kept in the receipt under `existing`.
@@ -141,11 +144,13 @@ If a target fails half-way, the command prints the error and then
   created keys are recorded and an unfinished MCP target is refused on the next `--apply` until you check the remote
   project and pass `--again`.
 - **What the agent did, not what it says.** The program reads the tool calls recorded by the runtime. Fewer successful create calls
-  than reported keys is an error, and keys that the answer lost are taken from the results of the calls.
+  than reported keys, a key that no call returned, an item more than asked for or an item in another project is an error, and the receipt
+  gets the keys from the results of the calls.
 - **Before an MCP write** the target is recorded with `complete: false`, so even a killed process leaves a receipt. The entry is removed
   again only when it is certain that nothing was created (the tools did not load, a setting is missing).
 - **Half-way failures.** A write that stops (an API error, or an answer of the wrong shape) is reported with the keys
-  already created and written to `published.json` with `"complete": false`.
+  already created and written to `published.json` with `"complete": false`. A REST write puts every new key there at once, so an
+  interrupted one can be cleaned up too. `cleanup` warns when the last publish of a target did not finish.
 - **Receipt.** `published.json` holds, per target, `items`, `complete`, `mode`, `at` and, after a repeat, `history`:
   the earlier entries, oldest first. Settings of every selected target are checked before the first write.
 
