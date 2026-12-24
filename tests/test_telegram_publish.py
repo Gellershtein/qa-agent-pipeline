@@ -6,6 +6,7 @@ import pytest
 
 import qa_agent_pipeline.telegram_bot as bot_mod
 from qa_agent_pipeline.connectors import ApiError, ConfigError
+from qa_agent_pipeline.connectors.errors import NothingCreated, PartialFailure
 from qa_agent_pipeline.providers import FakeProvider
 from qa_agent_pipeline.publish import PublishBlocked, check_publishable
 from qa_agent_pipeline.bot_texts import TEXTS
@@ -216,3 +217,101 @@ def test_step_by_step_does_not_ask_twice(world):
     press(bot, t.buttons()["rest"])
     session.thread.join(5)
     assert not session.thread.is_alive() and log == [] and "post" in t.buttons()
+
+
+def test_a_button_at_the_end_of_the_wait_creates_nothing_elsewhere(world):
+    bot, t, log, _ = world
+    bot.publish_timeout = 0.05
+    real, late = t.__class__.__call__, []
+
+    class Late(FakeTelegram):
+        """The button is pressed while the buttons of the closed question are being removed."""
+
+        def __call__(self, method, url, headers, body):
+            session = bot.sessions.get(1)
+            if url.endswith("editMessageReplyMarkup") and session and session.asked == "tasks" and not late:
+                late.append(self.buttons()["publish"])
+                press(bot, late[0])
+            return real(self, method, url, headers, body)
+
+    t = Late()
+    bot.api = TelegramApi("TOKEN", t)
+    send_and_run(bot, t, TEXT, "cases").thread.join(5)
+    assert late and log == []
+    assert "Эта кнопка уже не действует" in [json.loads(b)["text"] for b in t.sent("answerCallbackQuery")]
+
+
+def test_a_cancel_stops_publishing_after_the_run(world, monkeypatch):
+    bot, t, log, _ = world
+    publish = bot_mod.publish_run
+
+    def cancelled_meanwhile(run, targets, **kwargs):
+        keys = publish(run, targets, **kwargs)
+        if len(log) == 1:
+            bot.handle({"message": {"chat": {"id": 1}, "text": "/cancel"}})
+        return keys
+
+    send_and_run(bot, t, TEXT, "cases").thread.join(5)
+    monkeypatch.setattr(bot_mod, "publish_run", cancelled_meanwhile)
+    press(bot, t.buttons()["post"])
+    wait_until(lambda: not bot.sessions and "Заведено" in t.texts()[-1])
+    assert log == ["jira"] and "Остановлено" in t.texts()[-1] and "задачи в Jira (2)." in t.texts()[-1]
+    assert "evidence.zip" not in t.file_names()
+    press(bot, t.buttons()["post"])  # what is left can still be created
+    wait_until(lambda: not bot.sessions and "тест-кейсы в Qase (2)" in t.texts()[-1])
+    assert log == ["jira", "qase"] and "Остановлено" not in t.texts()[-1]
+
+
+def test_a_target_that_failed_before_anything_was_created_can_be_repeated(world, monkeypatch):
+    bot, t, log, _ = world
+    publish = bot_mod.publish_run
+
+    def no_jira(run, targets, **kwargs):
+        if targets == ("jira",):
+            raise NothingCreated("the agent did not start")
+        return publish(run, targets, **kwargs)
+
+    monkeypatch.setattr(bot_mod, "publish_run", no_jira)
+    send_and_run(bot, t, TEXT, "pub").thread.join(5)
+    assert log == ["qase"]
+    button = t.buttons()["post"]
+    press(bot, button)  # it fails again and is offered again
+    wait_until(lambda: not bot.sessions and "post" in t.buttons() and len(t.sent("answerCallbackQuery")) == 2)
+    wait_until(lambda: sum("the agent did not start" in x for x in t.texts()) == 2 and "Заведено" in t.texts()[-1])
+    monkeypatch.setattr(bot_mod, "publish_run", publish)
+    press(bot, t.buttons()["post"])
+    wait_until(lambda: not bot.sessions and "задачи в Jira (2)" in t.texts()[-1])
+    assert log == ["qase", "jira"] and "post" not in json.loads(t.sent("sendMessage")[-1]).get("reply_markup", {})
+
+
+@pytest.mark.parametrize("error, count", [
+    (PartialFailure("cut off", ["PROJ-1"]), "Точно создано: 1"),
+    (PartialFailure("cut off", []), "Точно создано: 0"),
+    (ApiError("cut off"), "Точно создано: 0"),
+])
+def test_a_broken_off_write_is_reported_and_not_repeated(world, monkeypatch, error, count):
+    bot, t, _, _ = world
+
+    def fail(run, targets, **kwargs):
+        raise error
+
+    monkeypatch.setattr(bot_mod, "publish_run", fail)
+    send_and_run(bot, t, TEXT, "pub").thread.join(5)
+    last = t.texts()[-1]
+    assert "Задачи в Jira" in last and count in last and "ничего не заведено" not in last
+    assert "post" not in json.dumps(json.loads(t.sent("sendMessage")[-1]))
+
+
+def test_publishing_an_earlier_run_does_not_drop_new_requirements(world):
+    bot, t, log, _ = world
+    send_and_run(bot, t, TEXT, "cases").thread.join(5)
+    post = t.buttons()["post"]
+    bot.handle({"message": {"chat": {"id": 1}, "text": "Another document: users can put items into the cart."}})
+    draft, dropped = bot.sessions[1], len(t.sent("editMessageReplyMarkup"))
+    press(bot, post)
+    assert bot.sessions[1] is draft and log == [] and len(t.sent("editMessageReplyMarkup")) == dropped
+    assert "новые требования" in json.loads(t.sent("answerCallbackQuery")[-1])["text"]
+    press(bot, t.buttons()["cancel"])
+    press(bot, post)
+    wait_until(lambda: not bot.sessions and "Заведено" in t.texts()[-1])
+    assert log == ["jira", "qase"]

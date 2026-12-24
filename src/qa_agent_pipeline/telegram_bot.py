@@ -28,7 +28,7 @@ from .agents import AGENTS, AgentSpec
 from .autotests import MISSING_FILE
 from .bot_about import document, pages
 from .bot_texts import CHOOSE, DEFAULT, KEYS, LANGUAGES, localized, numbers, tr
-from .connectors.errors import ApiError, ConfigError
+from .connectors.errors import ApiError, ConfigError, NothingCreated
 from .connectors.http import Transport, env, http_timeout, redact, urllib_transport
 from .counts import count_rows
 from .evidence import FOLDER, capture, capture_list, signed_in
@@ -102,8 +102,12 @@ def step_caption(spec: AgentSpec, text: str, language: str, requirements: str = 
     return f"{note}\n{tr(language, f'facts.{spec.id}', **values)}" if values else note
 
 
-# "Q-3", "F-1", "вопрос 3", "question 3", or a number that opens a line or a sentence: "3. yes", "1 no"
-_ANSWERED = re.compile(r"\b([QF])-?(\d+)|(?:вопрос\w*|question)\s*№?\s*(\d+)|(?:^|[.;!?]\s+)(\d+)(?=\s*[.):-]|\s)", re.IGNORECASE | re.MULTILINE)
+# "Q-3", "F-1", "вопрос 3", "question 3", or a number that opens a line or a sentence with a mark or a yes / no after it: "3. yes", "1 no".
+# Any other number is a part of the answer: "3 attempts", "2.5 percent".
+_ANSWERED = re.compile(
+    r"\b([QF])-?(\d+)|(?:вопрос\w*|question)\s*№?\s*(\d+)|(?:^|[.;!?]\s+)(\d+)(?=\s*[.):](?!\d)|\s*-\s|\s+(?:да|нет|yes|no)\b)",
+    re.IGNORECASE | re.MULTILINE,
+)
 _SHORT_ANSWER = 4  # words: "yes" says nothing without its question
 
 
@@ -112,7 +116,7 @@ def clarifications(questions: str, answers: str, language: str) -> str:
     because "Q-1: yes" means nothing alone and the other questions are not requirements."""
     named = {f"{(m[1] or 'Q').upper()}-{m[2] or m[3] or m[4]}" for m in _ANSWERED.finditer(answers)}
     lines = [line for line in questions.splitlines() if (m := re.match(r"- ([QF]-\d+)\b", line)) and m[1] in named]
-    if not lines and len(answers.split()) < _SHORT_ANSWER:
+    if not lines and (len(answers.split()) < _SHORT_ANSWER or answers.lstrip()[:1].isdigit()):  # nor does "3 attempts, then a lock"
         lines = questions.splitlines()
     out = [tr(language, "answers.section")]
     if lines:
@@ -147,8 +151,9 @@ class Session:
 
     chat_id: int
     parts: list[tuple[str, str]]  # (what the chat sees, text): a file, a message or a link, in the order of arrival
-    language: str = DEFAULT  # of the messages; the files of a run keep the language it started with
+    language: str = DEFAULT  # of the messages
     is_example: bool = False  # the example is replaced by the first own message, not extended by it
+    file_language: str = DEFAULT  # of the files, set at the start: the agents of a run write in one language to its end
     menu_id: int | None = None  # the message with the start buttons; there is only one at a time
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
     by_step: bool = False  # wait for a button after every step
@@ -174,6 +179,7 @@ class Session:
     buried: bool = False  # something was sent below the progress message, so the next change sends it anew
     details: threading.Thread | None = None  # takes the pictures of the single items
     created: dict[str, int] = field(default_factory=dict)  # target -> how many items this run created there
+    broken_off: dict[str, int] = field(default_factory=dict)  # target -> confirmed items of a write that did not finish; more may exist
     run_dir: Path | None = None  # of a finished run whose results can still be published
 
     @property
@@ -302,6 +308,8 @@ class ChatControl(RunControl):
     def before_step(self, spec: AgentSpec) -> None:
         """Mark the step as running."""
         self._check_cancelled(spec)
+        if spec.id == "review":  # a repeated review asks its own questions
+            self.session.questions = ""
         self.session.marks[spec.id] = "run"
         self.bot.show_progress(self.session)
 
@@ -358,23 +366,23 @@ class ChatControl(RunControl):
         """Show the questions of the review. The run waits a short time and then goes on, so nobody has to be there."""
         minutes = max(1, int(self.bot.questions_timeout // 60))
         text = self.tr("ask.questions", minutes=minutes, questions=self.session.questions[:3000])
-        return self._ask(spec, text, [(self.tr("btn.go"), "next"), (self.tr("btn.answer"), "answer")],
-                         timeout=self.bot.questions_timeout, otherwise="next")
+        decision = self._ask(spec, text, [(self.tr("btn.go"), "next"), (self.tr("btn.answer"), "answer")],
+                             timeout=self.bot.questions_timeout, otherwise="silence")
+        if decision == "silence":  # somebody may still be writing: say that the questions are closed
+            self.bot._say_quietly(self.session.chat_id, self.tr("answers.none"))
+        return decision
 
     def _take_answers(self, spec: AgentSpec) -> None:
         """Wait for the message with the answers and start again with them. Without an answer the run goes on."""
         session = self.session
-        with self.bot.lock:
-            session.answering = True
         try:
             if session.answers.empty():  # not when the person has already written them instead of pressing the button
                 self.bot._say_quietly(session.chat_id, self.tr("answers.send"))
             text = session.answers.get(timeout=self.bot.answers_timeout)
         except queue.Empty:
-            text = ""
-        finally:
-            with self.bot.lock:
+            with self.bot.lock:  # an answer of the last moment still counts, a later one is not accepted
                 session.answering = False
+                text = "" if session.answers.empty() else session.answers.get_nowait()
         self._check_cancelled(spec)
         if text:
             raise Answered(spec.id, text)
@@ -414,12 +422,18 @@ class ChatControl(RunControl):
                     session.cancelled.wait(self.bot.ask_pause * attempt)
                     self._check_cancelled(spec)
             self._check_cancelled(spec)  # a cancel that arrived just before `waiting` was set
-            decision = session.decisions.get(timeout=timeout or self.bot.decision_timeout)
-        except queue.Empty:
-            if otherwise:
+            try:
+                decision = session.decisions.get(timeout=timeout or self.bot.decision_timeout)
+            except queue.Empty:
+                with self.bot.lock:  # closed before the next request to Telegram: a late press must not answer the next question
+                    session.waiting = ""
+                    decision = "" if session.decisions.empty() else session.decisions.get_nowait()
+            if not decision:
+                if not otherwise:
+                    raise RunCancelled(spec.id, "no answer from a person in time")
                 self.bot._drop_buttons(session.chat_id, message_id)
+                self._check_cancelled(spec)
                 return otherwise
-            raise RunCancelled(spec.id, "no answer from a person in time") from None
         finally:
             with self.bot.lock:
                 session.waiting = ""
@@ -440,6 +454,7 @@ class Bot:
             raise ConfigError("TELEGRAM_ALLOWED_CHATS is empty: refusing to serve everyone with your model")
         self.api, self.provider, self.allowed, self.out_dir = api, provider, set(allowed_chats), Path(out_dir)
         self.names = allowed_names
+        self.people_unknown = False  # the file of the people is damaged, so nobody can say which names have been used
         self.people = self._load_people()  # user name -> chat id
         self.allowed |= set(self.people.values())
         self.login_timeout: float = LOGIN_TIMEOUT
@@ -458,13 +473,14 @@ class Bot:
         self.finished: dict[int, Session] = {}  # chat id -> its last run when its results were not published
         self.ended: dict[int, Session] = {}  # chat id -> its last run when the review ended it with questions that can still be answered
         self.languages = dict(languages) if languages is not None else self._load_languages()
-        self.held: dict[int, dict] = {}  # chat id -> the message that waits until the chat has chosen its language
+        self.held: dict[int, list[dict]] = {}  # chat id -> the messages that wait until the chat has chosen its language
 
     @classmethod
     def from_env(cls, provider: LLMProvider, transport: Transport = urllib_transport) -> "Bot":
         """Build a bot from TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_CHATS (comma-separated chat ids and @names)."""
         token = env("TELEGRAM_BOT_TOKEN")
         orchestrator_from_env()  # a wrong value must stop the start, not the first run
+        policy_from_env(BOT_DEFAULT_POLICY, "TELEGRAM_ON_INJECTION")
         allowed, names = _people_from_env()
         return cls(TelegramApi(token, transport), provider, allowed, allowed_names=names, per_minute=_limit_from_env(),
                    publish=_publish_from_env(), test_hosts=_hosts_from_env())
@@ -472,25 +488,36 @@ class Bot:
     # --- the allow-list ---
 
     def _load_people(self) -> dict[str, int]:
-        """The chats of the listed user names that have written before. A name that left the list loses its access here."""
+        """The chats of the listed user names that have written before. A name that left the list loses its access here.
+
+        A damaged file does not make the names new again: until it is repaired or deleted, no name opens the bot."""
+        people: dict[str, int] = {}
         try:
-            saved = json.loads((self.out_dir / PEOPLE_FILE).read_text(encoding="utf-8"))
-            return {name: chat for name, chat in saved.items() if name in self.names and type(chat) is int}
+            saved = dict(json.loads((self.out_dir / PEOPLE_FILE).read_text(encoding="utf-8")).items())
+            people = {name: chat for name, chat in saved.items() if type(chat) is int}
+            self.people_unknown = len(people) < len(saved)
+        except FileNotFoundError:
+            pass
         except (OSError, ValueError, AttributeError):
-            return {}
+            self.people_unknown = True
+        if self.people_unknown and self.names:
+            print(f"{PEOPLE_FILE} is damaged: no new user name is let in until the file is repaired or deleted", flush=True)
+        return {name: chat for name, chat in people.items() if name in self.names}
 
     def _admit(self, chat: dict) -> bool:
         """True when this private chat belongs to a listed user name that writes for the first time.
 
         The name works once, like an invitation: from then on the chat id counts, because a name can be given up and taken by a stranger."""
         name = str(chat.get("username") or "").lower()
-        if chat.get("type") != "private" or name not in self.names or name in self.people:
+        if chat.get("type") != "private" or name not in self.names or name in self.people or self.people_unknown:
             return False
         self.people[name] = chat["id"]
         self.allowed.add(chat["id"])
         try:
             self.out_dir.mkdir(parents=True, exist_ok=True)
-            (self.out_dir / PEOPLE_FILE).write_text(json.dumps(self.people), encoding="utf-8")
+            draft = self.out_dir / f"{PEOPLE_FILE}.tmp"  # replaced in one move: a stop in the middle must not damage the list
+            draft.write_text(json.dumps(self.people), encoding="utf-8")
+            draft.replace(self.out_dir / PEOPLE_FILE)
         except OSError as exc:
             print(f"the chat of a listed user name was not saved: {exc}", flush=True)
         return True
@@ -521,7 +548,7 @@ class Bot:
             print(f"warning: {exc}", flush=True)
 
     def _set_language(self, chat_id: int, code: str) -> None:
-        """Remember the language, translate the command menu of the chat and go on with the message that waited for the choice."""
+        """Remember the language, translate the command menu of the chat and go on with the messages that waited for the choice."""
         first = chat_id not in self.languages
         self.languages[chat_id] = code
         try:
@@ -533,19 +560,28 @@ class Bot:
         session = self.sessions.get(chat_id)
         if session:
             session.language = code
-        held = self.held.pop(chat_id, None)
-        if first and held and self.requirements_from(held):  # no greeting follows, so the keyboard comes with a short message
-            self.say(chat_id, self.tr(chat_id, "language.set"), keys=True)
+        held = self.held.pop(chat_id, [])
+        while held and not self._means_something(held[0]):  # small talk before the first command or requirements
+            held.pop(0)
         if not first:
             self.say(chat_id, self.tr(chat_id, "language.later" if self._running(chat_id) else "language.set"), keys=True)
             if session and not session.thread:  # the menu with the start buttons in the new language
                 self._offer(chat_id, session.parts, session.is_example)
-        elif held and (held.get("text") or "").startswith("/"):
-            self._on_command(chat_id, _command(held["text"]))
-        elif held and self.requirements_from(held):
-            self._on_requirements(chat_id, held)
-        else:
+        elif not held:
             self._on_command(chat_id, "/start")
+        else:
+            if not (held[0].get("text") or "").startswith("/"):  # no greeting follows, so the keyboard comes with a short message
+                self.say(chat_id, self.tr(chat_id, "language.set"), keys=True)
+            for message in held:
+                text = message.get("text") or ""
+                if text.startswith("/"):
+                    self._on_command(chat_id, _command(text))
+                else:
+                    self._on_requirements(chat_id, message)
+
+    def _means_something(self, message: dict) -> bool:
+        """Is this message a command, a file or a text long enough for requirements? Nothing is downloaded."""
+        return bool((message.get("text") or "").startswith("/") or message.get("document") or self.requirements_from(message))
 
     # --- messages to the chat ---
 
@@ -614,8 +650,8 @@ class Bot:
         self.api.send_document(chat_id, name, mask_pii(data.decode("utf-8", "replace"))[0].encode(), mask_pii(caption)[0])
 
     def send_text(self, session: Session, name: str, text: str, caption: str) -> None:
-        """Send a file of the run with its fixed headings in the language of the chat; the file on the disk stays as it is."""
-        self.send_masked(session.chat_id, name, localized(session.language, text).encode(), caption)
+        """Send a file of the run with its fixed headings in the language of the run; the file on the disk stays as it is."""
+        self.send_masked(session.chat_id, name, localized(session.file_language, text).encode(), caption)
 
     def send_step(self, session: Session, spec: AgentSpec, path: Path) -> None:
         """Send the result of one step with a caption that explains it. The autotests go as an archive.
@@ -654,6 +690,8 @@ class Bot:
             keys = publish_run(run_dir, (target,), apply=True, running=running)[target]
         except (ApiError, ConfigError, ProviderError, OSError, ValueError) as exc:
             session.marks[target] = "failed"
+            if not isinstance(exc, (NothingCreated, ConfigError)):  # the write had begun, so the receipt refuses to repeat it
+                session.broken_off[target] = len(getattr(exc, "created", ()))
             self.show_progress(session)
             self._say_quietly(session.chat_id, tr(language, "publish.failed" if running else "publish.failed.after", name=tr(language, f"step.{target}"), error=redact(str(exc))))
             return
@@ -824,14 +862,14 @@ class Bot:
         if session and session.login and text and not text.startswith("/"):
             self._on_login(session, text, message.get("message_id"))
             return
-        if text and not text.startswith("/") and self._on_answers(chat_id, text):
-            return
-        if self._is_late_login(chat_id, text):
+        if self._is_late_login(chat_id, text):  # before the answers: a password must not get into the requirements
             self._delete_login(chat_id, message.get("message_id"))
             self.say(chat_id, self.tr(chat_id, "login.late"))
             return
+        if text and not text.startswith("/") and self._on_answers(chat_id, text):
+            return
         if chat_id not in self.languages:
-            self.held[chat_id] = message
+            self.held.setdefault(chat_id, []).append(message)
             self.ask_language(chat_id)
         elif text.startswith("/"):
             self._on_command(chat_id, _command(text))
@@ -853,8 +891,8 @@ class Bot:
                 return False
             session.answers.put(text)
             session.answering, session.waiting = False, ""
-        if asked:  # written at once, without the button
-            session.decisions.put("answer")
+            if asked:  # written at once, without the button
+                session.decisions.put("answer")
         return True
 
     def _restart(self, old: Session, answers: str) -> None:
@@ -1015,7 +1053,12 @@ class Bot:
         pending = self.sessions.get(chat_id)
         if pending and pending.is_example:
             pending = None
-        part = self.requirements_from(message, more=pending is not None)
+        try:
+            part = self.requirements_from(message, more=pending is not None)
+        except ApiError as exc:
+            print(f"downloading a file failed: {exc}", flush=True)
+            self.say(chat_id, self.tr(chat_id, "file.failed"))
+            return
         if part is None:
             self.say(chat_id, self.tr(chat_id, "guide"))
             return
@@ -1064,6 +1107,7 @@ class Bot:
         action, _, rest = (query.get("data") or "").partition(":")
         session_id, _, token = rest.partition(":")
         note, busy = "", False
+        ended = self.ended.get(chat_id)
         if action == "lang" and rest in LANGUAGES:
             self._drop_buttons(chat_id, message.get("message_id"))
             self._set_language(chat_id, rest)
@@ -1073,16 +1117,15 @@ class Bot:
             self.show_about(chat_id, rest, message.get("message_id"))
         elif action == "example":
             self._offer_example(chat_id)
-        elif action in ("fix", "stop") and self._running(chat_id):  # a button of an earlier run
+        elif action in ("fix", "stop") and (self._running(chat_id) or ended and ended.id != session_id):  # a button of an earlier run
             note = self.tr(chat_id, "button.old")
             self._drop_buttons(chat_id, message.get("message_id"))
         elif action == "post":
             note = self._start_publishing(chat_id, session_id)
-            busy = note == self.tr(chat_id, "busy.other")
+            busy = note in (self.tr(chat_id, "busy.other"), self.tr(chat_id, "post.draft"))
             if not busy:
                 self._drop_buttons(chat_id, message.get("message_id"))
         elif action == "answer" and not token:  # the review ended the run; in a run that goes on the button has a token
-            ended = self.ended.get(chat_id)
             if ended and ended.id == session_id and not self._running(chat_id):
                 ended.answering = True
                 self.say(chat_id, self.tr(chat_id, "answers.send"))
@@ -1128,30 +1171,38 @@ class Bot:
             if not token or session.waiting != token or action not in ("next", "rest", "retry", "publish", "skip", "answer"):
                 return False
             session.waiting = ""
-        session.decisions.put(action)
+            session.answering = action == "answer"  # from this moment, because the message may come before the run wakes up
+            session.decisions.put(action)
         return True
 
     def _cancel(self, chat_id: int) -> None:
-        """Cancel the run of a chat or forget a document that has not started. A model call that is under way is not cut off."""
+        """Cancel the run of a chat, forget a document that has not started or stop waiting for the answers to a stopped run.
+
+        A model call that is under way is not cut off."""
         with self.lock:
             session = self.sessions.get(chat_id)
             if session and not session.thread:
                 del self.sessions[chat_id]
+            ended = self.ended.get(chat_id)
+            answers_open = bool(not session and ended and ended.answering)
+            if answers_open:  # the next message is a new document again
+                del self.ended[chat_id]
             waiting = bool(session and session.waiting)
             if session:
                 session.cancelled.set()
+                if waiting:
+                    session.decisions.put("cancel")
                 if session.answering:
+                    session.answering = False
                     session.answers.put("")
                 if session.login:  # the tests wait for the values: nothing more comes
                     session.login = ()
                     session.login_answer.put(None)
-        if not session:
-            self.say(chat_id, self.tr(chat_id, "cancel.none"))
-        elif not session.thread:
+        if answers_open or session and not session.thread:
             self.say(chat_id, self.tr(chat_id, "cancel.done", guide=self.tr(chat_id, "guide")))
-        elif waiting:
-            session.decisions.put("cancel")
-        else:
+        elif not session:
+            self.say(chat_id, self.tr(chat_id, "cancel.none"))
+        elif not waiting:
             self.say(chat_id, self.tr(chat_id, "cancel.later"))
 
     def _start(self, session: Session, by_step: bool, publish: bool = False, stop_after: str | None = None) -> bool:
@@ -1161,6 +1212,7 @@ class Bot:
             if any(s.thread for s in self.sessions.values()):
                 return False
             session.by_step, session.publish, session.stop_after = by_step, publish, stop_after
+            session.file_language = session.language
             session.ask_publish = self.publish and not by_step and not publish
             session.test_url = "" if stop_after else tested_site(session.requirements, self.test_hosts)
             session.thread = threading.Thread(target=self._work, args=(session,), daemon=True)
@@ -1177,7 +1229,7 @@ class Bot:
             result = run_pipeline(
                 session.requirements, self.provider, self.out_dir,
                 on_injection=policy_from_env(BOT_DEFAULT_POLICY, "TELEGRAM_ON_INJECTION"), control=ChatControl(self, session),
-                source="telegram", intake=True, language=session.language, orchestrator=orchestrator_from_env(),
+                source="telegram", intake=True, language=session.file_language, orchestrator=orchestrator_from_env(),
                 stop_after=session.stop_after,
             )
             if session.test_url and not session.cancelled.is_set():
@@ -1190,8 +1242,7 @@ class Bot:
             text += "\n" + self._published(session)
             if self._unpublished(session):
                 session.run_dir = result.run_dir
-                self.finished[session.chat_id] = session
-                buttons = [*(buttons or []), [(tr(session.language, "btn.publish.after"), f"post:{session.id}")]]
+                buttons = [*(buttons or []), self._publish_row(session)]
         except Answered as exc:
             text, answers = tr(session.language, "answers.restart"), exc.answers
         except RunCancelled:
@@ -1201,7 +1252,7 @@ class Bot:
             buttons = [self._answer_row(session.before)] if session.before else None
         except HumanEscalation as exc:
             text = self._explain_stop(session, exc)
-            buttons = [[(tr(session.language, f"btn.{action}"), action)] for action in ("fix", "stop")]
+            buttons = [[(tr(session.language, f"btn.{action}"), f"{action}:{session.id}")] for action in ("fix", "stop")]
             if exc.step == "review" and session.questions:
                 buttons.insert(0, self._answer_row(session))
         except (ProviderError, ApiError, OSError, ValueError) as exc:
@@ -1222,23 +1273,38 @@ class Bot:
             self._restart(session, answers)
 
     def _unpublished(self, session: Session) -> list[AgentSpec]:
-        """The finished steps of a run whose results a person can still send to Jira or Qase."""
-        return [a for a in session.steps() if self.publish and a.id in PUBLISH_STEPS
-                and PUBLISH_STEPS[a.id] not in session.marks and PUBLISH_STEPS[a.id] not in session.declined]
+        """The finished steps of a run whose results a person can still send to Jira or Qase.
+
+        A target that failed before anything was created is one of them; a write that broke off is not, because it would be refused."""
+        return [a for a in session.steps() if self.publish and (target := PUBLISH_STEPS.get(a.id))
+                and session.marks.get(target) in (None, "failed") and target not in session.broken_off and target not in session.declined]
+
+    def _publish_row(self, session: Session) -> list[tuple[str, str]]:
+        """The button that creates what a finished run has not created yet. The run is kept until the next one starts."""
+        self.finished[session.chat_id] = session
+        left = [PUBLISH_STEPS[a.id] for a in self._unpublished(session)]
+        return [(tr(session.language, f"btn.publish.{left[0] if len(left) == 1 else 'after'}"), f"post:{session.id}")]
 
     def _published(self, session: Session) -> str:
         """What the run created in Jira and Qase, for its closing message."""
-        made = [tr(session.language, f"made.{target}", n=n) for target, n in session.created.items()]
-        return tr(session.language, "made", items=", ".join(made)) if made else tr(session.language, "made.nothing")
+        language = session.language
+        made = [tr(language, f"made.{target}", n=n) for target, n in session.created.items()]
+        lines = [tr(language, "made", items=", ".join(made))] if made else []
+        lines += [tr(language, "made.partly", name=tr(language, f"step.{target}"), n=n) for target, n in session.broken_off.items()]
+        return "\n".join(lines) or tr(language, "made.nothing")
 
     def _publish_after(self, session: Session) -> None:
         """Body of the thread that publishes the results of a finished run after a button. Never raises."""
+        before, stopped = dict(session.created), False
         try:
             for spec in self._unpublished(session):
+                if session.cancelled.is_set():
+                    stopped = True
+                    break
                 self.publish_step(session, spec, session.run_dir, running=False)
-            if session.created:
+            if session.created != before and not session.cancelled.is_set():
                 self.start_details(session, session.run_dir)
-            self.send_details(session, session.run_dir)
+                self.send_details(session, session.run_dir)
         except Exception as exc:  # the receipt in the run folder says what exists
             print(f"publishing failed: {type(exc).__name__}: {redact(str(exc))}", flush=True)
         finally:
@@ -1246,7 +1312,10 @@ class Bot:
                 if self.sessions.get(session.chat_id) is session:
                     del self.sessions[session.chat_id]
             self._drop_progress(session)
-        self._say_quietly(session.chat_id, f"{self._published(session)}\n\n{session.progress()}")
+        text = f"{self._published(session)}\n\n{session.progress()}"
+        if stopped:
+            text = f"{tr(session.language, 'publish.stopped')}\n{text}"
+        self._say_quietly(session.chat_id, text, [self._publish_row(session)] if self._unpublished(session) else None)
 
     def _start_publishing(self, chat_id: int, session_id: str) -> str:
         """Publish the results of the last run of the chat. Returns a note for the button when that is not possible."""
@@ -1256,7 +1325,10 @@ class Bot:
                 return self.tr(chat_id, "button.old")
             if any(s.thread for s in self.sessions.values()):
                 return self.tr(chat_id, "busy.other")
+            if chat_id in self.sessions:  # a new document that has not started; publishing would take its place
+                return self.tr(chat_id, "post.draft")
             del self.finished[chat_id]
+            session.cancelled.clear()  # a cancel at the end of the run was not about this
             session.thread = threading.Thread(target=self._publish_after, args=(session,), daemon=True)
             self.sessions[chat_id] = session
         session.thread.start()

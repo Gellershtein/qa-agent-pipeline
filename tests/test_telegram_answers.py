@@ -1,11 +1,14 @@
 """The questions of the review are answered in the chat: the run starts again with the answers in the requirements."""
 
 import json
+import queue
 import re
+import threading
+import time
 
 import pytest
 
-from qa_agent_pipeline.providers import FakeProvider, LLMProvider, LLMResponse
+from qa_agent_pipeline.providers import FakeProvider, LLMProvider, LLMResponse, ProviderError
 from qa_agent_pipeline.telegram_bot import Bot, TelegramApi, clarifications
 from test_telegram import RU, FakeTelegram, make_bot, press, send_and_run, wait_until
 
@@ -43,7 +46,7 @@ def end(bot):
 
 
 def runs(tmp_path):
-    return sorted(p for p in tmp_path.iterdir() if p.is_dir())
+    return sorted(p for p in tmp_path.glob("*") if p.is_dir())
 
 
 def test_answers_after_the_button_start_the_run_again(tmp_path):
@@ -187,8 +190,180 @@ def test_refused_answers_can_be_written_again(tmp_path):
     ("F-1: the limit is 15 everywhere", {"F-1"}),
     ("R-3: the cart is kept for 2 days after the last change", set()),
     ("yes", {"Q-1", "Q-2", "Q-3", "F-1"}),
+    ("3) no discount\n1: yes", {"Q-1", "Q-3"}),
+    ("3 attempts, then the account is locked", {"Q-1", "Q-2", "Q-3", "F-1"}),
+    ("3-5 attempts, then the account is locked", {"Q-1", "Q-2", "Q-3", "F-1"}),
+    ("2.5 percent of the price of the item", {"Q-1", "Q-2", "Q-3", "F-1"}),
 ])
 def test_the_document_repeats_only_the_questions_that_were_answered(answers, kept):
     questions = "Blockers:\n- F-1 [blocker] (R-1) limit\n\nQuestions:\n- Q-1: rounding?\n- Q-2: at once?\n- Q-3: guests?"
     text = clarifications(questions, answers, "en")
     assert {q for q in ("Q-1", "Q-2", "Q-3", "F-1") if f"- {q}" in text} == kept and text.endswith(answers)
+
+
+NEW = {"message": {"chat": {"id": 1}, "text": "Another document: users can reset the password."}}
+
+
+class LastMoment(queue.Queue):
+    """A queue whose wait ends without an answer while `act` happens at the same moment."""
+
+    def __init__(self, act):
+        super().__init__()
+        self.act = act
+
+    def get(self, block=True, timeout=None):
+        if block and self.act:
+            act, self.act = self.act, None
+            act()
+            raise queue.Empty
+        return super().get(block, timeout)
+
+
+def test_a_cancel_closes_the_questions_of_a_stopped_run(tmp_path):
+    t = FakeTelegram()
+    bot = patient(tmp_path, t, Blocks())
+    send_and_run(bot, t, TEXT, "all")
+    press(bot, t.buttons()["answer"])
+    bot.handle({"message": {"chat": {"id": 1}, "text": "/cancel"}})
+    assert t.texts()[-1].startswith("Отменено")
+    bot.handle(NEW)
+    assert bot.sessions[1].requirements == NEW["message"]["text"] and not bot.sessions[1].thread
+    assert len(runs(tmp_path)) == 1
+
+
+def test_a_cancel_without_a_pressed_answer_button_keeps_it_usable(tmp_path):
+    t = FakeTelegram()
+    bot = patient(tmp_path, t, Blocks())
+    send_and_run(bot, t, TEXT, "all")
+    bot.handle({"message": {"chat": {"id": 1}, "text": "/cancel"}})
+    assert t.texts()[-1].startswith("Отменять нечего") and bot.ended[1]
+
+
+def test_answers_at_the_last_moment_are_taken(tmp_path):
+    for name in ("decisions", "answers"):
+        t = FakeTelegram()
+        bot = patient(tmp_path / name, t)
+        bot.handle({"message": {"chat": {"id": 1}, **TEXT}})
+        first = bot.sessions[1]
+        setattr(first, name, LastMoment(lambda: bot.handle(ANSWER)))
+        press(bot, t.buttons()["cases"])
+        if name == "answers":
+            wait_until(lambda: first.waiting)
+            press(bot, t.buttons()["answer"])
+        wait_until(lambda: len(runs(tmp_path / name)) == 2)
+        end(bot)
+        assert "five attempts" in (runs(tmp_path / name)[1] / "requirements.md").read_text("utf-8")
+
+
+def test_an_answer_after_the_question_has_closed_is_not_swallowed(tmp_path):
+    class Late(FakeTelegram):
+        """The answer comes while the buttons of the closed question are being removed."""
+
+        def __call__(self, method, url, headers, body):
+            res = super().__call__(method, url, headers, body)
+            if url.endswith("editMessageReplyMarkup") and threading.current_thread() is not threading.main_thread() and self.late:
+                self.late = False
+                bot.handle(ANSWER)
+            return res
+
+    t = Late()
+    t.late = True
+    bot = patient(tmp_path, t)
+    bot.questions_timeout = 0.05
+    send_and_run(bot, t, TEXT, "cases").thread.join(5)
+    assert not t.late and any("Прогон уже идёт" in x for x in t.texts())
+
+
+def test_the_chat_learns_that_the_run_goes_on_without_answers(tmp_path):
+    t = FakeTelegram()
+    bot = patient(tmp_path, t)
+    bot.questions_timeout = 0.05
+    send_and_run(bot, t, TEXT, "cases").thread.join(5)
+    assert sum("продолжаю без них" in x for x in t.texts()) == 1
+
+
+def test_late_values_for_signing_in_are_not_answers(tmp_path):
+    t = FakeTelegram()
+    bot = patient(tmp_path, t)
+    bot.late_logins[1] = (2, time.monotonic() + 60)
+    first = send_and_run(bot, t, TEXT, "cases")
+    wait_until(lambda: first.waiting)
+    bot.handle({"message": {"message_id": 77, "chat": {"id": 1}, "text": "standard_user\nlate-password-1"}})
+    assert b"77" in t.sent("deleteMessage")[-1] and first.waiting and first.answers.empty()
+    press(bot, t.buttons()["next"])
+    first.thread.join(5)
+    assert len(runs(tmp_path)) == 1
+
+
+class NoQuestionsLater(LLMProvider):
+    """The offline provider whose second review asks nothing, or fails."""
+
+    name = "later"
+
+    def __init__(self, fails=False):
+        self.fake, self.reviews, self.fails = FakeProvider(), 0, fails
+
+    def complete(self, system, prompt, **kwargs):
+        res = self.fake.complete(system, prompt, **kwargs)
+        if "agent_id: review\n" not in system:
+            return res
+        self.reviews += 1
+        if self.reviews == 1:
+            return res
+        if self.fails:
+            raise ProviderError("the model is not available")
+        return LLMResponse(re.sub(r"(## Open questions\n).*?(\n## )", r"\1None\n\2", res.text, flags=re.S), self.name)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_repeated_review_drops_the_questions_of_the_first_one(tmp_path, fails):
+    t = FakeTelegram()
+    bot = patient(tmp_path, t, NoQuestionsLater(fails))
+    first = send_and_run(bot, t, TEXT, "steps")
+    wait_until(lambda: first.waiting and first.waiting in t.buttons().get("retry", ""))
+    old = t.buttons()
+    assert "answer" in old
+    press(bot, old["retry"])
+    wait_until(lambda: first.waiting and first.waiting in t.buttons().get("retry", "") and t.buttons() != old)
+    assert "answer" not in t.buttons() and first.questions == ""
+    bot.handle(ANSWER)
+    assert "Прогон уже идёт" in t.texts()[-1] and first.waiting
+    bot._cancel(1)
+    first.thread.join(5)
+
+
+@pytest.mark.parametrize("button", ["fix", "stop"])
+def test_an_old_button_does_not_close_the_questions_of_a_newer_run(tmp_path, button):
+    t = FakeTelegram()
+    bot = patient(tmp_path, t, Blocks())
+    send_and_run(bot, t, TEXT, "all")
+    old = t.buttons()[button]
+    send_and_run(bot, t, NEW["message"], "all")
+    new = t.buttons()
+    press(bot, old)
+    assert json.loads(t.sent("answerCallbackQuery")[-1])["text"] == "Эта кнопка уже не действует"
+    press(bot, new["answer"])
+    assert "Напишите ответы" in t.texts()[-1]
+    press(bot, new[button])
+    assert not bot.ended
+
+
+def test_an_answer_right_after_the_button_is_taken(tmp_path):
+    t = FakeTelegram()
+    bot = patient(tmp_path, t)
+    first = send_and_run(bot, t, TEXT, "cases")
+    wait_until(lambda: first.waiting)
+
+    class Slow(queue.Queue):
+        """The run learns about the button only after the person has written."""
+
+        def put(self, item, *args, **kwargs):
+            first.pressed = item
+
+    waiting, first.decisions = first.decisions, Slow()
+    press(bot, t.buttons()["answer"])
+    bot.handle(ANSWER)
+    waiting.put(first.pressed)
+    wait_until(lambda: len(runs(tmp_path)) == 2)
+    end(bot)
+    assert "five attempts" in (runs(tmp_path)[1] / "requirements.md").read_text("utf-8")

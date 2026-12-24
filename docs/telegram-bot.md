@@ -1,7 +1,7 @@
 # Telegram bot
 
 `qa-agent-pipeline bot [--provider NAME]` takes requirements in a chat, runs the pipeline and sends the files of every step back.
-A chat first chooses its language, Russian or English. The messages, the captions and the files are in it, whatever the language of the requirements.
+A chat first chooses its language, Russian or English. What it sends before the choice is kept and handled after it. The messages, the captions and the files are in it, whatever the language of the requirements.
 
 ## Setup
 
@@ -36,8 +36,10 @@ R2T_OPENAI_MODEL=<local model name> qa-agent-pipeline bot --provider openai-comp
    One more start button publishes without asking. The tasks go to Jira right after their step and the cases to Qase
    after theirs, and each time the bot sends one picture of the created list. In the step-by-step mode the question after these two steps has a
    button for it. The pictures of the single items are taken in the background and come at the end of the run as `evidence.zip`.
-   What was neither created nor declined during the run can be created with a button at its end. The closing message always says what was created in
-   Jira and Qase, or that nothing was.
+   What was neither created nor declined during the run can be created with a button at its end, also after a failure before the first item. A write
+   that broke off half-way is not repeated, because that could make duplicates: the closing message gives the number of confirmed items and asks to check
+   the project. It always says what was created in Jira and Qase, or that nothing was. A cancel during this publishing leaves out the targets that have
+   not started. While new requirements are being collected, the button waits until they are cancelled; the start of another run closes it.
 6. When the site of the requirements is in `TELEGRAM_TEST_HOSTS`, the finished run ends with its tests in a browser: the chat gets the counts, the
    failed tests with up to three pictures and `test-run.md`. Needs Docker and Chrome.
    When the tests sign in, the bot first asks the person for the user name and the password. It deletes the message, keeps the values in memory until
@@ -49,9 +51,9 @@ R2T_OPENAI_MODEL=<local model name> qa-agent-pipeline bot --provider openai-comp
 ### Answering the review
 
 After the review the bot shows its open questions and waits three minutes. A person can go on, press the answer button or simply write a message;
-when nobody does anything, the run goes on by itself. The message may answer some of the questions or correct a requirement.
+when nobody does anything, the bot says that it goes on without answers. The message may answer some of the questions or correct a requirement.
 
-The answers do not change the original text. They are added after it as a section of clarifications together with the questions they name (`Q-1`, `F-1`, "question 1", or a number at the start of a line), the bot sends the
+The answers do not change the original text. They are added after it as a section of clarifications together with the questions they name (`Q-1`, `F-1`, "question 1", or a number with a mark or a yes / no at the start of a line, such as "1. yes"), the bot sends the
 new document back, and a new run starts from the review with the same choice of steps. The answers pass the same masking, injection scan and intake
 check as the requirements; when they are refused, the bot says so and asks again. The questions are asked once, only a blocker stops the run again.
 A blocker is answered the same way but never skipped: without an answer the run stays stopped.
@@ -66,7 +68,7 @@ same way. The page in Confluence is not changed.
 | `/example` | sends sample requirements that can be run at once |
 | `/status` | shows the state of the run |
 | `/language` | asks for the language again; the files of a run that is under way keep the old one |
-| `/cancel` | ends the run; a model call that is under way finishes first |
+| `/cancel` | ends the run; a model call that is under way finishes first. Without a run it drops the collected requirements or stops waiting for answers |
 
 The same actions are on a keyboard under the input field; the icon next to the field folds it. A guest has two keys there, the project and the language.
 The buttons that start or steer a run stay under their message, because they belong to one document.
@@ -92,6 +94,8 @@ dropped without an answer. Groups get no answer at all. To let a person in, add 
 A user name works once, like an invitation: at the first message the bot remembers the chat id (`bot-people.json` in the folder of the runs), and from
 then on only this chat has the access. Otherwise a stranger could take a name that its owner gave up. Until the first message the name is all there is,
 so a chat id is the safer entry. A name removed from the list loses its access at the next start.
+When `bot-people.json` is damaged, the bot says so in its console and lets no new user name in until the file is repaired or deleted; chat ids of the
+list work as before. After a deletion every listed name can be used once more.
 
 ## Safety defaults
 
@@ -102,7 +106,7 @@ so a chat id is the safer entry. A name removed from the list loses its access a
 - With `R2T_ORCHESTRATOR=ai` a model also checks the content of every answer; the chat gets a message when an answer is sent back
   ([the AI orchestrator](architecture.md#the-ai-orchestrator)).
 - Injection policy is `strict` for the bot: findings of medium severity and above end the run before any model call. `TELEGRAM_ON_INJECTION`
-  sets `stop` or `flag` instead; `R2T_ON_INJECTION` is for the command line and does not change the bot.
+  sets `stop` or `flag` instead, and a wrong value stops the start; `R2T_ON_INJECTION` is for the command line and does not change the bot.
 - A request that lost its connection is sent again after 1 and 3 seconds, so a message or a file may arrive twice.
 - Requirements are limited to 200 KB, checked on the reported size and on the downloaded bytes.
 - Every text file is masked for personal data and secrets again before it is sent.

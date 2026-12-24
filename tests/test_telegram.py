@@ -208,7 +208,7 @@ def test_stopped_run_sends_the_review_and_the_reason(tmp_path):
     assert "Остановился" in last and "F-1 [blocker]" in last and "Q-1: What is the lockout threshold?" in last
     assert set(t.buttons()) == {"answer", "fix", "stop"}
     calls = len(bot.provider.calls)
-    press(bot, "stop")
+    press(bot, t.buttons()["stop"])
     assert "остановлен" in t.texts()[-1] and len(bot.provider.calls) == calls and not bot.sessions
     press(bot, t.buttons()["fix"])
     assert "исправленный документ" in t.texts()[-1]
@@ -550,3 +550,79 @@ def test_a_lost_connection_is_an_api_error_that_the_bot_survives(monkeypatch, re
     assert "SECRET" not in str(error.value)
     thread.join(5)
     server.close()
+
+
+@pytest.mark.parametrize("before, parts", [
+    (("Users can log in with email and password.", "only in Chrome"), 2),
+    (("hello", "Users can log in with email and password."), 1),
+    (("/start", "Users can log in with email and password.", "They can reset the password."), 2),
+])
+def test_everything_sent_before_the_choice_of_the_language_is_kept(tmp_path, before, parts):
+    t = FakeTelegram()
+    bot = Bot(TelegramApi("TOKEN", t), FakeProvider(), {1}, tmp_path)
+    for text in before:
+        bot.handle({"message": {"chat": {"id": 1}, "text": text}})
+    press(bot, "lang:ru")
+    assert [text for _, text in bot.sessions[1].parts] == list(before[-parts:]) and "all" in t.buttons()
+    assert bot.held == {}
+
+
+@pytest.mark.parametrize("broken", ["getFile", "download"])
+def test_a_failed_download_is_reported_in_the_chat(tmp_path, broken):
+    class Fails(FakeTelegram):
+        def __call__(self, method, url, headers, body):
+            if url.endswith("getFile") if broken == "getFile" else "/file/bot" in url:
+                return 500, b'{"ok": false}', {}
+            return super().__call__(method, url, headers, body)
+
+    t = Fails()
+    bot = make_bot(tmp_path, t)
+    bot.handle({"message": {"chat": {"id": 1}, "document": {"file_id": "F", "file_name": "req.md", "file_size": 60}}})
+    assert "Файл не скачался" in t.texts()[-1] and not bot.sessions
+
+
+def test_the_files_of_a_run_keep_the_language_it_started_with(tmp_path):
+    t = FakeTelegram()
+    bot = make_bot(tmp_path, t)
+    session = send_and_run(bot, t, TEXT, "steps")
+    wait_until(lambda: "next" in t.buttons())
+    press(bot, "lang:en")
+    press(bot, next(d for d in _callbacks(t) if d.startswith("rest")))
+    session.thread.join(5)
+    tasks = t.sent("sendDocument")[1].decode("utf-8", "replace")
+    assert "## Задачи" in tasks and "## Tasks" not in tasks and "Tasks for the findings" in tasks
+
+
+def _callbacks(t):
+    """Callback data of all buttons, the newest message first."""
+    for body in reversed(t.sent("sendMessage")):
+        for row in json.loads(body).get("reply_markup", {}).get("inline_keyboard", []):
+            yield from (b["callback_data"] for b in row)
+
+
+def test_the_example_does_not_blame_an_address_it_does_not_have(tmp_path):
+    t = FakeTelegram()
+    bot = make_bot(tmp_path, t)
+    bot.handle({"message": {"chat": {"id": 1}, "text": "/example"}})
+    session = bot.sessions[1]
+    press(bot, t.buttons()["all"])
+    session.thread.join(5)
+    archive = next(d for d in t.sent("sendDocument") if b"autotests.zip" in d).decode("utf-8", "replace")
+    assert "Не запускались: в требованиях нет адреса" in archive
+
+
+def test_a_wrong_injection_policy_stops_the_start(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "TOKEN")
+    monkeypatch.setenv("TELEGRAM_ALLOWED_CHATS", "1")
+    monkeypatch.setenv("TELEGRAM_ON_INJECTION", "strikt")
+    with pytest.raises(ConfigError, match="TELEGRAM_ON_INJECTION"):
+        Bot.from_env(FakeProvider(), FakeTelegram())
+
+
+@pytest.mark.parametrize("damaged", ["{", "[]", '{"ivan_petrov": "10"}'])
+def test_a_damaged_file_of_people_does_not_open_a_used_invitation(tmp_path, damaged):
+    (tmp_path / "bot-people.json").write_text(damaged)
+    bot = Bot(TelegramApi("TOKEN", FakeTelegram()), FakeProvider(), {1}, tmp_path, allowed_names=frozenset({"ivan_petrov"}))
+    bot.handle({"message": {"chat": {"id": 20, "type": "private", "username": "ivan_petrov"}, "text": "/start"}})
+    assert bot.allowed == {1} and (tmp_path / "bot-people.json").read_text() == damaged
