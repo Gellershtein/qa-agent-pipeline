@@ -31,7 +31,7 @@ def test_a_listed_name_opens_the_bot_once_and_then_the_chat_counts(tmp_path):
     write(bot, 20, "ivan_petrov")  # somebody else has taken the name
     assert bot.allowed == {10}
     write(bot, 10, "new_name")
-    assert bot.held[10]["text"] == "/start" and 20 not in bot.held
+    assert bot.held[10][0]["text"] == "/start" and 20 not in bot.held
     again, _ = people(tmp_path)
     assert again.allowed == {10}
     removed, _ = people(tmp_path, names=("anna_s",))
