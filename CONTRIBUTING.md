@@ -12,7 +12,7 @@ qa-agent-pipeline init      # optional: a local .env from .env.example
 ```
 
 CI (`.github/workflows/ci.yml`) runs `pytest -q` on Python 3.10 and 3.13, `ruff check .`, the fake-provider evals
-(`qa-agent-pipeline eval --provider fake`, which only shows that the machinery works) and a gitleaks scan of the whole history.
+(`qa-agent-pipeline eval --provider fake --judge none`, which only shows that the machinery works) and a gitleaks scan of the whole history.
 A change is ready when the same four checks pass locally.
 
 ## Rules of the repository

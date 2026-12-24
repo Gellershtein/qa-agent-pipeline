@@ -2,26 +2,27 @@
 
 ```mermaid
 flowchart LR
-    S[Source: file or Confluence page] --> N[Size check and normalisation]
-    N --> M[Mask personal data and secrets]
-    M --> I[Injection scan]
-    I --> R[review] --> G1{gate}
-    G1 -->|pass| T[tasks] --> G2{gate}
-    G2 -->|pass| TM[test-model] --> G3{gate}
-    G3 -->|pass| A[autotests] --> G4{gate}
-    G4 -->|pass| AR[autotests-review] --> G5{gate}
-    G5 -->|pass| RP[report] --> G6{gate}
-    G6 -->|pass| D[(runs/timestamp)]
-    G1 -. failed twice or NEEDS_CLARIFICATION .-> H[Human decision, exit 2]
-    G2 -.-> H
-    G3 -.-> H
-    G4 -.-> H
-    G5 -.-> H
-    G6 -.-> H
-    D --> P[publish: dry run by default, --apply to create]
-    P --> J[Jira]
-    P --> Q[Qase]
+    S[File,<br/>Confluence<br/>or Telegram] --> M[Normalise,<br/>mask, scan for<br/>injections] --> R[review] --> T[tasks] --> TM[test-model] --> A[autotests] --> AR[autotests-<br/>review] --> RP[report] --> P[publish<br/>on command] --> J[Jira,<br/>Qase]
+    M -. Telegram: not<br/>requirements .-> X[Refused]
+    R -->|blocker| H[Human decision,<br/>exit 2]
 ```
+
+Every answer passes a gate, a check by code. With `--orchestrator ai` a model reads the answer after its gate as well:
+
+```mermaid
+flowchart LR
+    A[Answer of an agent] --> C{Gate: form,<br/>by code}
+    C -->|passed| O{AI orchestrator:<br/>meaning, optional}
+    O -->|ACCEPT| N[Next agent]
+    C -->|problems| F[One correction<br/>by the same agent]
+    O -->|RETURN| F
+    F --> C
+    C -->|failed twice| H[Human decision]
+    O -->|STOP or a second problem| H
+```
+
+In the Telegram bot a person can also answer the questions of the review, which starts a new run with the clarifications, and create the tasks and
+the cases right after their step ([telegram-bot.md](telegram-bot.md)).
 
 The pipeline lives in `src/qa_agent_pipeline/pipeline.py`. It reads the source and checks its size (`R2T_MAX_INPUT_CHARS`), normalises it
 (NFKC; zero-width, bidi-control and other invisible characters are dropped), masks it (`pii.py`), scans it for text that looks like an
@@ -46,6 +47,7 @@ Every run also writes these files next to the agent artifacts:
 | `pii-report.json` | counts of masked items per kind, never the values (not written with `--keep-pii`) |
 | `injection-report.json` | `count`, `rules` and `findings` (rule, line, short snippet) of the injection scan; the scan only flags, it never changes the text |
 | `run.json` | the outcome of the run, see below |
+| `orchestrator.json` | the decisions of the AI orchestrator, only with `--orchestrator ai` |
 | `published.json` | the receipt of `publish --apply`, see [connectors](connectors.md) |
 
 `run.json` fields:

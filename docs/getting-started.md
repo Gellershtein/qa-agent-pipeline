@@ -121,10 +121,9 @@ the gate fails. The report has a pass rate with a confidence interval per catego
 
 ## What `autotests/MISSING.md` means
 
-The requirements rarely contain everything a test needs: the base URL, test users and their passwords, selectors,
+The requirements rarely contain everything a test needs: test users and their passwords, selectors,
 endpoints, test data. The autotests agent is told not to make them up. A test reads such a value with
-`app.setting("<name>")` (you provide `app` and that method in your own `conftest.py`, for example backed by environment
-variables), and skips itself with `missing input: <name>` while the value is empty. Every gap is listed in the
+`app.setting("<name>")` (`qa-agent-pipeline run-tests` provides `app` and takes the values from `--setting` or the environment), and skips itself with `missing input: <name>` while the value is empty. Every gap is listed in the
 `## Missing inputs` section of `autotests.md`; the answer is rejected and retried once if that section is absent or
 malformed. The pipeline turns the section into `autotests/MISSING.md`: a table of what to provide and which test cases
 (`TC-n`) depend on it. `report.md` ends with a `## Missing inputs` block that gives the count and points to the file, the
@@ -134,11 +133,11 @@ When nothing is missing the file still exists and says "nothing missing", so the
 
 ## Running the generated tests (optional)
 
-The pipeline never runs the tests. To execute them yourself in a throwaway Docker container:
+`qa-agent-pipeline run` does not run the tests; the Telegram bot does it only on the sites its owner allowed. To execute them yourself in a throwaway Docker container:
 
 ```bash
 qa-agent-pipeline run-tests runs/<timestamp> --build          # --build only the first time: builds a small image with pytest (needs network once)
-qa-agent-pipeline run-tests runs/<timestamp> --setting base_url=https://staging.example.com
+qa-agent-pipeline run-tests runs/<timestamp> --setting discount_code=TEST10
 R2T_SETTING_PASSWORD=... qa-agent-pipeline run-tests runs/<timestamp> --url https://shop.example.com/     # in a browser on the tested site
 ```
 

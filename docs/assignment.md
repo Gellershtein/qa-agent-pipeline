@@ -16,6 +16,9 @@ The original text: [assignment.pdf](assignment.pdf) (in Russian). The table foll
 
 ## Decisions to know about
 
+- **The agents run in an environment of their own.** The assignment names a ready-made one; here the program calls the models itself, so the gates,
+  the order of the steps and the limits of every agent are enforced by code and work the same with any model ([providers.md](providers.md)).
+  The same agents and skills can be exported to a ready-made environment, Claude Code ([runtimes.md](runtimes.md)).
 - **The order of the steps is kept by code**, so a document cannot talk a model into skipping one. The program gives every agent the requirements and
   the results of the earlier agents, checks the form of each answer, asks once for a correction and stops for a person. With `--orchestrator ai`
   an AI orchestrator also compares the meaning of each answer with the requirements and accepts it, returns it once or stops the run
