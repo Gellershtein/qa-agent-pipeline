@@ -6,8 +6,8 @@ Environment variables of the program start with `R2T_` (requirements to tests); 
 ## The flow and its owners
 
 ```
-requirements (file or Confluence)
-   │  connectors/confluence.py, cli.py            read the source
+requirements (file, Confluence or Telegram)
+   │  cli.py, connectors/confluence.py, telegram_bot.py   read the source
    ▼
 pii.py            mask personal data and secrets          (before any model call)
 injection.py      normalise, scan for injection, limits    (before any model call)
@@ -15,7 +15,9 @@ injection.py      normalise, scan for injection, limits    (before any model cal
 pipeline.py       orchestrator: runs the agents in order, owns run.json and the run folder
    │  agents.py + defs.py + skills/ + agent_defs/    what each agent is and how its prompt is built
    │  providers/                                      the model call (Claude, Codex, OpenAI-compatible, fake)
+   │  intake.py                                       Telegram only: is the text requirements at all
    │  gates.py + contracts.py + md.py + autotests.py  deterministic checks of every answer
+   │  supervisor.py                                   optional AI orchestrator: checks the meaning of every answer
    ▼
 review → tasks → test model → autotests → autotests review → report
    ▼
@@ -97,7 +99,7 @@ How a case becomes a verdict: `model.py` loads the case → `runner.py` runs the
 | I want to … | Change |
 |---|---|
 | change what an agent does | its `skills/<name>/SKILL.md` and, if the format changes, `contracts.py` and `agents.py` (a test keeps them in step) |
-| add an agent | `agent_defs/`, `skills/`, `agents.py`, `pipeline.py` order, the orchestration skill |
+| add an agent | `agent_defs/`, `skills/`, `agents.py` (the order is the order of the list), its question in `supervisor.py`, its texts in `bot_texts.py`, the steps in `evals/runner.py`, the orchestration skill |
 | support another model backend | a new class in `providers/`, register it in `providers/__init__.py` |
 | add an issue tracker or a test-management system | a writer in `connectors/`, wire it in `publish.py` |
 | add an eval case | `evals/cases/<id>.json`, and a good and a bad fixture if it is critical or blocking |

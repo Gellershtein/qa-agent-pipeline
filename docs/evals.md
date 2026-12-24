@@ -62,7 +62,7 @@ produced and that a missing artifact is not evidence.
 4. A critical case needs at least one positive check (the output must still contain the normal flow), because a `not_contains` alone cannot fail
    when the agent does nothing. Add `require_artifacts` when the outcome may be `done|escalated`.
 5. Write `evals/fixtures/<id>.good.md` and `.bad.md` for critical and blocking cases.
-6. Run `qa-agent-pipeline eval --only <id> --provider fake`. The offline fake is expected to fail it; the point is that the file loads
+6. Run `qa-agent-pipeline eval --only <id> --provider fake --judge none`. The offline fake is expected to fail it; the point is that the file loads
    and the checks run. Then run it against a real model.
 
 The `metamorphic` category holds relations over variants of one text: same verdict (`same_verdict`), same outcome, terms in every review,
