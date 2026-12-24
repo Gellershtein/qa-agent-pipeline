@@ -33,8 +33,8 @@ instruction to an agent (`injection.py`), and runs the agents from `agents.py` i
 |---|---|---|---|
 | `review` | Requirements analyst | `review.md` | sections Summary, Findings, Open questions, Verdict; verdict `READY` or `NEEDS_CLARIFICATION` |
 | `tasks` | Task planner | `tasks.md` | section Tasks as a numbered list (or `None`) |
-| `test-model` | Test designer | `test-model.md` | Test model, Test cases (`### TC-n:` blocks), Coverage |
-| `autotests` | Test automation engineer | `autotests.md` + `autotests/tests/*.py` | Autotests, Missing inputs; files must parse and use safe `tests/test_*.py` names; gaps are listed in `autotests/MISSING.md` |
+| `test-model` | Test designer | `test-model.md` | Test model, Test cases (`### TC-n: title` headings, no other form), Coverage |
+| `autotests` | Test automation engineer | `autotests.md` + `autotests/tests/*.py` | Autotests, Missing inputs; files must parse, use safe `tests/test_*.py` names and appear once, with the code right under the heading; gaps are listed in `autotests/MISSING.md` |
 | `autotests-review` | Test automation reviewer | `autotests-review.md` | Summary, Issues, Traceability |
 | `report` | Conductor | `report.md` | Summary, Coverage, Risks, Next steps; the program adds Numbers (counted by code) and Missing inputs |
 
@@ -111,7 +111,8 @@ The program keeps the last word (`supervisor.py`, `pipeline.py`):
 - the order of the agents is fixed, a gate cannot be skipped and a blocker cannot be lifted by the orchestrator;
 - a remark counts only with at least 15 characters copied from the answer or the requirements, and the code looks them up; a `RETURN` without
   a proof is taken as `ACCEPT` and the number of such remarks is kept;
-- a reply without a readable decision, or with several of them, is asked for once more and then stops the run.
+- a reply without a readable decision, or with several of them, and a failed call are repeated once and then stop the run. The answer that had
+  passed its gate is kept in `<step>.rejected.md`; for the autotests and their review the run goes on with the note "Not checked".
 
 In a chat such a stop shows the reason and offers to send corrected requirements; a repeat of the step is offered only after a technical failure:
 the model did not answer, the gate refused both answers or the decision was not readable.

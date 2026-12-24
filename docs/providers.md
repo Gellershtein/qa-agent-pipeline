@@ -38,6 +38,9 @@ In API mode an answer may take `R2T_CLAUDE_MAX_TOKENS` tokens (default 16000); a
 ## Codex
 
 `codex exec -` with the system prompt and the user prompt sent on stdin. It starts in an empty folder and gets no tokens of other systems.
+`--ignore-user-config` keeps the personal `config.toml` of Codex out, so the MCP servers connected there are not available to the agents; the
+sign-in still works. The model chosen in that file does not apply either: Codex answers with its default model, and there is no variable to choose another one.
+The installed Codex must know this flag (0.177 does).
 The Telegram bot does not run on Codex, because Codex can read files.
 
 ## OpenAI-compatible servers (Ollama, LM Studio, vLLM)
@@ -53,6 +56,7 @@ R2T_OPENAI_BASE_URL=http://localhost:11434/v1 R2T_OPENAI_MODEL=<local model name
 `R2T_OPENAI_REASONING` is sent as `reasoning_effort` when it is set. Leave it empty first: some reasoning models do not stop reasoning with
 `none` but write it into the answer. Such text is cut off up to `</think>`. The model needs a context that holds the requirements and all earlier answers: at least 32,000 tokens. `ollama ps` shows the
 context in use, `OLLAMA_CONTEXT_LENGTH` of the Ollama server changes it.
+A redirect is not followed, because the API key would go to the new address: set the exact address of the server.
 
 Small local models often fail the structural gates; the run then stops with exit code 2 and the gate's complaint.
 Use `qa-agent-pipeline eval --provider openai-compatible` to see how a given model does before trusting it.

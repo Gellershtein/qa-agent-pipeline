@@ -3,11 +3,12 @@
 ## What the project does
 
 - **Masking before any model call.** Emails, phone numbers, bank cards (Luhn-checked), IBANs, IP addresses, SNILS and INN numbers,
-  API tokens (GitHub, GitLab, OpenAI-style, Slack, Atlassian, AWS access keys), JWTs, `Authorization: Basic/Bearer` headers,
+  API tokens (GitHub, GitLab, OpenAI-style, Slack and its webhooks, Atlassian, Telegram bots, Google, AWS access keys), JWTs, `Authorization: Basic/Bearer` headers,
   private keys, secret query parameters and values after names such as `password`, `passwd`, `pwd`, `client_secret`,
   `aws_secret_access_key`, `token` (also "the password is ..." and a password right after the word) and their Russian forms are replaced with placeholders in `pii.py`.
   After a plain `Name: value` the value is masked only when it looks like a secret (letters mixed with digits or symbols, or a long
   string), so sentences such as `Password: minimum 8 characters` or `Primary key: customer_id` stay intact.
+  A password in Markdown marks, in a table cell or as "login/password: a / b" is masked too, while a rule about passwords there stays.
   The masked text is what is saved to `requirements.md`; `pii-report.json` holds counts, never values. `--keep-pii` turns masking off.
 - **Data, not instructions.** Every agent prompt starts with a rule that requirements and document text are material to analyse;
   instruction-like text is to be reported as a finding. Text passed to publishing agents is wrapped in a data block.
@@ -41,6 +42,7 @@
   `test-model.md` differ from the SHA-256 recorded when the run finished. Each file is read once; the text that was hashed is the text sent. The verdict written by the model is not trusted alone.
   The bot may publish the finished steps of a run that is still `running`; the review and the hashes are checked in the same way.
 - **A blocker is not talked away.** The second check of a blocker lowers it only with a quote that the code finds in the requirements, one finding at a time.
+  A quote may not cut a number: 100 does not stand in 1000.
   The model still judges whether the quote answers the finding, so a text written to mislead it could succeed; the lowered finding stays in `review.md`
   with its quote for a person to see.
 - **Safe case ids.** Eval case ids may only contain letters, digits, `_` and `-`; they name directories under `--keep`.
@@ -68,7 +70,7 @@ Everything that is not listed is refused by the program or the runtime, not by a
 | Agent | May | May not | Enforced in |
 |---|---|---|---|
 | The six agents of `qa-agent-pipeline run` and the eval judge, on Claude | answer with text | use any tool: files, commands, network; pull a file in with `@path` | `providers/claude.py` (`--safe-mode --tools ""`), `_cli.claude_env` |
-| The same agents on Codex | answer with text; read files (Codex has no mode without file access) | write files, ask for more rights, see tokens of other systems, serve the bot | `providers/codex.py` (`--sandbox read-only`, `approval_policy="never"`, an empty working folder, `clean_env`), `cli.py` |
+| The same agents on Codex | answer with text; read files (Codex has no mode without file access) | write files, ask for more rights, see tokens of other systems, serve the bot | `providers/codex.py` (`--sandbox read-only`, `--ignore-user-config` so that personal MCP servers are not loaded, `approval_policy="never"`, an empty working folder, `clean_env`), `cli.py` |
 | The orchestrator of `qa-agent-pipeline run` | run the steps in a fixed order | be talked into another order: it is code, not a model | `pipeline.py` |
 | The AI orchestrator (`--orchestrator ai`) | accept an answer, return it once, stop the run | change the order, skip a gate, lift a blocker, publish, use any tool | `pipeline.py`, `supervisor.py` (verified quotes) |
 | The publishing agent | create Jira issues, Qase cases and suites | edit, delete, read files, run commands | `connectors/agent.py` (allow-list of tools) |

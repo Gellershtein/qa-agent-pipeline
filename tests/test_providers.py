@@ -54,6 +54,7 @@ def test_codex_runs_non_interactively_without_approval_prompts(monkeypatch):
     assert "JIRA_API_TOKEN" not in seen["env"] and "TELEGRAM_BOT_TOKEN" not in seen["env"] and seen["env"]["OPENAI_API_KEY"] == "own"
     assert seen["cwd"] != str(Path.cwd()) and seen["inside"] == [] and not Path(seen["cwd"]).exists()
     assert "approval_policy=\"never\"" in seen["cmd"] and seen["cmd"][-1] == "-"
+    assert "--ignore-user-config" in seen["cmd"]  # the MCP servers of the person stay out
 
 
 def _compat_answer(monkeypatch, choice):
@@ -63,11 +64,11 @@ def _compat_answer(monkeypatch, choice):
 
     sent = []
 
-    def urlopen(req, timeout):
+    def answer(self, req, data=None, timeout=None):
         sent.append(json.loads(req.data))
         return io.BytesIO(json.dumps({"choices": [choice]}).encode())
 
-    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", answer)
     return sent
 
 
@@ -99,10 +100,10 @@ def test_openai_compatible_refuses_an_answer_that_was_cut_off(monkeypatch):
 def test_openai_compatible_read_timeout_is_a_provider_error(monkeypatch):
     from qa_agent_pipeline.providers.openai_compat import OpenAICompatProvider
 
-    def slow(req, timeout):
+    def slow(self, req, data=None, timeout=None):
         raise TimeoutError("timed out")
 
-    monkeypatch.setattr("urllib.request.urlopen", slow)
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", slow)
     with pytest.raises(ProviderError, match="timed out"):
         OpenAICompatProvider("http://localhost:1/v1", "m").complete("s", "p")
 
@@ -165,3 +166,52 @@ def test_the_bot_refuses_codex(monkeypatch, capsys):
     monkeypatch.setenv("TELEGRAM_ALLOWED_CHATS", "1")
     assert main(["bot", "--provider", "codex"]) == 1
     assert "codex" in capsys.readouterr().err
+
+
+def test_openai_compatible_broken_answer_is_a_provider_error(monkeypatch):
+    import http.client
+
+    from qa_agent_pipeline.providers.openai_compat import OpenAICompatProvider
+
+    def broken(self, req, data=None, timeout=None):
+        raise http.client.IncompleteRead(b"half of the answer", 100)
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", broken)
+    with pytest.raises(ProviderError, match="IncompleteRead") as failed:
+        OpenAICompatProvider("http://localhost:1/v1", "m").complete("s", "p")
+    assert "half of the answer" not in str(failed.value)
+
+
+def test_openai_compatible_does_not_follow_a_redirect_with_the_key():
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from qa_agent_pipeline.providers.openai_compat import OpenAICompatProvider
+
+    seen = []
+
+    class Redirects(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/other")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def do_GET(self):
+            seen.append(self.headers.get("Authorization"))
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Redirects)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with pytest.raises(ProviderError, match="302"):
+            OpenAICompatProvider(f"http://127.0.0.1:{server.server_port}/v1", "m", "demo-key").complete("s", "p")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert seen == []

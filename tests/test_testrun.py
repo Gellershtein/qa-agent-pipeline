@@ -122,7 +122,7 @@ def test_exit_code_and_render():
     ok = {"timed_out": False, "exit_code": 0, "results": [{"state": "passed"}], "counts": {"failed": 0, "error": 0}}
     for broken in ({"results": []}, {"exit_code": 137}, {"exit_code": 2}, {"timed_out": True, "exit_code": None}):
         assert exit_code({**ok, **broken}) == 1
-    assert exit_code({**ok, "exit_code": 1}) == 0  # only drafts and missing inputs
+    assert exit_code({**ok, "exit_code": 1, "counts": {"failed": 0, "error": 0, "draft": 1}}) == 0  # only drafts and missing inputs
     assert exit_code(ok) == 0 and exit_code({**ok, "counts": {"failed": 1, "error": 0}}) == 1
     text = render({"image": IMAGE, "timeout_seconds": 5, "timed_out": False,
                    "counts": {"passed": 1, "failed": 0, "error": 0, "draft": 0, "missing-input": 0, "skipped": 0}, "results": []})
@@ -205,3 +205,27 @@ def test_a_container_that_gave_no_result_is_reported_as_not_run(tmp_path):
     data = run_tests(make_run(tmp_path), run=FakeDocker("docker: Error response from daemon"))
     text = (tmp_path / "test-run.md").read_text(encoding="utf-8")
     assert exit_code(data) == 1 and "the tests did not run" in text and "Error response from daemon" in text
+
+
+def test_a_setting_that_looks_like_a_state_does_not_hide_a_failure(tmp_path):
+    output = "PASSED tests/t.py::a\nFAILED tests/t.py::b - AssertionError: expected FAIL\n"
+    data = run_tests(make_run(tmp_path), settings={"expected_status": "FAIL"}, run=FakeDocker(output))
+    assert data["counts"]["failed"] == 1 and exit_code(data) == 1
+    assert "FAIL" not in data["results"][1]["detail"] and "FAIL" not in data["output_tail"]
+
+
+def test_a_value_at_the_cut_of_a_long_detail_is_redacted(tmp_path):
+    output = f"FAILED tests/t.py::b - {'x' * 290} Zx9-demo-secret-77 rejected\n"
+    run_tests(make_run(tmp_path), settings={"password": "Zx9-demo-secret-77"}, run=FakeDocker(output))
+    assert "Zx9" not in (tmp_path / "test-run.json").read_text(encoding="utf-8")
+
+
+def test_a_failure_code_without_a_reason_is_not_a_success():
+    data = {"timed_out": False, "exit_code": 1, "results": [{"state": "passed"}], "counts": {"passed": 1, "failed": 0, "error": 0, "draft": 0}}
+    assert exit_code(data) == 1 and exit_code({**data, "counts": {**data["counts"], "draft": 1}}) == 0
+
+
+def test_skipped_parameters_are_counted_one_by_one(tmp_path):
+    data = run_tests(make_run(tmp_path), run=FakeDocker("SKIPPED [3] tests/t.py:5: missing input: user\nPASSED tests/t.py::a\n"))
+    assert data["counts"]["missing-input"] == 3 and data["counts"]["passed"] == 1 and len(data["results"]) == 2
+    assert "missing input: user (3 times)" in (tmp_path / "test-run.md").read_text(encoding="utf-8")

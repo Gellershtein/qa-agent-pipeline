@@ -130,14 +130,20 @@ def _classify(kind: str, rest: str) -> tuple[str, str, str]:
     return test, ("error" if kind == "ERROR" else "failed"), detail
 
 
-def parse_summary(output: str) -> list[dict]:
-    """Read pytest's `-rA` short summary into `[{"test", "state", "detail"}]`."""
+def parse_summary(output: str, clean: Callable[[str], str] = str) -> list[dict]:
+    """Read pytest's `-rA` short summary into `[{"test", "state", "detail"}]`; `times` is added when pytest folded several skipped tests into a line.
+
+    `clean` removes secrets from the texts. It comes after the state is read, so a value such as `FAIL` cannot hide a failure."""
     results = []
     for line in output.splitlines():
         m = _LINE.match(line.strip())
         if m and m.group(1) not in ("XFAIL", "XPASS"):
             test, state, detail = _classify(m.group(1), m.group(2))
-            results.append({"test": test, "state": state, "detail": detail[:300]})
+            result = {"test": clean(test), "state": state, "detail": clean(detail)[:300]}
+            folded = re.match(r"\[(\d{1,6})\]", m.group(2)) if m.group(1) == "SKIPPED" else None
+            if folded and int(folded.group(1)) > 1:
+                result["times"] = int(folded.group(1))
+            results.append(result)
     return results
 
 
@@ -273,9 +279,10 @@ def run_tests(
         except subprocess.TimeoutExpired:
             timed_out, output, code = True, "", None
             _docker(docker, run, "rm", "-f", name, timeout=60)
-    output = redact(output, tuple(v for k, v in settings.items() if k != "base_url" or not url))
-    results = parse_summary(output)
-    counts = {s: sum(1 for r in results if r["state"] == s) for s in _STATES}
+    known = tuple(v for k, v in settings.items() if k != "base_url" or not url)
+    results = parse_summary(output, lambda text: redact(text, known))
+    output = redact(output, known)
+    counts = {s: sum(r.get("times", 1) for r in results if r["state"] == s) for s in _STATES}
     data = {
         "image": IMAGE, "url": url, "timeout_seconds": timeout, "timed_out": timed_out, "exit_code": code,
         "counts": counts, "results": results, "output_tail": output[-2000:],
@@ -301,7 +308,9 @@ def render(data: dict) -> str:
         lines.append(f"- **the tests did not run**: there is no result, exit code {data.get('exit_code')}")
         lines += ["", "```", data.get("output_tail", "").strip()[-1000:], "```"]
     lines += ["", "| Test | State | Detail |", "|---|---|---|"]
-    lines += [f"| {r['test']} | {r['state']} | {r['detail'].replace('|', '/')} |" for r in data["results"]]
+    for r in data["results"]:
+        times = f" ({r['times']} times)" if r.get("times") else ""
+        lines.append(f"| {r['test']} | {r['state']} | {r['detail'].replace('|', '/')}{times} |")
     lines += ["", "Only `passed` and `failed` say something about the checked behaviour. `draft` and `missing-input` mean the test "
               "cannot judge anything yet; see `autotests/MISSING.md`."]
     if data.get("url"):
@@ -320,7 +329,10 @@ def executed(data: dict) -> bool:
 def exit_code(data: dict) -> int:
     """0 when the tests ran to the end and nothing failed or errored, else 1.
 
-    pytest ends with 1 also for drafts and missing inputs, so 0 and 1 are both a finished run; any other code is not."""
+    pytest ends with 1 also for drafts and missing inputs, so 0 and 1 are both a finished run; any other code is not, and neither
+    is a 1 that no result explains."""
     if not executed(data) or data["exit_code"] not in (0, 1):
+        return 1
+    if data["exit_code"] == 1 and not any(data["counts"].get(s) for s in ("failed", "error", "blocked", "draft", "missing-input")):
         return 1
     return 1 if data["timed_out"] or data["counts"]["failed"] or data["counts"]["error"] or data["counts"].get("blocked") else 0

@@ -78,3 +78,12 @@ def test_severities_are_counted_in_any_case():
     rows = dict(count_rows({"review": "## Findings\n- F-1 [Major] a\n- F-2 [BLOCKER] b\n", "autotests-review": "## Issues\n- [High] TC-1: x -> y\n"}))
     assert rows["Review findings"] == "2 (blocker 1, major 1, minor 0)"
     assert rows["Autotest review issues"] == "1 (high 1, medium 0, low 0)"
+
+
+def test_a_requirement_the_text_does_not_have_is_not_counted_as_covered():
+    model = MODEL.replace("R-2: UNCOVERED", "R-2: UNCOVERED\nR-9: TC-2")
+    rows = dict(count_rows({"test-model": model}, "R-1: a\nR-2: b\nR-3: c"))
+    assert rows["Requirements covered"] == "1 of 3" and rows["Uncovered requirements"] == "R-2, R-3" and rows["Unknown requirements"] == "R-9"
+    assert "Unknown requirements" not in dict(count_rows({"test-model": MODEL}, "R-1: a\nR-2: b"))
+    assert dict(count_rows({"test-model": model}, "Users sign in."))["Requirements covered"] == "2 of 3"  # no numbers in the text: the model gave them
+    assert "Unknown requirements" not in dict(count_rows({"test-model": model}, "R-1: a\nR-2: b, the same as R-9"))

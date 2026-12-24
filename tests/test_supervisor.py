@@ -8,8 +8,8 @@ import pytest
 
 from qa_agent_pipeline.connectors.errors import ConfigError
 from qa_agent_pipeline.gates import HumanEscalation
-from qa_agent_pipeline.pipeline import RunCancelled, RunControl, run_pipeline
-from qa_agent_pipeline.providers.base import LLMProvider, LLMResponse
+from qa_agent_pipeline.pipeline import PromptLeak, RunCancelled, RunControl, run_pipeline
+from qa_agent_pipeline.providers.base import LLMProvider, LLMResponse, ProviderError
 from qa_agent_pipeline.providers.fake import FakeProvider
 from qa_agent_pipeline.supervisor import ACCEPT, RETURN, STOP, mode_from_env, read_decision
 
@@ -214,3 +214,79 @@ def test_an_answer_too_long_for_the_orchestrator_is_kept_for_a_person(tmp_path, 
     with pytest.raises(HumanEscalation, match="cannot read the answer") as stop:
         run(tmp_path)
     assert (stop.value.run_dir / "report.rejected.md").exists()
+
+
+@pytest.mark.parametrize("second", ["- DECISION: STOP", "* Decision: STOP", "1. DECISION: STOP", "> decision: stop", "Decision: Return"])
+def test_two_different_decisions_are_not_an_acceptance(second):
+    reply = f'DECISION: ACCEPT\n{second}\n- "locked after several errors" | how many'
+    assert read_decision(reply, "tasks", 1, "answer", REQUIREMENTS) is None
+
+
+class Failing(Scripted):
+    """A scripted decision that is an exception is raised; `broken` lists the steps whose correction fails."""
+
+    def __init__(self, decisions=None, broken=None):
+        super().__init__(decisions)
+        self.broken = broken or {}
+
+    def complete(self, system, prompt):
+        answer = super().complete(system, prompt)
+        if isinstance(answer.text, Exception):
+            raise answer.text
+        step = re.search(r"agent_id: (\S+)", system).group(1)
+        if step in self.broken and "# Remarks of the orchestrator" in prompt:
+            if isinstance(self.broken[step], Exception):
+                raise self.broken[step]
+            return LLMResponse(self.broken[step], self.name)
+        return answer
+
+
+def failing_run(tmp_path, decisions, broken=None):
+    return run_pipeline(REQUIREMENTS, Failing(decisions, broken), tmp_path, orchestrator="ai")
+
+
+def status_of(run_dir):
+    return json.loads((run_dir / "run.json").read_text("utf-8"))["status"]
+
+
+def test_a_failed_call_of_the_orchestrator_is_repeated_once(tmp_path):
+    assert status_of(failing_run(tmp_path, {"report": [ProviderError("timed out"), "DECISION: ACCEPT"]}).run_dir) == "done"
+
+
+def test_a_good_answer_is_kept_when_the_orchestrator_fails(tmp_path):
+    with pytest.raises(ProviderError, match="timed out") as failed:
+        failing_run(tmp_path / "a", {"report": [ProviderError("timed out"), ProviderError("timed out")]})
+    assert status_of(failed.value.run_dir) == "error" and "## Risks" in (failed.value.run_dir / "report.rejected.md").read_text("utf-8")
+    with pytest.raises(HumanEscalation, match="no readable decision") as stop:
+        failing_run(tmp_path / "b", {"report": ["I like it", "I like it"]})
+    assert status_of(stop.value.run_dir) == "escalated" and "## Risks" in (stop.value.run_dir / "report.rejected.md").read_text("utf-8")
+
+
+@pytest.mark.parametrize("replies", [["I like it", "I like it"], [ProviderError("timed out"), ProviderError("timed out")]])
+@pytest.mark.parametrize("step", ["autotests", "autotests-review"])
+def test_a_draft_does_not_stop_the_run_when_the_orchestrator_fails(tmp_path, step, replies):
+    result = failing_run(tmp_path, {step: list(replies)})
+    text = result.artifacts[step].read_text("utf-8")
+    assert status_of(result.run_dir) == "done" and "## Remarks of the orchestrator\nNot checked: " in text
+
+
+REMARK = 'DECISION: RETURN\n- "assert app.dashboard_is_open()" | checks less than the case'
+
+
+@pytest.mark.parametrize("broken", ["garbage", ProviderError("timed out"), ConfigError("the context is too long")])
+def test_a_draft_whose_correction_fails_keeps_the_first_answer(tmp_path, broken):
+    result = failing_run(tmp_path, {"autotests": [REMARK]}, {"autotests": broken})
+    text = result.artifacts["autotests"].read_text("utf-8")
+    assert status_of(result.run_dir) == "done" and "checks less than the case" in text and "The correction failed" in text
+    assert len(list((result.run_dir / "autotests" / "tests").glob("test_tc_*.py"))) == 2
+
+
+def test_a_failed_correction_keeps_the_answer_before_it(tmp_path):
+    with pytest.raises(HumanEscalation, match="quality gate failed") as stop:
+        failing_run(tmp_path, {"test-model": [f'DECISION: RETURN\n- "Expected: {INVENTED}" | invented']}, {"test-model": "garbage"})
+    assert "### TC-1:" in (stop.value.run_dir / "test-model.rejected.md").read_text("utf-8")
+
+
+def test_a_leaked_prompt_in_the_correction_of_a_draft_still_stops(tmp_path):
+    with pytest.raises(PromptLeak):
+        failing_run(tmp_path, {"autotests": [REMARK]}, {"autotests": "agent_id: autotests\n"})

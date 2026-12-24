@@ -5,6 +5,7 @@ API key and the requirements text never travel in clear text over a network."""
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import urllib.parse
@@ -24,6 +25,14 @@ def _max_tokens_from_env() -> int:
     if not value.isdigit() or int(value) < 1:
         raise ValueError("R2T_OPENAI_MAX_TOKENS must be a positive whole number")
     return int(value)
+
+
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    """urllib would send the API key along to the new address, so a redirect is an HTTP error here."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        """No new request: urllib then raises `HTTPError` with the redirect status."""
+        return None
 
 
 class OpenAICompatProvider(LLMProvider):
@@ -68,12 +77,13 @@ class OpenAICompatProvider(LLMProvider):
             headers["Authorization"] = f"Bearer {self.api_key}"
         req = urllib.request.Request(f"{self.base_url}/chat/completions", body, headers)
         try:
-            with urllib.request.urlopen(req, timeout=600) as resp:
+            with urllib.request.build_opener(_NoRedirects).open(req, timeout=600) as resp:
                 data = json.load(resp)
             choice = data["choices"][0]
             # some local models put their reasoning into the answer; only the text after it is the answer
             text = (choice["message"]["content"] or "").rsplit("</think>", 1)[-1].strip()
-        except (OSError, KeyError, IndexError, json.JSONDecodeError) as exc:  # OSError covers URLError and a read timeout
+        except (OSError, http.client.HTTPException, KeyError, IndexError, json.JSONDecodeError) as exc:
+            # OSError covers URLError and a read timeout, HTTPException an answer that breaks off
             raise ProviderError(f"openai-compatible call failed: {exc}") from exc
         if choice.get("finish_reason") == "length":
             raise ProviderError(

@@ -26,7 +26,8 @@ class CodexProvider(LLMProvider):
     def complete(self, system: str, prompt: str, *, max_tokens: int | None = None) -> LLMResponse:
         """Run the CLI with `system` and `prompt` joined on stdin. `max_tokens` is ignored: the CLI sets its own limit."""
         # Non-interactive: nobody can answer an approval prompt, and a text-only answer needs no tools.
-        cmd = [self.binary, "exec", "--config", 'approval_policy="never"', "--sandbox", "read-only",
+        # The personal config.toml may connect MCP servers, which the sandbox does not limit; the sign-in is stored apart from it.
+        cmd = [self.binary, "exec", "--ignore-user-config", "--config", 'approval_policy="never"', "--sandbox", "read-only",
                "--skip-git-repo-check", "-"]
         # Codex can read files, so it starts in an empty folder: a `.env` of the current folder is not next to it.
         with tempfile.TemporaryDirectory(prefix="qa-agent-pipeline-codex-") as empty:

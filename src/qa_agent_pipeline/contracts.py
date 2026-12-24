@@ -32,6 +32,9 @@ _DETAIL = re.compile(rf"^\s{{2,}}[-*]\s+(?!.*\[{SEVERITY}\])(?!F-\d)\S", re.IGNO
 _QUESTION = re.compile(r"^\s*[-*]\s*Q-\d+\s*:\s*\S")
 # numbered task line that names the finding or question it resolves (F-n / Q-n)
 _TASK = re.compile(r"^\s*\d+\.\s+\S.*\b[FQ]-\d+\b")
+# a heading that is meant to be a test case, and the only shape the connectors can read
+_CASE_HEADING = re.compile(r"^###\s+[*_`\[(]*TC[\s-]*\d.*$", re.MULTILINE | re.IGNORECASE)
+_CASE_TITLE = re.compile(r"^###\s+TC-\d+:[ \t]*\S")
 # `R-1: TC-1, TC-2` or `R-1: UNCOVERED`
 _COVERAGE = re.compile(r"^\s*[-*]?\s*(R-\d+)\s*:\s*(UNCOVERED|TC-\d+(?:\s*,\s*TC-\d+)*)\s*\.?\s*$")
 # `Note: ...` under the coverage map: a remark for the reader, not a coverage line
@@ -87,7 +90,7 @@ def validate_review(output: str) -> list[str]:
             if not _FINDING.match(ln):
                 issues.append(f'Findings: not in the shape `- F-1 [blocker|major|minor] (R-2) "quote": problem` (several: `(R-2, R-3)`, a range: `(R-1 to R-7)`, text without an id: `(no id)`): {ln.strip()[:60]}')
             else:
-                ids.append(re.search(r"F-\d+", ln).group(0))
+                ids.append(re.search(r"F-\d+", ln, re.IGNORECASE).group(0).upper())
         if len(ids) != len(set(ids)):
             issues.append("Findings: finding ids must be unique")
     questions = sec.get("open questions", "")
@@ -137,6 +140,9 @@ def validate_test_model(output: str) -> list[str]:
         cases = parse_test_cases(output)
     except ConfigError as exc:  # too many cases: an ordinary gate problem, so the agent can be asked for fewer
         return [f"Test cases: {exc}"]
+    for heading in _CASE_HEADING.findall(sec.get("test cases", "")):
+        if not _CASE_TITLE.match(heading):
+            issues.append(f"Test cases: the heading must be `### TC-1: title`, otherwise the case is lost: {heading.strip()[:60]}")
     ids = [c.id for c in cases]
     if len(ids) != len(set(ids)):
         issues.append("Test cases: test case ids must be unique")

@@ -125,3 +125,31 @@ def test_async_test_functions_are_checked_as_tests():
 
 def test_name_and_doc_dunders_and_normal_code_stay_allowed():
     assert validate(_wrap("    assert app.__doc__ is not None or __name__\n    assert app.type == 'a', 'msg'")) == []
+
+
+SECOND = GOOD.replace("## Autotests\n", "").replace("tc_1", "tc_2").replace("TC-1", "TC-2").partition("## Missing")[0]
+
+
+def test_a_file_without_the_folder_goes_next_to_the_others(tmp_path):
+    text = GOOD.replace("### tests/", "### ").replace("## Missing", f"{SECOND}## Missing")
+    assert validate(text) == [] and list(extract_files(text)) == ["tests/test_tc_1_login.py", "tests/test_tc_2_login.py"]
+    assert {p.parent for p in write_files(text, tmp_path)} == {tmp_path / "autotests" / "tests"}
+
+
+def test_the_same_file_twice_is_sent_back():
+    twice = GOOD.replace("## Missing", GOOD.partition("## Missing")[0].replace("## Autotests\n", "").replace("### tests/", "### ") + "## Missing")
+    assert any("more than once" in i for i in validate(twice))
+
+
+@pytest.mark.parametrize("old, new", [
+    ("### tests/test_tc_2_login.py\n", "### tests/test_tc_2_login.py\nCovers TC-2, needs a user.\n"),
+    ("### tests/test_tc_2_login.py", "### tests/test_tc_2_login.py (TC-2)"),
+    ("### tests/test_tc_2_login.py", "### `tests/test_tc_2_login.py`"),
+])
+def test_a_file_that_cannot_be_read_is_not_lost_silently(old, new):
+    text = GOOD.replace("## Missing", f"{SECOND.replace(old, new)}## Missing")
+    assert any("test_tc_2_login.py" in i and "right after" in i for i in validate(text))
+
+
+def test_a_heading_inside_the_code_is_not_a_file():
+    assert validate(GOOD.replace("import pytest\n", "import pytest\n### tests/test_other.py\n")) == []

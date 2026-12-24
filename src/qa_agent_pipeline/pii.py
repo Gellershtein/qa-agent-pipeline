@@ -17,8 +17,9 @@ from .injection import normalize_text
 # Query-string parameter names whose values are masked in URLs.
 _SECRET_PARAMS = r"(?:access_token|token|api[_-]?key|apikey|key|secret|password|passwd|pass|pwd|session|sig|signature|auth)"
 # Names that are secrets almost every time they are followed by a value, and names that are often ordinary words.
+# `client_secret` needs no prefix here: a name may start after `_` or `-`, and an open-ended prefix is slow on `a-a-a-...`.
 _STRONG_NAME = (
-    r"(?:[A-Za-z0-9]+[_-])*(?:password|passwd|pass|pwd|secret(?:[_-]access)?(?:[_-]?key)?"
+    r"(?:password|passwd|pass|pwd|secret(?:[_-]access)?(?:[_-]?key)?"
     r"|api[_-]?key|apikey|access[_-]?token|private[_-]?key|auth[_-]?token)"
 )
 _WEAK_NAME = r"(?:token|key|session|sig|signature|auth)"
@@ -38,9 +39,12 @@ _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("SECRET", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     ("SECRET", re.compile(r"\bATATT[A-Za-z0-9_=-]{20,}\b")),
     ("SECRET", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
+    ("SECRET", re.compile(r"(?<!\d)\d{6,12}:[A-Za-z0-9_-]{30,}")),  # Telegram bot
+    ("SECRET", re.compile(r"https://hooks\.slack\.com/[A-Za-z0-9/_-]+")),
+    ("SECRET", re.compile(r"\bAIza[A-Za-z0-9_-]{30,}")),  # Google API key
     ("SECRET", re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{16,}")),
     ("SECRET", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.DOTALL)),
-    ("EMAIL", re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")),
+    ("EMAIL", re.compile(r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")),
     ("IBAN", re.compile(r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}(?:\s?[A-Z0-9]{1,4})?\b")),
     ("CARD", re.compile(r"(?<![\d-])\d(?:[ -]?\d){12,18}(?![\d-])")),  # validated with Luhn below
     ("PHONE", re.compile(r"(?<![\w+])(?:\+\d{1,3}[\s-]?|8[\s-]?)\(?\d{3}\)?[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}(?!\d)")),
@@ -51,9 +55,10 @@ _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 ]
 # `?token=...` style secret in a URL query.
 _URL_SECRET = re.compile(rf"(?i)([?&]{_SECRET_PARAMS}=)[^&\s#\"')>]+")
-# `name: value` or `name=value` where the name suggests a secret; the value is then judged by `_looks_secret`.
+# `name: value` or `name=value`, the name maybe in Markdown marks (`**Password:** value`), where the name suggests a secret; the value is then judged by `_looks_secret`.
 _ASSIGNED = re.compile(
-    rf"(?i)(?<![A-Za-zА-Яа-яЁё0-9])(?P<name>{_STRONG_NAME}|{_WEAK_NAME})(?P<sep>[\"']?\s*(?P<op>[:=—–]|(?<=\s)-(?=\s))\s*[\"']?)"
+    rf"(?i)(?<![A-Za-zА-Яа-яЁё0-9])(?P<name>{_STRONG_NAME}|{_WEAK_NAME})(?P<sep>(?:[\"']?\s*|(?P<mark>[*_`]{{1,2}})[ \t]*)"
+    rf"(?P<op>[:=—–]|(?<=\s)-(?=\s))(?P<mark_after>[*_`]{{1,2}}(?=\s))?\s*[\"']?)"
     r"(?!\*\*\*|\[)(?P<value>[^\s,;\"'<>]{3,})"
 )
 # True when a whole name is a strong (almost always secret) name.
@@ -66,6 +71,18 @@ _SPOKEN = re.compile(
 _BARE = re.compile(
     r"(?i)(?<![A-Za-zА-Яа-яЁё0-9_-])(?:password|passwd|pwd|passphrase|passcode|парол(?:ь|я|ю|ем|и|ей|ями|ях)?)[*_]{0,2}\s+[(\"'`«“‘]{0,2}"
     r"(?P<value>[^\s,;\"'`«»“”‘’<>()]{6,})"
+)
+# "Login/password: demo / value": the value after the second slash.
+_PAIR = re.compile(rf"(?i)/\s?{_STRONG_NAME}[*_`]{{0,2}}\s*[:=—–-][*_`]{{0,2}}\s*[^\s/|]{{2,64}}\s*/\s*(?P<value>[^\s,;|]{{4,}})")
+# A table cell that names a secret, and the longest one that is still a name and not a sentence.
+_CELL_NAME = re.compile(rf"(?i)(?<![A-Za-zА-Яа-яЁё0-9])(?:{_STRONG_NAME}|passphrase|passcode|token|токен[а-я]*)(?![A-Za-zА-Яа-яЁё0-9])")
+_CELL_NAME_MAX = 40
+# What a rule about passwords says with letters and digits: an id, a standard, a version, an amount, a set of characters, a placeholder, a selector, a type.
+_RULE_VALUE = re.compile(
+    r"(?i)(?-i:[A-Z]{1,8}-\d+)|(?:utf|sha|md|iso|rfc|aes|rsa|tls|ssl|https?|oauth|base|latin|nist|hmac|ascii)[-/]?\d[\d.:/-]*[a-z]?|v?\d+(?:\.\d+)+"
+    r"|(?:(?:min|max)[a-z]*[-=:]?)?\d+\+?(?:[-–—]\d+)?[-–—]?(?:(?:char|symbol|digit|letter|byte|bit|day|hour|min|sec|month|year|attempt|time"
+    r"|симв|знак|цифр|букв|дн|час|мин|сек|мес|раз|попыт)[a-zа-я()]*)?"
+    r"|(?:\w-\w|[^\w\s])+|\$?\{[^}]*\}+|<[^>]*>|\$[A-Z_0-9]+|[#.][a-z][a-z_-]*\d{0,2}|/.*|\w*\[.*|[a-z]+\(\d+\)?"
 )
 _HASH_NAME = re.compile(r"(?i)(?:argon2|bcrypt|scrypt|pbkdf2|sha-?\d|md5)")
 _IN_EMAIL = re.compile(r"[\w.%+-]+@[\w-]+\.\w")
@@ -102,6 +119,43 @@ def _is_password(value: str) -> bool:
     if not any(c.isdigit() for c in value) or not any(c.isalpha() for c in value):
         return False
     return bool(re.search(r"[!@#$%^&*]", value)) or (any(c.islower() for c in value) and any(c.isupper() for c in value))
+
+
+def _secret_in_markup(value: str) -> bool:
+    """Whether a value next to a secret name in marks or in a table is a secret. Rules are written there too, so everything that
+    looks like a part of a rule stays."""
+    value = value.strip("*_`\"'«»“”‘’()").rstrip(".,:;")
+    if len(value) < 4 or re.search(r"\s|://", value) or _HASH_NAME.match(value) or _IN_EMAIL.match(value):
+        return False
+    if value.isdigit():
+        return len(value) >= 6
+    if _RULE_VALUE.fullmatch(value) or not any(c.isalpha() for c in value):
+        return False
+    return any(c.isdigit() for c in value) or bool(re.search(r"[!@#$%^&*]", value))
+
+
+def _table_secrets(text: str) -> list[tuple[int, int]]:
+    """Places of the secrets in Markdown tables: the cell after a name (`| Password | value |`) and the cells under a name in the first row."""
+    places, columns, inside, offset = [], set(), False, 0
+    for line in text.split("\n"):
+        if line.lstrip(" \t>").startswith("|"):
+            cells = [(m.start(), m.group(0)) for m in re.finditer(r"(?:\\.|[^|\\])+|(?<=\|)(?=\|)", line)]
+            names = {n for n, (_, cell) in enumerate(cells) if len(cell.strip()) <= _CELL_NAME_MAX and _CELL_NAME.search(cell)}
+            found = False
+            for n, (start, cell) in enumerate(cells):
+                word = re.fullmatch(r"\s*(\S{1,200})(?:\s+\(.*\))?\s*", cell)  # a remark in brackets may follow the value
+                if (n - 1 in names or n in columns) and word and _secret_in_markup(word.group(1)):
+                    core = re.search(r"[^*_`].*?(?=[*_`]*$)", word.group(1)).group(0)
+                    at = offset + start + word.start(1) + word.group(1).index(core)
+                    places.append((at, at + len(core)))
+                    found = True
+            if not inside:
+                columns = set() if found else names
+            inside = True
+        else:
+            columns, inside = set(), False
+        offset += len(line) + 1
+    return places
 
 
 def _luhn(digits: str) -> bool:
@@ -178,7 +232,11 @@ def mask_pii(text: str) -> tuple[str, PiiReport]:
         value = m.group("value")
         if not strong and _DATABASE_KEY.search(m.string, max(0, m.start() - 20), m.start()):
             return m.group(0)
-        if m.group("op") == "=":
+        bullet = "\n" in m.string[m.end("name"):m.start("op")] and m.group("op") != ":"  # a list under the heading "Password"
+        if m.group("mark") or m.group("mark_after") or bullet:
+            if not (_looks_secret(value, strong) and _secret_in_markup(value)):
+                return m.group(0)
+        elif m.group("op") == "=":
             plain_word = bool(re.fullmatch(r"[A-Za-z_]{1,12}", value)) and not strong
             if plain_word or (not strong and not _looks_secret(value, strong)):
                 return m.group(0)
@@ -189,6 +247,12 @@ def mask_pii(text: str) -> tuple[str, PiiReport]:
 
     def sub_spoken(m: re.Match[str]) -> str:
         if not _looks_secret(m.group("value"), True):
+            return m.group(0)
+        report.add("SECRET")
+        return m.group(0)[: m.start("value") - m.start()] + "***"
+
+    def sub_pair(m: re.Match[str]) -> str:
+        if not _secret_in_markup(m.group("value")):
             return m.group(0)
         report.add("SECRET")
         return m.group(0)[: m.start("value") - m.start()] + "***"
@@ -217,7 +281,13 @@ def mask_pii(text: str) -> tuple[str, PiiReport]:
 
     text = _URL_SECRET.sub(sub_url, text)
     text = _AUTH_HEADER.sub(sub_header, text)
+    text = _PAIR.sub(sub_pair, text)
     text = _ASSIGNED.sub(sub_assigned, text)
+    for start, end in reversed(_table_secrets(text)):
+        report.add("SECRET")
+        if _is_password(text[start:end]):  # a plain number may stand elsewhere with another meaning
+            passwords.add(text[start:end])
+        text = f"{text[:start]}***{text[end:]}"
     text = _SPOKEN.sub(sub_spoken, text)
     text = _BARE.sub(sub_bare, text)
     for password in sorted(passwords, key=len, reverse=True):  # the same value repeated without its name
