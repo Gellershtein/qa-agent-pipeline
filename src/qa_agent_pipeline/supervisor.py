@@ -6,7 +6,7 @@ is there something the requirements do not say, does the answer contradict them 
 - it sees an answer only after the gate has passed, and it cannot change the order of the agents, skip a step or lift a blocker;
 - a remark counts only with exact words that stand in the answer or in the requirements, the code looks them up;
 - an answer is returned once; when the second one has a proven problem too, the run stops for a person (for the autotests, which
-  are drafts and are never published, the remarks are added to the file instead).
+  are drafts and are never published, the remarks are added to the file instead, also when this check itself fails).
 
 Every decision is kept in `orchestrator.json`. Called by `pipeline`."""
 
@@ -14,12 +14,11 @@ from __future__ import annotations
 
 import os
 import re
-import secrets
 from dataclasses import asdict, dataclass, field
 
-from .blockers import stands_in
+from .blockers import block, stands_in
 from .connectors.errors import ConfigError
-from .providers import LLMProvider
+from .providers import LLMProvider, ProviderError
 
 MODES = ("code", "ai")
 ACCEPT, RETURN, STOP = "ACCEPT", "RETURN", "STOP"
@@ -60,7 +59,8 @@ FOCUS = {
     "report": "The statements of the report must agree with the earlier results.",
 }
 
-_DECISION = re.compile(rf"^[\s*#`]*DECISION[*`\s]*:[\s*`]*({ACCEPT}|{RETURN}|{STOP})\b(.*)$", re.MULTILINE)
+# any list mark and letter case: a second decision that is not seen would turn "accept, or rather stop" into an acceptance
+_DECISION = re.compile(rf"^[ \t*#`>•+-]*(?:\d+[.)][ \t*`]*)?DECISION[*`\s]*:[\s*`]*({ACCEPT}|{RETURN}|{STOP})\b(.*)$", re.MULTILINE | re.IGNORECASE)
 _WORD = re.compile(rf"\b(?:{ACCEPT}|{RETURN}|{STOP})\b")
 _REMARK = re.compile(r"^[ \t]*(?:[-*•]|\d+[.)])[ \t]+(\S.*)$", re.MULTILINE)
 _QUOTES = "\"“”«»„'‘’`"
@@ -103,12 +103,6 @@ def mode_from_env() -> str:
     return mode
 
 
-def _block(name: str, text: str) -> str:
-    """Text between marks with a random part, so that the text cannot close its own block."""
-    mark = f"{name}-{secrets.token_hex(4)}"
-    return f"<<<{mark}\n{text}\n{mark}>>>"
-
-
 def _read_problem(remark: str) -> Problem | None:
     """The quoted words and the explanation of one remark; None when nothing is quoted."""
     for form in _PROBLEMS:
@@ -121,7 +115,7 @@ def _read_problem(remark: str) -> Problem | None:
 def read_decision(reply: str, step: str, attempt: int, output: str, requirements: str) -> Decision | None:
     """The decision in a reply, with the unproven remarks removed. None when the reply holds no single decision."""
     lines = _DECISION.findall(reply)
-    found = {word for word, _ in lines}
+    found = {word.upper() for word, _ in lines}
     if len(found) != 1 or any(_WORD.search(rest) for _, rest in lines):  # "ACCEPT, RETURN or STOP" chooses nothing
         return None
     word = found.pop()
@@ -134,13 +128,19 @@ def read_decision(reply: str, step: str, attempt: int, output: str, requirements
 
 
 def decide(provider: LLMProvider, step: str, attempt: int, output: str, context: str, requirements: str) -> Decision | None:
-    """Ask the model about one answer; an unreadable reply is asked for once more, then None."""
+    """Ask the model about one answer. An unreadable reply and a failed call are repeated once; then None or `ProviderError`."""
     prompt = (
-        f"The agent `{step}` has finished. {FOCUS.get(step, '')}\n\nThe requirements and the results of the earlier agents:\n{_block('CONTEXT', context)}\n\n"
-        f"The answer to decide about:\n{_block('ANSWER', output)}\n\nStart with DECISION: {ACCEPT}, {RETURN} or {STOP}."
+        f"The agent `{step}` has finished. {FOCUS.get(step, '')}\n\nThe requirements and the results of the earlier agents:\n{block('CONTEXT', context)}\n\n"
+        f"The answer to decide about:\n{block('ANSWER', output)}\n\nStart with DECISION: {ACCEPT}, {RETURN} or {STOP}."
     )
-    for _ in range(2):
-        decision = read_decision(provider.complete(SYSTEM, prompt).text, step, attempt, output, requirements)
+    for last in (False, True):
+        try:
+            reply = provider.complete(SYSTEM, prompt).text
+        except ProviderError:
+            if last:
+                raise
+            continue
+        decision = read_decision(reply, step, attempt, output, requirements)
         if decision:
             return decision
     return None

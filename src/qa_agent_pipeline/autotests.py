@@ -16,8 +16,11 @@ from .contracts import missing_inputs
 
 # The agent answers with `### tests/test_x.py` headings, each followed by a ```python fenced block.
 _FILE = re.compile(r"^###\s+(\S+\.py)[ \t]*\n+```[^\n]*\n(.*?)\n```", re.MULTILINE | re.DOTALL)
-# only `test_<name>.py`, optionally under `tests/`; no other folders
-_SAFE_NAME = re.compile(r"^(?:tests/)?test_[a-z0-9_]+\.py$")
+# the same heading in any shape, and the marks of a code block
+_FILE_HEADING = re.compile(r"^###\s+(\S*\.py\b.*)$")
+_FENCE = re.compile(r"^\s*(```|~~~)")
+# only `tests/test_<name>.py`; no other folders
+_SAFE_NAME = re.compile(r"^tests/test_[a-z0-9_]+\.py$")
 # test case number in a file name such as test_tc_3_login.py
 _FILE_NUMBER = re.compile(r"test_tc_(\d+)_")
 # Generated tests may import only these; subprocess, socket, os, urllib and the like are refused.
@@ -43,9 +46,38 @@ def _is_dunder(name: str) -> bool:
     return name.startswith("__") and name.endswith("__") and name not in ALLOWED_DUNDERS
 
 
+def _found_files(output: str) -> list[tuple[str, str]]:
+    """Every `(path, source)` of the answer in order. A bare file name gets the folder `tests/`: `run-tests` looks only there."""
+    found = [(m.group(1), m.group(2)) for m in _FILE.finditer(output.replace("\r\n", "\n").replace("\r", "\n"))]
+    return [(path if "/" in path else f"tests/{path}", source) for path, source in found]
+
+
 def extract_files(output: str) -> dict[str, str]:
     """Pull `{path: source}` out of the autotests answer (one fenced block per `### path.py` heading)."""
-    return {m.group(1): m.group(2) for m in _FILE.finditer(output.replace("\r\n", "\n").replace("\r", "\n"))}
+    return dict(_found_files(output))
+
+
+def _file_headings(output: str) -> list[str]:
+    """The `### ...py` headings outside code blocks, also those without a readable block."""
+    headings, fence = [], ""
+    for line in output.splitlines():
+        mark = _FENCE.match(line)
+        if mark and fence in ("", mark.group(1)):
+            fence = "" if fence else mark.group(1)
+        elif not fence and (heading := _FILE_HEADING.match(line)):
+            headings.append(heading.group(1).strip())
+    return headings
+
+
+def _lost_files(output: str) -> list[str]:
+    """Problems with files that would not be written: a heading without its code right after it, or a path used twice."""
+    paths = [path for path, _ in _found_files(output)]
+    issues = [f"{path}: the file appears more than once" for path in dict.fromkeys(paths) if paths.count(path) > 1]
+    headings = _file_headings(output)
+    if len(headings) > len(paths):
+        lost = [h for h in headings if (h if "/" in h else f"tests/{h}") not in paths] or headings
+        issues += [f"{h[:80]}: no code found: the heading is only the path, and the ```python block stands right after it" for h in lost]
+    return issues
 
 
 def validate(output: str) -> list[str]:
@@ -56,7 +88,7 @@ def validate(output: str) -> list[str]:
     files = extract_files(output)
     if not files:
         return ["no test files found: use `### tests/test_<name>.py` followed by a ```python block"]
-    issues = []
+    issues = _lost_files(output)
     for path, source in files.items():
         if not _SAFE_NAME.match(path) or ".." in PurePosixPath(path).parts:
             issues.append(f"unsafe or badly named file '{path}' (use tests/test_<name>.py)")

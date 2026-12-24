@@ -151,3 +151,20 @@ def test_a_risk_in_a_wrong_shape_does_not_pass_as_a_remark(line):
 def test_risks_cannot_be_prose_only():
     risk = "- [medium] The lockout threshold is unknown (Q-1, R-2)."
     assert any("Risks" in i for i in issues("report", canned("report").replace(risk, "The lockout threshold is unknown.")))
+
+
+def test_a_finding_id_in_lower_case_is_read():
+    text = canned("review").replace("- F-1 [major]", "- f-1 [major]")
+    assert issues("review", text) == []
+    again = text.replace("## Open questions", '- F-1 [minor] (R-1) "x": wording.\n\n## Open questions')
+    assert any("unique" in i for i in issues("review", again))
+
+
+@pytest.mark.parametrize("heading", ["### TC-3 - Extra scenario", "### TC-3 \u2014 Extra scenario", "### TC-3:", "### **TC-3**: Extra scenario", "### TC 3: Extra scenario"])
+def test_a_case_whose_heading_cannot_be_read_is_sent_back(heading):
+    text = canned("test-model").replace("## Coverage", f"{heading}\n- Expected: ok\n\n## Coverage")
+    assert any("TC-1: title" in i for i in issues("test-model", text))
+
+
+def test_a_heading_that_groups_cases_is_not_a_case():
+    assert issues("test-model", canned("test-model").replace("### TC-2:", "### Negative cases\n\n### TC-2:")) == []

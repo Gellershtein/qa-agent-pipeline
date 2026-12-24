@@ -82,3 +82,38 @@ def test_the_source_of_a_run_is_in_the_folder_name_and_in_run_json(tmp_path):
     assert run.name.endswith("-cli") and json.loads((run / "run.json").read_text())["source"] == "cli"
     with pytest.raises(ValueError):
         run_pipeline("Users can log in.", FakeProvider(), tmp_path / "other", source="../x")
+
+
+def test_the_command_line_says_where_a_stopped_or_failed_run_is(tmp_path, monkeypatch, capsys):
+    from qa_agent_pipeline import cli
+    from qa_agent_pipeline.providers import ProviderError
+
+    source = tmp_path / "req.md"
+    source.write_text("Users log in.", encoding="utf-8")
+    argv = ["run", str(source), "--out", str(tmp_path / "runs")]
+    review = "## Summary\nx\n\n## Findings\n- F-1 [blocker] (R-1) \"log in\": how?\n\n## Open questions\nNone\n\n## Verdict\nNEEDS_CLARIFICATION\n"
+
+    class Stops(FakeProvider):
+        def complete(self, system, prompt, **kwargs):
+            answer = super().complete(system, prompt, **kwargs)
+            return type(answer)(review, "fake") if "agent_id: review" in system else answer
+
+    class Fails(FakeProvider):
+        def complete(self, system, prompt, **kwargs):
+            raise ProviderError("timed out")
+
+    for provider, code in ((Stops(), 2), (Fails(), 1)):
+        monkeypatch.setattr(cli, "get_provider", lambda name, provider=provider: provider)
+        assert cli.main(argv) == code
+        shown = capsys.readouterr().err
+        assert any(f"Artifacts in {folder}" in shown for folder in (tmp_path / "runs").iterdir())
+
+
+@pytest.mark.parametrize("text", ["\ufeff\n", "\u200b\ufeff \n"])
+def test_a_file_of_invisible_characters_is_empty(tmp_path, capsys, text):
+    from qa_agent_pipeline.cli import main
+
+    source = tmp_path / "req.md"
+    source.write_text(text, encoding="utf-8")
+    assert main(["run", str(source), "--provider", "fake", "--out", str(tmp_path / "runs")]) == 1
+    assert "empty" in capsys.readouterr().err and not (tmp_path / "runs").exists()

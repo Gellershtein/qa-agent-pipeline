@@ -103,10 +103,15 @@ class RunControl:
         """Called after every decision of the AI orchestrator (only in the mode `ai`)."""
 
 
-def _refused(stop: HumanEscalation, output: str) -> HumanEscalation:
-    """The stop with the refused answer attached; `_save_refused` writes it for a person."""
+def _refused(stop: Exception, output: str) -> Exception:
+    """The stop or the failure with the answer attached that was not accepted; `_save_refused` writes it for a person."""
     stop.rejected = output  # type: ignore[attr-defined]
     return stop
+
+
+def _with_remarks(output: str, remarks: str) -> str:
+    """A draft with what the AI orchestrator has to say about it."""
+    return f"{output}\n\n## Remarks of the orchestrator\n{remarks}"
 
 
 class _Supervision:
@@ -122,26 +127,56 @@ class _Supervision:
             check_context_size(context + output, spec.id)
         except ConfigError as exc:  # the answer itself has passed its gate: keep it for a person
             raise _refused(HumanEscalation(spec.id, f"the AI orchestrator cannot read the answer: {exc}"), output) from None
-        decision = decide(self.provider, spec.id, attempt, output, context, self.requirements)
+        try:
+            decision = decide(self.provider, spec.id, attempt, output, context, self.requirements)
+        except ProviderError as exc:
+            raise _refused(exc, output)
         self.log.append(decision.as_dict() if decision else {"step": spec.id, "attempt": attempt, "decision": "UNREADABLE"})
         (self.run_dir / "orchestrator.json").write_text(json.dumps(self.log, indent=2, ensure_ascii=False), encoding="utf-8")
         if decision is None:
-            raise HumanEscalation(spec.id, "the AI orchestrator gave no readable decision")
+            raise _refused(HumanEscalation(spec.id, "the AI orchestrator gave no readable decision"), output)
         self.control.decided(spec, decision)
         return decision
 
     def check(self, spec: AgentSpec, output: str, context: str) -> str:
-        """The accepted answer: the given one, or the corrected one after one return. Raises `HumanEscalation` otherwise."""
+        """The accepted answer: the given one, or the corrected one after one return. Raises `HumanEscalation` otherwise.
+
+        The answer has passed its gate, so a failure of this check must not lose it: a draft goes on with a remark, any other
+        answer is attached to the exception."""
+        try:
+            return self._check(spec, output, context)
+        except NotAccepted:
+            raise
+        except (HumanEscalation, ProviderError) as exc:
+            kept = getattr(exc, "rejected", None)
+            if spec.id not in DRAFTS or kept is None:  # a leaked prompt has no answer to keep
+                raise
+            return _with_remarks(kept, getattr(exc, "remarks", "") or f"Not checked: {getattr(exc, 'reason', exc)}")
+
+    def _rework(self, spec: AgentSpec, output: str, context: str, decision: Decision) -> str:
+        """The corrected answer. When the correction fails, the exception carries the answer before it and the remarks."""
+        try:
+            return _run_agent(self.provider, spec, rework_request(context, output, decision), self.language)
+        except PromptLeak:
+            raise
+        except (HumanEscalation, ConfigError) as exc:  # refused by the gate again, or the remarks made the request too long
+            failed: Exception = HumanEscalation(spec.id, f"the correction failed, the answer before it is kept: {getattr(exc, 'reason', exc)}")
+        except ProviderError as exc:
+            failed = exc
+        failed.remarks = f"{decision.remarks()}\n\nThe correction failed, so this is the answer before it."  # type: ignore[attr-defined]
+        raise _refused(failed, output)
+
+    def _check(self, spec: AgentSpec, output: str, context: str) -> str:
         decision = self._decide(spec, 1, output, context)
         if decision.decision == RETURN:
-            output = _run_agent(self.provider, spec, rework_request(context, output, decision), self.language)
+            output = self._rework(spec, output, context, decision)
             if spec.id == "review":
                 output = recheck(self.provider, self.requirements, output)
             if needs_human(spec, output):  # the corrected review blocks: the ordinary stop follows
                 return output
             decision = self._decide(spec, 2, output, context)
             if decision.decision != ACCEPT and spec.id in DRAFTS:
-                return f"{output}\n\n## Remarks of the orchestrator\n{decision.remarks()}"
+                return _with_remarks(output, decision.remarks())
         if decision.decision != ACCEPT:
             again = " after a correction" if decision.attempt > 1 else ""
             raise _refused(NotAccepted(spec.id, f"the AI orchestrator did not accept the answer{again}: {decision.remarks()}"), output)
@@ -176,8 +211,8 @@ def _missing_section(count: int) -> str:
     return f"## Missing inputs\n{count} item(s) the tests need and the requirements do not give: see autotests/MISSING.md."
 
 
-def _save_refused(spec: AgentSpec, exc: HumanEscalation, run_dir: Path, result: RunResult) -> None:
-    """Leave a trace of an answer that was not accepted: a mark after a prompt leak, the last refused answer after a gate stop."""
+def _save_refused(spec: AgentSpec, exc: Exception, run_dir: Path, result: RunResult) -> None:
+    """Leave a trace of an answer that was not accepted: a mark after a prompt leak, else the answer attached to `exc`."""
     if isinstance(exc, PromptLeak):
         (run_dir / spec.artifact).write_text(LEAK_MARK + "\n", encoding="utf-8")
         result.hashes[spec.artifact] = file_sha256(run_dir / spec.artifact)
@@ -312,12 +347,11 @@ def run_pipeline(
                         if not isinstance(exc, (PromptLeak, NotAccepted)) and control.step_failed(spec, exc):
                             continue
                     except RunCancelled as cancel:  # a person gave up on this step: what went wrong stays in the run folder
-                        if isinstance(exc, HumanEscalation):
-                            _save_refused(spec, exc, run_dir, result)
+                        _save_refused(spec, exc, run_dir, result)
                         cancel.reason = f"{cancel.reason}, after: {exc}"
                         raise
+                    _save_refused(spec, exc, run_dir, result)
                     if isinstance(exc, HumanEscalation):
-                        _save_refused(spec, exc, run_dir, result)
                         _write_meta(run_dir, provider, status="escalated", reason=f"[{exc.step}] {exc.reason}", extra=meta_extra, hashes=result.hashes)
                     raise
                 outputs[spec.id] = _save_step(spec, output, run_dir, result, outputs, requirements)
@@ -340,6 +374,7 @@ def run_pipeline(
         raise
     except Exception as exc:
         _write_meta(run_dir, provider, status="error", reason=f"{type(exc).__name__}: {exc}", extra=meta_extra, hashes=result.hashes)
+        exc.run_dir = run_dir  # type: ignore[attr-defined]
         raise
 
     _write_meta(run_dir, provider, status="done", stopped_after=stop_after, extra=meta_extra, hashes=result.hashes)

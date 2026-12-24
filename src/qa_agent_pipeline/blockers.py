@@ -8,6 +8,7 @@ blocker as it is. The change is written into the finding, so a reader of `review
 from __future__ import annotations
 
 import re
+import secrets
 
 from .md import sections
 from .providers import LLMProvider, ProviderError
@@ -42,10 +43,36 @@ def _plain(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub("[\u201c\u201d\u00ab\u00bb\u2018\u2019`'\"]", '"', text)).strip(' ".').lower()
 
 
+# The two sides of a place where a quote ends inside a number: "100" of "1000", "1" of "1.5", "100" of "100 000", "10" of "10ms".
+_NUMBER_BEFORE, _NUMBER_AFTER = re.compile(r"\d[.,]?$"), re.compile(r"[.,]?\d")
+_GROUP_BEFORE, _GROUP_AFTER = re.compile(r"\d\s?$"), re.compile(r"\s?\d{3}(?!\d)")
+
+
+def _cuts_number(before: str, after: str) -> bool:
+    """True when the border between two neighbouring pieces of a text goes through a number or between a number and its unit."""
+    return bool(
+        (_NUMBER_BEFORE.search(before) and _NUMBER_AFTER.match(after))
+        or (_GROUP_BEFORE.search(before) and _GROUP_AFTER.match(after))
+        or (before[-1:].isdigit() and after[:1].isalpha())
+    )
+
+
 def stands_in(quote: str, text: str) -> bool:
-    """True when the quote is long enough to prove something and stands in the text word for word."""
-    plain = _plain(quote)
-    return len(plain) >= MIN_QUOTE and plain in _plain(text)
+    """True when the quote is long enough to prove something and stands in the text word for word, with whole numbers at its ends."""
+    plain, where = _plain(quote), _plain(text)
+    at = where.find(plain) if len(plain) >= MIN_QUOTE else -1
+    while at >= 0:
+        end = at + len(plain)
+        if not _cuts_number(where[max(0, at - 2):at], plain[:5]) and not _cuts_number(plain[-2:], where[end:end + 5]):
+            return True
+        at = where.find(plain, at + 1)
+    return False
+
+
+def block(name: str, text: str) -> str:
+    """Text between marks with a random part, so that the text cannot close its own block."""
+    mark = f"{name}-{secrets.token_hex(4)}"
+    return f"<<<{mark}\n{text}\n{mark}>>>"
 
 
 def answering_quote(answer: str, requirements: str) -> str:
@@ -69,7 +96,7 @@ def recheck(provider: LLMProvider, requirements: str, review: str) -> str:
                 break
             details.append(follower)
         finding = "\n".join([line.strip(), *details])
-        prompt = f"<<<REQUIREMENTS\n{requirements}\nREQUIREMENTS>>>\n\n<<<FINDING\n{finding}\nFINDING>>>\n\nOne line: {OPEN}, or {ANSWERED}: \"exact words\"."
+        prompt = f"{block('REQUIREMENTS', requirements)}\n\n{block('FINDING', finding)}\n\nOne line: {OPEN}, or {ANSWERED}: \"exact words\"."
         try:
             quote = answering_quote(provider.complete(SYSTEM, prompt).text, requirements)
         except ProviderError:

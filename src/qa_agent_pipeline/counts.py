@@ -50,6 +50,10 @@ def count_rows(outputs: dict[str, str], requirements: str = "") -> list[tuple[st
         coverage[requirement] = coverage.get(requirement, False) or first != "UNCOVERED"
     for requirement in _REQUIREMENT.findall(requirements):
         coverage.setdefault(requirement, False)
+    # a number the text does not have anywhere was made up by the model and covers nothing
+    known = set(re.findall(r"\bR-\d+\b", requirements)) if _REQUIREMENT.search(requirements) else set(coverage)
+    unknown = [r for r in coverage if r not in known]
+    coverage = {r: covered for r, covered in coverage.items() if r in known}
     uncovered = [r for r, covered in coverage.items() if not covered]
     rows = [
         ("review", "Review verdict", verdict_word(section("review", "verdict"))),
@@ -60,6 +64,7 @@ def count_rows(outputs: dict[str, str], requirements: str = "") -> list[tuple[st
         *(("test-model", f"Test cases by {name}", _by(name, section("test-model", "test cases"))) for name in ("priority", "level", "technique")),
         ("test-model", "Requirements covered", f"{len(coverage) - len(uncovered)} of {len(coverage)}"),
         ("test-model", "Uncovered requirements", ", ".join(uncovered) or "none"),
+        *([("test-model", "Unknown requirements", ", ".join(unknown))] if unknown else []),
         ("autotests", "Test files", str(len(extract_files(outputs.get("autotests", ""))))),
         ("autotests", "Missing inputs", str(len(missing_inputs(outputs.get("autotests", "")) or []))),
         ("autotests-review", "Autotest review issues", _split(_ISSUE.findall(section("autotests-review", "issues")), ("high", "medium", "low"))),

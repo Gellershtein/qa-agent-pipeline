@@ -16,7 +16,7 @@ from .connectors import ApiError, ConfigError, ConfluenceSource, FileSource
 from .export import TARGETS as EXPORT_TARGETS
 from .export import export
 from .gates import HumanEscalation
-from .injection import POLICIES, policy_from_env
+from .injection import POLICIES, normalize_text, policy_from_env
 from .pipeline import RunControl, run_pipeline
 from .agents import AgentSpec
 from .cleanup import cleanup_run
@@ -324,14 +324,18 @@ def main(argv: list[str] | None = None) -> int:
             requirements = ConfluenceSource.from_env(args.source.removeprefix("confluence:")).load()
         else:
             requirements = FileSource(args.source).load()
+        if not normalize_text(requirements).strip():  # a file of invisible characters only, such as a byte-order mark
+            raise ConfigError("the requirements are empty")
         result = run_pipeline(requirements, provider, args.out, source="cli", mask=not args.keep_pii,
                               on_injection=args.on_injection or policy_from_env(), language=args.language,
                               orchestrator=args.orchestrator or orchestrator_from_env(), control=_PrintDecisions())
     except HumanEscalation as exc:
         print(f"Stopped for a human decision: {exc}", file=sys.stderr)
+        _print_run_dir(exc)
         return 2
     except _ERRORS as exc:
         print(f"error: {exc}", file=sys.stderr)
+        _print_run_dir(exc)
         return 1
     if result.pii.total:
         print(f"Masked {result.pii.total} personal-data/secret item(s) before sending: {result.pii.counts}")
@@ -347,6 +351,12 @@ def main(argv: list[str] | None = None) -> int:
         _print_published(done, args.apply)
         _capture_published(result.run_dir, tuple(done), args.apply)
     return 0
+
+
+def _print_run_dir(exc: Exception) -> None:
+    """Say where the files of a run that did not finish are; nothing when it failed before it had a folder."""
+    if getattr(exc, "run_dir", None):
+        print(f"Artifacts in {exc.run_dir}", file=sys.stderr)  # type: ignore[attr-defined]
 
 
 class _PrintDecisions(RunControl):
