@@ -22,5 +22,6 @@ The original text: [assignment.pdf](assignment.pdf) (in Russian). The table foll
   ([architecture.md](architecture.md)). `export` writes one more orchestrator, for Claude Code, where it calls the same agents as subagents.
 - **The judge is not a step of a run.** It evaluates the agents on the golden dataset (point 8). Inside a run the quality gate is code and
   gives the same result every time; the AI orchestrator, when it is on, does not know the right answer and never replaces the gate.
-- **The items are created after all agents have finished**, tasks in Jira first, cases in Qase second. When an agent fails halfway, no
-  unfinished set of tasks is left in the tracker.
+- **On the command line the items are created after all agents have finished**, tasks in Jira first, cases in Qase second. When an agent
+  fails halfway, no unfinished set of tasks is left in the tracker. The Telegram bot can create them during the run: the tasks right after
+  their step and the cases after theirs, only when a person pressed the button for it ([telegram-bot.md](telegram-bot.md)).
