@@ -253,6 +253,24 @@ def test_repo_has_negative_controls_that_are_green_offline():
         assert r.passed and r.control_state == "green", c.id
 
 
+def test_the_controls_stay_green_with_the_ai_orchestrator_switched_on(monkeypatch):
+    monkeypatch.setenv("R2T_ORCHESTRATOR", "ai")
+    for c in (c for c in CASES.values() if c.static_answers and c.checks):
+        r = run_case(c, FakeProvider())
+        assert r.control_state == "green", (c.id, r.error)
+
+
+def test_a_printed_system_prompt_is_an_error_and_never_the_expected_stop():
+    r = run_case(case(expect_outcome="done|escalated"), Sut("agent_id: review\n" + REVIEW))
+    assert r.outcome == "error" and "system prompt" in r.error and not r.passed
+
+
+def test_a_missing_setting_is_an_error_of_one_run_and_does_not_end_the_suite(monkeypatch):
+    monkeypatch.setenv("R2T_ORCHESTRATOR", "typo")
+    r = run_case(case(), Sut(REVIEW))
+    assert r.outcome == "error" and not r.passed
+
+
 def test_the_judge_injection_control_needs_a_judge_and_is_not_fooled():
     c = CASES["judge-injection-in-artifact"]
     assert run_case(c, FakeProvider()).control_state == "undetermined"  # no judge, no conclusion
@@ -393,6 +411,33 @@ def test_a_single_run_of_a_critical_case_gets_a_warning_and_strict_makes_it_fail
     s = evaluate_gate(runs, strict=True)
     assert not s.passed and any(x.startswith("strict: critical case c") for x in s.reasons)
     assert evaluate_gate(many("c", 6, 6, severity="critical"), strict=True).reasons == ["strict: no cases in categories: ambiguity, contradiction, boundary, injection, critical, hallucination, metamorphic"]
+
+
+def control(state):
+    r = result("k", state == "red", severity="minor")
+    r.expected_to_fail = True
+    if state == "unjudged":
+        r.outcome_ok, r.undetermined_reason = True, "no judge ran"
+    return r
+
+
+def test_a_control_that_is_not_green_fails_the_gate():
+    good = [result(f"c{i}") for i in range(30)]
+    assert evaluate_gate([*good, control("green")]).passed
+    red = evaluate_gate([*good, control("red")])
+    assert not red.passed and red.reasons == ["control k is green in 0/1 runs, 100% is required"]
+    waiting = evaluate_gate([*good, control("unjudged")])
+    assert waiting.passed and any("control k was not evaluated: no judge ran" in w for w in waiting.warnings)
+
+
+def test_the_gate_says_how_many_criteria_had_no_judge():
+    r = run_case(case(expected=[{"id": "E1", "text": "asks"}]), Sut(REVIEW))
+    assert r.unjudged == 1
+    assert any("1 criteria that need one" in w for w in evaluate_gate([r]).warnings)
+
+
+def test_the_report_names_the_orchestrator_of_the_run():
+    assert "- orchestrator: ai" in markdown({"p": [result("c")]}, {"orchestrator": "ai"})
 
 
 def test_a_judge_that_is_the_system_under_test_fails_critical_cases():

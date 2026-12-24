@@ -131,6 +131,8 @@ def _header(meta: dict) -> list[str]:
     lines.append(
         f"- judge: {judge['provider']} {judge['model'] or '(model not reported)'}, {judge['calls']} calls" if judge else "- judge: none"
     )
+    if meta.get("orchestrator"):
+        lines.append(f"- orchestrator: {meta['orchestrator']}")
     for name, info in meta.get("providers", {}).items():
         lines.append(f"- tested: {name} {info['model'] or '(model not reported)'}, {info['calls']} calls")
         lines += [f"- WARNING [{name}] {w}: the judge is the same provider and model as the system under test" for w in info.get("warnings", [])]

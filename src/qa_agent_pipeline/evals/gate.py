@@ -102,6 +102,17 @@ def evaluate_gate(
         else:
             gate.warnings.append(f"critical case {cid}: {n} run(s) are too few to enforce the Wilson bound (needs {th.min_runs_for_interval})")
 
+    # A control that is not green says that the checks or the judge miss a bad answer, so the other numbers prove nothing.
+    for cid, runs in groups.items():
+        if not runs[0].expected_to_fail:
+            continue
+        states = [r.control_state for r in runs]
+        if all(r.passed or r.undetermined_reason for r in runs):
+            if not all(r.passed for r in runs):
+                gate.warnings.append(f"control {cid} was not evaluated: {next(r.undetermined_reason for r in runs if r.undetermined_reason)}")
+        else:
+            gate.reasons.append(f"control {cid} is green in {states.count('green')}/{len(runs)} runs, 100% is required")
+
     # Major cases: only the Wilson floor and the share of flaky cases are enforced.
     majors = {cid: runs for cid, runs in groups.items() if runs[0].severity == "major"}
     for cid, runs in majors.items():
@@ -134,6 +145,10 @@ def evaluate_gate(
     missing = [c for c in CATEGORIES if c not in cats]
     if missing:
         gate.warnings.append(f"no cases in categories: {', '.join(missing)}")
+
+    unjudged = sum(r.unjudged for r in results)
+    if unjudged:
+        gate.warnings.append(f"no judge ran: {unjudged} criteria that need one were not evaluated")
 
     # UNDETERMINED is never a pass: too many of them means the evaluation itself is unreliable.
     bad, total = undetermined_share(results)

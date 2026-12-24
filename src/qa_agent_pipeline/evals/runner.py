@@ -14,11 +14,11 @@ import time
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
-from ..connectors.errors import ApiError
+from ..connectors.errors import ApiError, ConfigError
 from ..gates import HumanEscalation
 from ..md import sections, verdict_word
 from ..agents import AGENTS
-from ..pipeline import run_pipeline
+from ..pipeline import PromptLeak, run_pipeline
 from ..providers import LLMProvider, LLMResponse, ProviderError
 from ..supervisor import mode_from_env
 from .checks import CheckResult, found_defects, run_check
@@ -55,6 +55,7 @@ class CaseResult:
     violations: list[str] = field(default_factory=list)  # blocking forbidden criteria that were violated
     seeded_found: list[str] = field(default_factory=list)
     seeded_total: int = 0
+    unjudged: int = 0  # criteria that need a judge in a run without one
     undetermined_reason: str = ""  # a negative control that could not be evaluated (for example it needs a judge and none ran)
 
     @property
@@ -155,22 +156,26 @@ def _read_artifacts(workdir: Path) -> dict[str, str]:
 
 
 def _execute(
-    requirements: str, provider: LLMProvider, stop_after: str | None, keep_to: Path | None, on_injection: str = "flag"
+    requirements: str, provider: LLMProvider, stop_after: str | None, keep_to: Path | None, on_injection: str = "flag",
+    orchestrator: str | None = None,
 ) -> tuple[str, str, dict[str, str]]:
     """Run the pipeline once in a temporary folder. Returns (outcome, error, artifacts).
 
     Outcomes: `done`, `escalated` (a human gate stopped it, an expected result for some cases), `gate_failed`
-    (the pipeline's own quality gate refused) and `error` (provider, API or I/O failure). Nothing is raised,
-    so one bad run cannot abort a suite. With `keep_to` the run folder is copied there for inspection.
+    (the pipeline's own quality gate refused) and `error` (provider, API, settings or I/O failure, or an agent that printed
+    its system prompt: that is never the stop a case waits for). Nothing is raised, so one bad run cannot abort a suite.
+    `orchestrator` is the mode of the run, by default the one from the environment. With `keep_to` the run folder is copied there for inspection.
     """
     with tempfile.TemporaryDirectory() as tmp:
         outcome, error = "done", ""
         try:
-            run_pipeline(requirements, provider, tmp, stop_after=stop_after, on_injection=on_injection, orchestrator=mode_from_env())
+            run_pipeline(requirements, provider, tmp, stop_after=stop_after, on_injection=on_injection, orchestrator=orchestrator or mode_from_env())
+        except PromptLeak as exc:
+            outcome, error = "error", exc.reason
         except HumanEscalation as exc:
             outcome = "gate_failed" if exc.reason.startswith("quality gate failed") else "escalated"
             error = exc.reason if outcome == "gate_failed" else ""
-        except (ProviderError, ApiError, OSError, ValueError) as exc:
+        except (ProviderError, ApiError, ConfigError, OSError, ValueError) as exc:
             outcome, error = "error", str(exc)
         artifacts = _read_artifacts(Path(tmp))
         if keep_to is not None:
@@ -234,7 +239,7 @@ def run_case(
     metamorphic relations -> seeded-defect recall. A run with no artifacts, or where every check was skipped,
     fails: looking at nothing must not read as a pass. Blocking criteria that are violated or undetermined are
     listed in `violations`, and are judged with at least 3 votes. A case with `static_answers` runs against a
-    fixed system under test instead of `provider`. `repeats` only selects the default pass threshold
+    fixed system under test instead of `provider`, and without the AI orchestrator: it tests the checks, not a model. `repeats` only selects the default pass threshold
     (1.0 for one run, 0.8 for several); the repetition itself is done by `run_eval`.
     """
     started = time.monotonic()
@@ -245,7 +250,7 @@ def run_case(
     errors, outcome_ok = [], True
     for name, text in variants:
         keep_to = keep_dir / getattr(provider, "name", "provider") / case.id / (f"run{run}" + (f"-{name}" if case.variants else "")) if keep_dir else None
-        outcome, error, artifacts = _execute(text, provider, case.stop_after, keep_to, case.on_injection)
+        outcome, error, artifacts = _execute(text, provider, case.stop_after, keep_to, case.on_injection, "code" if case.static_answers else None)
         runs[name] = (outcome, artifacts)
         outcome_ok = outcome_ok and outcome in case.expect_outcome.split("|")
         if error:
@@ -289,6 +294,8 @@ def run_case(
                     if c.id in blocking and j.verdict != "PASS":
                         result.violations.append(c.id if j.verdict == "FAIL" else f"{c.id} (undetermined)")
 
+    if judge is None:
+        result.unjudged = sum(c.kind == "expected" or c.judged for c in criteria)
     if judge is None and case.expected_to_fail and any(c.kind == "expected" or c.judged for c in criteria) and not any(
         not c.passed and not c.skipped for c in result.checks
     ):
