@@ -4,6 +4,7 @@ import json
 import pytest
 
 import qa_agent_pipeline.telegram_bot as bot_mod
+from qa_agent_pipeline import bot_results
 from qa_agent_pipeline.connectors import ConfigError
 from qa_agent_pipeline.providers import FakeProvider
 from qa_agent_pipeline.telegram_bot import Bot, TelegramApi
@@ -29,7 +30,7 @@ def make(tmp_path, monkeypatch, result=None):
         failed = {"test": "tests/test_tc_4_empty.py::test_tc_4_empty", "state": "failed", "detail": "AssertionError: Checkout is disabled"}
         return {"url": url, "counts": COUNTS, "results": [failed], "timed_out": False}
 
-    monkeypatch.setattr(bot_mod, "run_tests", run_tests)
+    monkeypatch.setattr(bot_results, "run_tests", run_tests)
     t = FakeTelegram()
     return Bot(TelegramApi("TOKEN", t), FakeProvider(), {1}, tmp_path, test_hosts=HOSTS, languages=RU), t, calls
 
@@ -67,14 +68,14 @@ def test_a_broken_test_run_does_not_spoil_the_finished_run(tmp_path, monkeypatch
 
 def test_the_list_of_hosts_is_checked(monkeypatch):
     monkeypatch.setenv("TELEGRAM_TEST_HOSTS", "Shop.example.com, b.example.com")
-    assert bot_mod._hosts_from_env() == {"shop.example.com", "b.example.com"}
+    assert bot_mod.hosts_from_env() == {"shop.example.com", "b.example.com"}
     monkeypatch.setenv("TELEGRAM_TEST_HOSTS", "https://shop.example.com")
     with pytest.raises(ConfigError, match="host name"):
-        bot_mod._hosts_from_env()
+        bot_mod.hosts_from_env()
 
 
 def test_tests_that_gave_no_result_are_not_shown_as_passed():
     data = {"counts": {}, "results": [], "timed_out": False, "url": "https://shop.example.com/", "exit_code": 137}
     counts = dict.fromkeys(("passed", "failed", "blocked", "missing-input", "draft", "skipped", "error"), 0)
-    text = bot_mod.tests_summary({**data, "counts": counts}, "en")
+    text = bot_results.tests_summary({**data, "counts": counts}, "en")
     assert "did not run" in text and "137" in text and "passed" not in text

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from qa_agent_pipeline import telegram_bot
+from qa_agent_pipeline import bot_results
 from qa_agent_pipeline.connectors.errors import ApiError, NetworkError
 from qa_agent_pipeline.telegram_bot import TelegramApi
 from test_telegram import FakeTelegram, make_bot, press, send_and_run
@@ -60,9 +60,9 @@ def test_a_crash_of_the_browser_does_not_end_the_run(tmp_path, monkeypatch):
     def crash(*args):
         raise RuntimeError("the page crashed")
 
-    monkeypatch.setattr(telegram_bot, "publish_run", lambda run, targets, **kwargs: {targets[0]: ["PROJ-1", "PROJ-2"]})
-    monkeypatch.setattr(telegram_bot, "signed_in", lambda: True)
-    monkeypatch.setattr(telegram_bot, "capture_list", crash)
+    monkeypatch.setattr(bot_results, "publish_run", lambda run, targets, **kwargs: {targets[0]: ["PROJ-1", "PROJ-2"]})
+    monkeypatch.setattr(bot_results, "signed_in", lambda: True)
+    monkeypatch.setattr(bot_results, "capture_list", crash)
     t = FakeTelegram()
     bot = make_bot(tmp_path, t)
     bot.publish = True

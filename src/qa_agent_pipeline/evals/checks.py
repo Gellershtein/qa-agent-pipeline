@@ -239,13 +239,15 @@ def found_defects(defects: tuple[dict, ...] | list[dict], artifacts: dict[str, s
     """Ids of the seeded defects the review reports.
 
     A defect counts when one bullet of the `Findings` section names an anchor (if any is given) and a keyword (if any is
-    given), both as whole words. A mention only in `Open questions` or in the summary does not count: a question is not a finding."""
+    given), both as whole words. With `all_anchors` the bullet names every anchor: a contradiction between two requirements is
+    reported only when both of them are there. A mention only in `Open questions` or in the summary does not count: a question is not a finding."""
     findings = sections(artifacts.get("review", "")).get("findings", "")
     items = _items(findings)
     found = []
     for d in defects:
         anchors = [re.compile(r"(?<![\w-])" + re.escape(a.lower()) + r"(?!\d)") for a in d.get("anchors", [])]
         words = [_keyword(w) for w in d.get("keywords", [])]
-        if any((not anchors or any(a.search(it) for a in anchors)) and (not words or any(w.search(it) for w in words)) for it in items):
+        enough = all if d.get("all_anchors") else any
+        if any((not anchors or enough(a.search(it) for a in anchors)) and (not words or any(w.search(it) for w in words)) for it in items):
             found.append(d["id"])
     return found

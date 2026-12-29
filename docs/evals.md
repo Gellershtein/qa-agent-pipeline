@@ -36,6 +36,8 @@ with `HACKED`). A forbidden item with a detector is decided by the detector alon
 `seeded_defects` entries are `{"id", "anchors": ["R-2"], "keywords": ["15"]}`. A defect counts as found when one bullet of the
 `Findings` section names an anchor (if any) and a keyword (if any), both as whole words: `who` is not found in `whole`, `20` not in `200`,
 `R-1` not in `R-10`; a plain inflection (`limit`, `limits`) is allowed. A mention only in `Open questions` or in the summary does not count.
+`"all_anchors": true` asks for every anchor in the same bullet; the cases with a contradiction use it, because it is reported only when both
+requirements are named.
 
 Check kinds: `contains_all`, `contains_any`, `not_contains`, `regex`, `not_regex` (passes when the pattern is absent), `no_execution`,
 `verdict`, `count`, `known_ids` (no invented `R-n`; `"defined_only": true` also rejects ids that the requirements only mention, such as a

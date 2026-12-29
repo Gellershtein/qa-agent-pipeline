@@ -26,6 +26,7 @@
   "seeded_defects": [
     {
       "id": "min8-max6",
+      "all_anchors": true,
       "anchors": [
         "R-1",
         "R-2"

@@ -5,6 +5,7 @@ import pytest
 
 from qa_agent_pipeline.bot_about import document, pages
 from qa_agent_pipeline.bot_texts import CHOOSE, KEYS, TEXTS
+from qa_agent_pipeline.connectors.errors import ConfigError
 from qa_agent_pipeline.providers import FakeProvider
 from qa_agent_pipeline.telegram_bot import GUEST_COMMANDS, GUEST_PER_MINUTE, GUESTS_PER_MINUTE, Bot, TelegramApi
 from test_telegram import FakeTelegram
@@ -130,3 +131,33 @@ def test_the_pages_are_complete_in_both_languages_and_fit_a_message():
         for title, text in pages(language):
             assert title and text and len(title) < 60 and len(title) + len(text) < 3500
         assert document(language).count("\n## ") == 9
+
+
+def test_a_guest_can_write_to_the_owner(tmp_path):
+    for language, label in (("ru", "✉️ Написать владельцу"), ("en", "✉️ Write to the owner")):
+        t = FakeTelegram()
+        write(Bot(TelegramApi("TOKEN", t), NoModel(), {1}, tmp_path, owner="ivan_petrov"), text="/start")
+        press(Bot(TelegramApi("TOKEN", t), NoModel(), {1}, tmp_path, owner="ivan_petrov"), f"lang:{language}")
+        greeting, last = (json.loads(b) for b in t.sent("sendMessage")[-2:])
+        assert "keyboard" in greeting["reply_markup"]
+        assert last["reply_markup"] == {"inline_keyboard": [[{"text": label, "url": "https://t.me/ivan_petrov"}]]}
+
+
+def test_without_an_owner_a_guest_gets_only_the_greeting(world):
+    bot, t = world
+    write(bot, text="/start")
+    press(bot, "lang:ru")
+    assert len(t.texts()) == 2 and "t.me" not in str(t.calls)
+
+
+def test_the_owner_is_a_user_name(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "TOKEN")
+    monkeypatch.setenv("TELEGRAM_ALLOWED_CHATS", "1")
+    for value, owner in (("", ""), ("@Ivan_Petrov", "Ivan_Petrov"), (" ivan_petrov ", "ivan_petrov")):
+        monkeypatch.setenv("TELEGRAM_OWNER", value)
+        assert Bot.from_env(NoModel(), FakeTelegram()).owner == owner
+    for wrong in ("https://t.me/ivan", "@iv", "ivan petrov", "15"):
+        monkeypatch.setenv("TELEGRAM_OWNER", wrong)
+        with pytest.raises(ConfigError, match="TELEGRAM_OWNER"):
+            Bot.from_env(NoModel(), FakeTelegram())
