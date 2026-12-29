@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-import qa_agent_pipeline.telegram_bot as bot_mod
+from qa_agent_pipeline import bot_results
 from qa_agent_pipeline.connectors import ConfigError
 from qa_agent_pipeline.providers import FakeProvider
 from qa_agent_pipeline.telegram_bot import Bot, TelegramApi
@@ -74,8 +74,8 @@ def run(tmp_path, monkeypatch):
         (run_dir / "test-run.md").write_text("# Test run\n")
         return {"counts": COUNTS, "results": [], "timed_out": False, "url": kwargs["url"]}
 
-    monkeypatch.setattr(bot_mod, "run_tests", run_tests)
-    monkeypatch.setattr(bot_mod, "credentials_needed", lambda run_dir: ("username", "password"))
+    monkeypatch.setattr(bot_results, "run_tests", run_tests)
+    monkeypatch.setattr(bot_results, "credentials_needed", lambda run_dir: ("username", "password"))
     t = FakeTelegram()
     bot = Bot(TelegramApi("TOKEN", t), FakeProvider(), {1}, tmp_path, test_hosts=frozenset({"shop.example.com"}), languages={1: "en"})
 
@@ -143,7 +143,7 @@ def test_an_error_of_the_tests_does_not_show_the_values(run, monkeypatch, capsys
     def broken(run_dir, **kwargs):
         raise RuntimeError(f"docker run -e X={kwargs['settings']['password']}")
 
-    monkeypatch.setattr(bot_mod, "run_tests", broken)
+    monkeypatch.setattr(bot_results, "run_tests", broken)
     session = start()
     write(bot, 1, text=f"tester\n{SECRET}")
     session.thread.join(5)

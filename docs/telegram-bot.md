@@ -9,6 +9,7 @@ A chat first chooses its language, Russian or English. What it sends before the 
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | the token from @BotFather |
 | `TELEGRAM_ALLOWED_CHATS` | the allow-list, comma-separated: chat ids and user names such as `@ivan_petrov` that may start runs; everybody else is a guest |
+| `TELEGRAM_OWNER` | user name of the owner, such as `@ivan_petrov`: guests get a button that opens a chat with this person; empty = no button |
 | `TELEGRAM_PUBLISH` | `on` lets the chats create tasks in Jira and cases in Qase with a button; `off` by default |
 | `TELEGRAM_TEST_HOSTS` | hosts, comma-separated, on which the bot may run the generated tests at the end of a run; empty = never |
 | `TELEGRAM_MAX_PER_MINUTE` | messages, commands and buttons served per chat in a minute, 20 by default |
@@ -50,12 +51,12 @@ R2T_OPENAI_MODEL=<local model name> qa-agent-pipeline bot --provider openai-comp
 
 ### Answering the review
 
-After the review the bot shows its open questions and waits three minutes. A person can go on, press the answer button or simply write a message;
+After the review the bot shows its open questions and waits three minutes. A person can go on, press the answer button, or simply write a message or send a `.md` / `.txt` file;
 when nobody does anything, the bot says that it goes on without answers. The message may answer some of the questions or correct a requirement.
 
 The answers do not change the original text. They are added after it as a section of clarifications together with the questions they name (`Q-1`, `F-1`, "question 1", or a number with a mark or a yes / no at the start of a line, such as "1. yes"), the bot sends the
 new document back, and a new run starts from the review with the same choice of steps. The answers pass the same masking, injection scan and intake
-check as the requirements; when they are refused, the bot says so and asks again. The questions are asked once, only a blocker stops the run again.
+check as the requirements; when they are refused, the bot says so and offers to write them again or to go on without them: then the original requirements run once more from the review. The questions are asked once, only a blocker stops the run again.
 A blocker is answered the same way but never skipped: without an answer the run stays stopped.
 An answer may be a new requirement with gaps of its own ("the cart is kept for 7 days"), so the second review can stop on it; it is answered in the
 same way. The page in Confluence is not changed.
@@ -88,7 +89,8 @@ about the project or download them as one file. The pages are `about/<language>/
 
 A guest cannot start a run, take the example or press the button of somebody else: the check stands before everything else in `Bot.handle`. What a guest
 sends is not stored, not downloaded and not shown to the model. A guest gets at most 15 answers in a minute and all guests together 90; the rest is
-dropped without an answer. Groups get no answer at all. To let a person in, add the user name or the chat id to
+dropped without an answer. Groups get no answer at all. With `TELEGRAM_OWNER` the greeting is followed by a button that opens a chat with the owner;
+the bot itself passes nothing on, and every guest sees this user name. To let a person in, add the user name or the chat id to
 `TELEGRAM_ALLOWED_CHATS` and restart the bot.
 
 A user name works once, like an invitation: at the first message the bot remembers the chat id (`bot-people.json` in the folder of the runs), and from

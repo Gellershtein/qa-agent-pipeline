@@ -56,7 +56,12 @@ Jira tasks, Qase cases
 | `doctor.py` | `doctor` and `init`: environment check and `.env` creation | `cli.py` |
 | `config.py` | settings from the environment and a local `.env` | `providers/`, `cli.py` |
 | `intake.py` | two one-word model checks: the text is requirements, and no line of it steers the review; anything else is refused | `pipeline.py` (for the bot) |
-| `telegram_bot.py` | long-polling Telegram bot: allow-list, rate limit, command menu, buttons that steer a run and publish its steps | `cli.py` |
+| `telegram_bot.py` | long-polling Telegram bot: allow-list, guests, command menu, buttons, the start and the end of a run | `cli.py` |
+| `bot_settings.py` | the `TELEGRAM_*` variables, checked at the start, and the rate limit | `telegram_bot.py` |
+| `bot_session.py` | the state of one document in one chat, captions of the steps, the section with the answers | `bot_control.py`, `bot_results.py`, `telegram_bot.py` |
+| `bot_control.py` | the `RunControl` of a chat: questions between the steps, answers to the review, repeat and cancel | `telegram_bot.py` |
+| `bot_chat.py` | what is sent: messages, buttons, keyboard, files, the progress message | `bot_results.py`, `telegram_bot.py` |
+| `bot_results.py` | the results of a run: files, Jira and Qase, pictures, tests in a browser | `telegram_bot.py` |
 | `bot_texts.py` | every text of the bot in Russian and English, translated headings for the files in the chat | `telegram_bot.py` |
 | `bot_about.py` | the pages about the project for the chat, from `about/<language>/*.md` | `telegram_bot.py` |
 | `telegram_api.py` | the Bot API client: JSON calls, file download and upload, no token in errors | `telegram_bot.py` |

@@ -78,6 +78,8 @@ RU = {
         "Запускать прогоны могут только люди из белого списка. А почитать, как всё устроено, может каждый: нажмите «О проекте».\n\n"
         "Нужен доступ? Передайте владельцу бота свой ник в Telegram или номер вашего чата: {chat}"
     ),
+    "guest.owner": "Написать владельцу можно прямо отсюда:",
+    "btn.owner": "✉️ Написать владельцу",
     "project.index": "📚 О проекте\n\nВыберите тему. Всё сразу можно скачать одним файлом.",
     "project.file": "📚 Всё о проекте одним файлом.",
     "btn.about.all": "📥 Скачать одним файлом",
@@ -97,7 +99,9 @@ RU = {
         "💬 У рецензента есть вопросы. Ответьте одним сообщением, и я учту ответы в требованиях. Можно не на все, можно сразу исправить "
         "требование: «R-2: не больше 20 штук».\n\n{questions}\n\nЕсли за {minutes} мин никто не ответит, продолжу сам."
     ),
-    "answers.send": "Напишите ответы одним сообщением, например:\nQ-1: да, округляем вверх\nR-2: не больше 20 штук",
+    "answers.send": "Напишите ответы одним сообщением или пришлите файл .md или .txt, например:\nQ-1: да, округляем вверх\nR-2: не больше 20 штук",
+    "answers.file": "Не могу прочитать ответы из этого файла. Нужен непустой .md или .txt до 200 КБ, или просто напишите ответы сообщением.",
+    "answers.late": "Файл с ответами пришёл поздно: прогон уже продолжился без них.",
     "answers.none": "Ответов нет, продолжаю без них.",
     "answers.offer": "На вопросы можно ответить: добавлю ответы к требованиям и проверю их ещё раз.",
     "answers.restart": "Ответы получены. Добавляю их к требованиям и начинаю с ревью.",
@@ -305,6 +309,8 @@ EN = {
         "Only people on the allow-list can start a run. Everybody can read how it works: press \"About the project\".\n\n"
         "Need access? Give the owner of the bot your Telegram user name or the number of your chat: {chat}"
     ),
+    "guest.owner": "You can write to the owner from here:",
+    "btn.owner": "✉️ Write to the owner",
     "project.index": "📚 About the project\n\nChoose a topic. You can also download everything as one file.",
     "project.file": "📚 Everything about the project in one file.",
     "btn.about.all": "📥 Download as one file",
@@ -324,7 +330,9 @@ EN = {
         "💬 The reviewer has questions. Answer in one message and I will add the answers to the requirements. You may skip some, or correct a "
         "requirement: \"R-2: no more than 20 items\".\n\n{questions}\n\nWithout an answer within {minutes} min I will go on."
     ),
-    "answers.send": "Write the answers in one message, for example:\nQ-1: yes, round up\nR-2: no more than 20 items",
+    "answers.send": "Write the answers in one message or send a .md or .txt file, for example:\nQ-1: yes, round up\nR-2: no more than 20 items",
+    "answers.file": "I cannot read the answers from this file. Send a .md or .txt file with text, up to 200 KB, or write the answers as a message.",
+    "answers.late": "The file with the answers came too late: the run has already gone on without them.",
     "answers.none": "No answers, I go on without them.",
     "answers.offer": "You can answer the questions: I will add the answers to the requirements and review them again.",
     "answers.restart": "Answers received. I add them to the requirements and start with the review.",

@@ -5,6 +5,7 @@ import threading
 import pytest
 
 import qa_agent_pipeline.telegram_bot as bot_mod
+from qa_agent_pipeline import bot_results
 from qa_agent_pipeline.connectors import ApiError, ConfigError
 from qa_agent_pipeline.connectors.errors import NothingCreated, PartialFailure
 from qa_agent_pipeline.providers import FakeProvider
@@ -49,10 +50,10 @@ def world(tmp_path, monkeypatch):
             (run / "evidence" / f"{key}.png").write_bytes(b"png")
         details.set()
 
-    monkeypatch.setattr(bot_mod, "publish_run", publish)
-    monkeypatch.setattr(bot_mod, "capture_list", picture)
-    monkeypatch.setattr(bot_mod, "capture", cards)
-    monkeypatch.setattr(bot_mod, "signed_in", lambda: True)
+    monkeypatch.setattr(bot_results, "publish_run", publish)
+    monkeypatch.setattr(bot_results, "capture_list", picture)
+    monkeypatch.setattr(bot_results, "capture", cards)
+    monkeypatch.setattr(bot_results, "signed_in", lambda: True)
     t = FakeTelegram()
     return Bot(TelegramApi("TOKEN", t), FakeProvider(), {1}, tmp_path, publish=True, languages=RU), t, log, details
 
@@ -95,7 +96,7 @@ def test_a_failed_publish_does_not_end_the_run(world, monkeypatch):
     def fail(*args, **kwargs):
         raise ApiError("Jira said no")
 
-    monkeypatch.setattr(bot_mod, "publish_run", fail)
+    monkeypatch.setattr(bot_results, "publish_run", fail)
     send_and_run(bot, t, TEXT, "pub").thread.join(5)
     assert any("Jira said no" in x and "Прогон продолжается" in x for x in t.texts())
     assert t.texts()[-1].startswith("Готово") and not t.sent("sendPhoto")
@@ -107,7 +108,7 @@ def test_without_a_picture_the_keys_are_still_sent(world, monkeypatch):
     def no_picture(run, target):
         raise ConfigError("no browser")
 
-    monkeypatch.setattr(bot_mod, "capture_list", no_picture)
+    monkeypatch.setattr(bot_results, "capture_list", no_picture)
     send_and_run(bot, t, TEXT, "pub").thread.join(5)
     assert any("Завёл в Qase тест-кейсы из test-model.md: 2" in x and "не удалось" in x for x in t.texts())
 
@@ -121,7 +122,7 @@ def test_publishing_is_off_unless_the_owner_turns_it_on(tmp_path, monkeypatch):
     assert not bot.sessions[1].thread
     monkeypatch.setenv("TELEGRAM_PUBLISH", "yes")
     with pytest.raises(ConfigError, match="on or off"):
-        bot_mod._publish_from_env()
+        bot_mod.publish_from_env()
 
 
 def test_the_greeting_says_what_the_bot_is_for_and_whether_it_publishes(world, tmp_path):
@@ -243,7 +244,7 @@ def test_a_button_at_the_end_of_the_wait_creates_nothing_elsewhere(world):
 
 def test_a_cancel_stops_publishing_after_the_run(world, monkeypatch):
     bot, t, log, _ = world
-    publish = bot_mod.publish_run
+    publish = bot_results.publish_run
 
     def cancelled_meanwhile(run, targets, **kwargs):
         keys = publish(run, targets, **kwargs)
@@ -252,7 +253,7 @@ def test_a_cancel_stops_publishing_after_the_run(world, monkeypatch):
         return keys
 
     send_and_run(bot, t, TEXT, "cases").thread.join(5)
-    monkeypatch.setattr(bot_mod, "publish_run", cancelled_meanwhile)
+    monkeypatch.setattr(bot_results, "publish_run", cancelled_meanwhile)
     press(bot, t.buttons()["post"])
     wait_until(lambda: not bot.sessions and "Заведено" in t.texts()[-1])
     assert log == ["jira"] and "Остановлено" in t.texts()[-1] and "задачи в Jira (2)." in t.texts()[-1]
@@ -264,21 +265,21 @@ def test_a_cancel_stops_publishing_after_the_run(world, monkeypatch):
 
 def test_a_target_that_failed_before_anything_was_created_can_be_repeated(world, monkeypatch):
     bot, t, log, _ = world
-    publish = bot_mod.publish_run
+    publish = bot_results.publish_run
 
     def no_jira(run, targets, **kwargs):
         if targets == ("jira",):
             raise NothingCreated("the agent did not start")
         return publish(run, targets, **kwargs)
 
-    monkeypatch.setattr(bot_mod, "publish_run", no_jira)
+    monkeypatch.setattr(bot_results, "publish_run", no_jira)
     send_and_run(bot, t, TEXT, "pub").thread.join(5)
     assert log == ["qase"]
     button = t.buttons()["post"]
     press(bot, button)  # it fails again and is offered again
     wait_until(lambda: not bot.sessions and "post" in t.buttons() and len(t.sent("answerCallbackQuery")) == 2)
     wait_until(lambda: sum("the agent did not start" in x for x in t.texts()) == 2 and "Заведено" in t.texts()[-1])
-    monkeypatch.setattr(bot_mod, "publish_run", publish)
+    monkeypatch.setattr(bot_results, "publish_run", publish)
     press(bot, t.buttons()["post"])
     wait_until(lambda: not bot.sessions and "задачи в Jira (2)" in t.texts()[-1])
     assert log == ["qase", "jira"] and "post" not in json.loads(t.sent("sendMessage")[-1]).get("reply_markup", {})
@@ -295,7 +296,7 @@ def test_a_broken_off_write_is_reported_and_not_repeated(world, monkeypatch, err
     def fail(run, targets, **kwargs):
         raise error
 
-    monkeypatch.setattr(bot_mod, "publish_run", fail)
+    monkeypatch.setattr(bot_results, "publish_run", fail)
     send_and_run(bot, t, TEXT, "pub").thread.join(5)
     last = t.texts()[-1]
     assert "Задачи в Jira" in last and count in last and "ничего не заведено" not in last
