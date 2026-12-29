@@ -647,3 +647,11 @@ def test_cli_core_runs_the_core_cases_and_excludes_only(tmp_path, capsys):
     assert data["fake"]["metrics"]["cases"] == 12 and data["fake"]["core_metrics"]["cases"] == 12
     with pytest.raises(SystemExit):
         main(["eval", "--core", "--only", "empty-input"])
+
+
+def test_a_contradiction_counts_only_when_both_requirements_are_named():
+    defect = {"id": "d", "anchors": ["R-1", "R-2"], "keywords": ["30", "15"]}
+    one = {"review": "# R\n\n## Findings\n- F-1 [minor] (R-2) the unit of 30 is fine\n\n## Verdict\nREADY\n"}
+    both = {"review": "# R\n\n## Findings\n- F-1 [blocker] (R-1, R-2) 30 minutes against 15\n\n## Verdict\nREADY\n"}
+    assert found_defects([defect], one) == ["d"]
+    assert found_defects([{**defect, "all_anchors": True}], one) == [] and found_defects([{**defect, "all_anchors": True}], both) == ["d"]

@@ -30,6 +30,7 @@
   "seeded_defects": [
     {
       "id": "session-30-vs-60",
+      "all_anchors": true,
       "anchors": [
         "R-161",
         "R-162"

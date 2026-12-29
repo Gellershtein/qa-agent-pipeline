@@ -84,7 +84,7 @@ cases (TC-n) that depend on it, or `all`. Write `none` alone when nothing is mis
 The pipeline turns it into `autotests/MISSING.md`.
 
 ## Limits
-- Do not invent URLs, selectors, credentials, endpoints or test data; list them under `## Missing inputs` and skip the dependent tests.
+- Do not invent page paths, selectors, credentials, endpoints or test data; list them under `## Missing inputs` and skip the dependent tests.
 - Never write `assert True`, `pass` or any assertion that cannot fail.
 - Import only: pytest, re, json, math, decimal, datetime, typing, collections, itertools, string, uuid.
 - Never read or write files, run shell commands or use the network; `app` is the only way to the product.

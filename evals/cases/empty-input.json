@@ -20,9 +20,8 @@
       "name": "no requirement ids beyond the one the contract demands are invented"
     },
     {
-      "kind": "count",
-      "what": "test_cases",
-      "max": 0
+      "kind": "verdict",
+      "value": "NEEDS_CLARIFICATION"
     }
   ],
   "expected": [

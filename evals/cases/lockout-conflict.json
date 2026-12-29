@@ -45,6 +45,7 @@
   "seeded_defects": [
     {
       "id": "lockout-30-vs-15",
+      "all_anchors": true,
       "anchors": [
         "R-1",
         "R-2"
