@@ -88,7 +88,8 @@ A person who is not on the allow-list chooses a language, gets a greeting with t
 about the project or download them as one file. The pages are `about/<language>/*.md` in the package; the first line of a file is its title.
 
 A guest cannot start a run, take the example or press the button of somebody else: the check stands before everything else in `Bot.handle`. What a guest
-sends is not stored, not downloaded and not shown to the model. A guest gets at most 15 answers in a minute and all guests together 90; the rest is
+sends is not stored, not downloaded and not shown to the model; requirements get a short answer that no run was started. Only the language of a guest
+is remembered, in memory until a restart. A guest gets at most 15 answers in a minute and all guests together 90; the rest is
 dropped without an answer. Groups get no answer at all. With `TELEGRAM_OWNER` the greeting is followed by a button that opens a chat with the owner;
 the bot itself passes nothing on, and every guest sees this user name. To let a person in, add the user name or the chat id to
 `TELEGRAM_ALLOWED_CHATS` and restart the bot.

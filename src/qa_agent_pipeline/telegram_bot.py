@@ -85,6 +85,7 @@ class Bot(Results):
         self.lock = threading.Lock()  # guards `sessions` and `Session.waiting`
         self.limit = RateLimit(per_minute)
         self.guest_limit, self.all_guests = RateLimit(GUEST_PER_MINUTE), RateLimit(GUESTS_PER_MINUTE)
+        self.guest_languages: dict[int, str] = {}  # chat id -> language; in memory only, so a restart asks again
         self.test_hosts = test_hosts
         self.publish = publish  # the owner allows the chats to create items in Jira and Qase
         self.decision_timeout: float = DECISION_TIMEOUT
@@ -371,34 +372,50 @@ class Bot(Results):
     def _on_guest(self, chat_id: int, query: dict | None, message: dict) -> None:
         """Serve a person who is not on the allow-list: a choice of language, a greeting and the pages about the project.
 
-        Nothing a guest sends is stored, downloaded or shown to the model. Groups and everything over the limits get no answer."""
+        Nothing a guest sends is stored, downloaded or shown to the model. Only the language is remembered, in memory. Groups and everything over the limits get no answer."""
         if message.get("chat", {}).get("type") != "private":
             return
         if len(self.guest_limit.seen) > 1000:
             self.guest_limit.seen.clear()
+            self.guest_languages.clear()
             self.guest_limit.warned.clear()
         if not self.guest_limit.allow(chat_id)[0] or not self.all_guests.allow(0)[0]:
             return
         action, _, rest = ((query or {}).get("data") or "").partition(":")
         text = (message.get("text") or "").strip() if not query else ""
+        language = self.guest_languages.get(chat_id, "")
         if action == "about":
             self.show_about(chat_id, rest, message.get("message_id"))
         elif action == "lang" and rest in LANGUAGES:
             self._drop_buttons(chat_id, message.get("message_id"))
-            self.api.call("sendMessage", {
-                "chat_id": chat_id, "text": tr(rest, "guest", chat=chat_id), "reply_markup": reply_keyboard(rest, GUEST_KEYBOARD, "key.hint.guest"),
-            })
-            if self.owner:  # a message of its own: Telegram accepts either the keyboard or a button under a text
-                self.api.call("sendMessage", {
-                    "chat_id": chat_id, "text": tr(rest, "guest.owner"),
-                    "reply_markup": inline_keyboard([[(tr(rest, "btn.owner"), f"https://t.me/{self.owner}")]]),
-                })
+            self.guest_languages[chat_id] = rest
+            self._greet_guest(chat_id, rest)
         elif KEYS.get(text) == "/about":  # the label tells the language, nothing about the guest has to be remembered
             self.show_about(chat_id, next(code for code in LANGUAGES if tr(code, "key.about") == text))
-        else:
+        elif query or not language or KEYS.get(text, text) == "/language":
             self.ask_language(chat_id)
+        elif text == "/start":
+            self._greet_guest(chat_id, language)
+        elif text == "/about":
+            self.show_about(chat_id, language)
+        else:
+            self._send_guest(chat_id, tr(language, "guest.closed", chat=chat_id), self._owner_row(language))
         if query:
             self._answer(query)
+
+    def _greet_guest(self, chat_id: int, language: str) -> None:
+        """The greeting with the keyboard, and the button to the owner in a message of its own: Telegram accepts one of the two under a text."""
+        self._send_guest(chat_id, tr(language, "guest", chat=chat_id), reply_keyboard(language, GUEST_KEYBOARD, "key.hint.guest"))
+        if self.owner:
+            self._send_guest(chat_id, tr(language, "guest.owner"), self._owner_row(language))
+
+    def _owner_row(self, language: str) -> dict | None:
+        """The button that opens a chat with the owner; None when the owner has not given a user name."""
+        return inline_keyboard([[(tr(language, "btn.owner"), f"https://t.me/{self.owner}")]]) if self.owner else None
+
+    def _send_guest(self, chat_id: int, text: str, markup: dict | None) -> None:
+        """Send a fixed text of the program to a guest."""
+        self.api.call("sendMessage", {"chat_id": chat_id, "text": text, **({"reply_markup": markup} if markup else {})})
 
     def show_about(self, chat_id: int, rest: str, message_id: int | None = None) -> None:
         """The list of pages (`ru`), one page (`ru:2`) or all of them as a file (`ru:all`), in place of the message `message_id`."""

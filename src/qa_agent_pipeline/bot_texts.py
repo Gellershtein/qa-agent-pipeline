@@ -78,6 +78,10 @@ RU = {
         "Запускать прогоны могут только люди из белого списка. А почитать, как всё устроено, может каждый: нажмите «О проекте».\n\n"
         "Нужен доступ? Передайте владельцу бота свой ник в Telegram или номер вашего чата: {chat}"
     ),
+    "guest.closed": (
+        "Прогон не запущен: это могут только люди из белого списка. Ваше сообщение нигде не сохранено.\n\n"
+        "Нужен доступ? Передайте владельцу бота свой ник в Telegram или номер вашего чата: {chat}"
+    ),
     "guest.owner": "Написать владельцу можно прямо отсюда:",
     "btn.owner": "✉️ Написать владельцу",
     "project.index": "📚 О проекте\n\nВыберите тему. Всё сразу можно скачать одним файлом.",
@@ -307,6 +311,10 @@ EN = {
     "guest": (
         "👋 Hi! This is the bot of the project qa-agent-pipeline. It turns software requirements into a review, tasks, test cases, autotests and a report.\n\n"
         "Only people on the allow-list can start a run. Everybody can read how it works: press \"About the project\".\n\n"
+        "Need access? Give the owner of the bot your Telegram user name or the number of your chat: {chat}"
+    ),
+    "guest.closed": (
+        "No run was started: only people on the allow-list can do that. Your message is not stored anywhere.\n\n"
         "Need access? Give the owner of the bot your Telegram user name or the number of your chat: {chat}"
     ),
     "guest.owner": "You can write to the owner from here:",
