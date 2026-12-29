@@ -161,3 +161,23 @@ def test_the_owner_is_a_user_name(monkeypatch, tmp_path):
         monkeypatch.setenv("TELEGRAM_OWNER", wrong)
         with pytest.raises(ConfigError, match="TELEGRAM_OWNER"):
             Bot.from_env(NoModel(), FakeTelegram())
+
+
+@pytest.mark.parametrize("owner", ["", "ivan_petrov"])
+def test_requirements_of_a_guest_get_one_short_answer_and_no_second_greeting(tmp_path, owner):
+    t = FakeTelegram()
+    bot = Bot(TelegramApi("TOKEN", t), NoModel(), {1}, tmp_path, owner=owner)
+    write(bot, text="/start")
+    press(bot, "lang:en")
+    for message in ({"text": "Users can log in with email and password."}, {"document": {"file_name": "r.md", "file_id": "x", "file_size": 10}}):
+        before = len(t.texts())
+        write(bot, **message)
+        assert len(t.texts()) == before + 1 and t.texts()[-1].startswith("No run was started") and str(GUEST) in t.texts()[-1]
+        assert ("https://t.me/ivan_petrov" in t.sent("sendMessage")[-1].decode()) == bool(owner)
+    assert not t.sent("getFile") and bot.sessions == {} and list(tmp_path.iterdir()) == []
+    write(bot, text="/start")
+    assert t.texts().count(CHOOSE) == 1 and any(x.startswith("👋 Hi!") for x in t.texts()[-2:])
+    write(bot, text="/about")
+    assert t.texts()[-1].startswith("📚 About the project")
+    write(bot, text="🌐 Language")
+    assert t.texts()[-1] == CHOOSE
